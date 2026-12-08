@@ -693,6 +693,7 @@ class ReceivablesPage(BasePage):
     # ================= 신고대리 (직접 추가한 미수 내역) =================
     def _refresh_agency(self) -> None:
         self.create_btn.setVisible(False)
+        self.rows = []                      # 기장 방식 줄은 이 페이지에서 쓰지 않음
         self.arows, s = R.build_agency_month(self.ctx.db, self.month)
         self.asummary = s
         self.st_billed.value.setText(f"{s.billed:,}원")
