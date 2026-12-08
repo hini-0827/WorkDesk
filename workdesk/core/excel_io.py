@@ -35,6 +35,7 @@ COLUMNS: list[Column] = [
     Column("biz_no", "사업자번호", True, 15, True, guide="10자리. 하이픈(-) 있어도 됨"),
     Column("name", "상호명", True, 24, guide="회사명(상호)"),
     Column("client_type", "구분", True, 10, choices=C.CLIENT_TYPES, guide=" / ".join(C.CLIENT_TYPES)),
+    Column("zip_code", "우편번호", False, 10, True, guide="숫자 5자리 (선택)"),
     Column("address", "주소", False, 36),
     Column("rep_name", "대표자명", True, 10),
     Column("vat_type", "부가세구분", False, 11, choices=C.VAT_TYPES,
@@ -254,7 +255,8 @@ def _build_row(row_no, raw, existing_biz, existing_codes, seen_biz, seen_code) -
         errors.append("기장료는 상태가 '기장'일 때만 입력할 수 있습니다.")
     c = Client(
         code=raw.get("code", ""), biz_no=raw.get("biz_no", ""), name=raw.get("name", ""),
-        client_type=ctype, address=raw.get("address", ""), rep_name=raw.get("rep_name", ""),
+        client_type=ctype, address=raw.get("address", ""), zip_code=raw.get("zip_code", ""),
+        rep_name=raw.get("rep_name", ""),
         vat_type=raw.get("vat_type", "").replace(" ", "") or C.DEFAULT_VAT,
         status=status, bookkeeping_fee=fee,
         rrn=raw.get("rrn", ""), corp_reg_no=raw.get("corp_reg_no", ""), fiscal_month=fiscal_month,

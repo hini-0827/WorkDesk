@@ -14,6 +14,7 @@ class Client:
     name: str = ""
     client_type: str = ""
     address: str = ""
+    zip_code: str = ""          # 우편번호 (5자리)
     rep_name: str = ""
     vat_type: str = C.DEFAULT_VAT
     status: str = C.DEFAULT_STATUS

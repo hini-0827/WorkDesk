@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -111,6 +111,28 @@ class ClientForm(QWidget):
         self.public_cb.setToolTip("공익법인이면 체크하세요 (구분이 ‘법인’일 때 선택 가능)")
         self.public_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         self.address = QLineEdit()
+        self.address.setPlaceholderText("‘주소 검색’으로 찾은 뒤 동·호수 등 나머지 주소를 입력")
+        self.zip_code = QLineEdit()
+        self.zip_code.setPlaceholderText("우편번호")
+        self.zip_code.setMaxLength(7)
+        self.zip_code.setFixedWidth(96)
+        self.zip_code.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.addr_btn = QPushButton(" 주소 검색")
+        self.addr_btn.setIcon(icons.icon("search"))
+        self.addr_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.addr_btn.setToolTip("주소 검색 화면(카카오 우편번호 서비스)을 열어 우편번호와 주소를 입력합니다")
+        self.addr_btn.clicked.connect(self._search_address)
+        addr_box = QWidget()
+        al = QHBoxLayout(addr_box)
+        al.setContentsMargins(0, 0, 0, 0)
+        al.setSpacing(6)
+        al.addWidget(self.zip_code)
+        al.addWidget(self.address, 1)
+        al.addWidget(self.addr_btn)
+        self._addr_server = None
+        self._addr_timer = QTimer(self)
+        self._addr_timer.setInterval(400)
+        self._addr_timer.timeout.connect(self._poll_address)
         self.rep_name = QLineEdit()
         self.vat_type = ChoiceButtons(C.VAT_TYPES)
         vat_box = QWidget()
@@ -171,7 +193,7 @@ class ClientForm(QWidget):
         rows = [
             [("거래처코드", True, self.code), ("사업자번호", True, self.biz_no)],
             [("상호명", True, self.name), ("구분", True, self.client_type)],
-            [("주소", False, self.address)],
+            [("주소", False, addr_box)],
             [("대표자명", True, self.rep_name), ("부가세 구분", False, vat_box)],
             [("상태", False, self.status), ("대표자 주민번호", False, rrn_box)],
             [("법인등록번호", False, self.corp_reg_no), ("결산월", False, self.fiscal_month)],
@@ -192,7 +214,7 @@ class ClientForm(QWidget):
 
         self._fields = {
             "code": self.code, "biz_no": self.biz_no, "name": self.name, "client_type": self.client_type,
-            "address": self.address, "rep_name": self.rep_name, "vat_type": self.vat_type,
+            "address": self.address, "zip_code": self.zip_code, "rep_name": self.rep_name, "vat_type": self.vat_type,
             "status": self.status, "rrn": self.rrn, "corp_reg_no": self.corp_reg_no,
             "fiscal_month": self.fiscal_month, "bookkeeping_fee": self.fee,
         }
@@ -239,7 +261,7 @@ class ClientForm(QWidget):
         self.client_id = None
         self.title.setText("거래처 등록")
         self.subtitle.setText("필수 항목(*)을 입력한 뒤 저장하세요.")
-        for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no, self.fee):
+        for w in (self.code, self.biz_no, self.name, self.address, self.zip_code, self.rep_name, self.corp_reg_no, self.fee):
             w.setText("")
         self.client_type.set_value("")
         self.public_cb.setChecked(False)
@@ -270,6 +292,7 @@ class ClientForm(QWidget):
         self.client_type.set_value("법인" if c.client_type == "공익법인" else c.client_type)
         self.public_cb.setChecked(c.client_type == "공익법인")
         self.address.setText(c.address)
+        self.zip_code.setText(c.zip_code)
         self.rep_name.setText(c.rep_name)
         self.vat_type.set_value(c.vat_type)
         self.status.set_value(c.status)
@@ -286,6 +309,63 @@ class ClientForm(QWidget):
         self._update_fee_field()
         self._snapshot = self._state()
         return True
+
+    # ================= 주소 검색 =================
+    def _search_address(self) -> None:
+        """주소 검색 화면을 브라우저로 열고, 고른 주소를 받아 우편번호·주소 칸에 넣는다."""
+        from ...core.address_search import AddressSearchServer
+        self._stop_address_search()
+        try:
+            self._addr_server = AddressSearchServer().start()
+        except OSError as e:
+            QMessageBox.warning(self, "주소 검색", f"주소 검색을 시작하지 못했습니다.\n{e}")
+            return
+        self._addr_left = int(10 * 60 * 1000 / self._addr_timer.interval())   # 최대 10분 대기
+        self._addr_timer.start()
+        QDesktopServices.openUrl(QUrl(self._addr_server.url))
+        self.addr_btn.setText(" 검색 중…")
+        self.addr_btn.setToolTip("브라우저에서 주소를 고르면 자동으로 입력됩니다. 다시 누르면 검색 창을 새로 엽니다.")
+        self.ctx.notify.emit("브라우저에서 주소를 검색해 고르면 우편번호와 주소가 자동으로 입력됩니다.")
+
+    def _poll_address(self) -> None:
+        if self._addr_server is None:
+            self._addr_timer.stop()
+            return
+        res = self._addr_server.poll()
+        if res is None:
+            self._addr_left -= 1
+            if self._addr_left <= 0:
+                self._stop_address_search()
+            return
+        self.apply_address(res)
+        self._stop_address_search()
+
+    def apply_address(self, res: dict) -> None:
+        self.zip_code.setText(res.get("zonecode", ""))
+        self.address.setText(res.get("address") or res.get("roadAddress") or res.get("jibunAddress", ""))
+        self._clear_error("zip_code")
+        self._clear_error("address")
+        self.address.setFocus()
+        self.address.end(False)
+        self.address.insert(" ")                      # 이어서 동·호수 입력
+        self.ctx.notify.emit("주소를 입력했습니다. 동·호수 등 나머지 주소를 이어서 입력하세요.")
+        w = self.window()
+        if w is not None:
+            w.raise_()
+            w.activateWindow()
+
+    def _stop_address_search(self) -> None:
+        self._addr_timer.stop()
+        if self._addr_server is not None:
+            self._addr_server.stop()
+            self._addr_server = None
+        self.addr_btn.setText(" 주소 검색")
+
+    def hideEvent(self, e):
+        # 탭 이동 등으로 화면이 바뀔 때만 검색을 끝냄 (창 최소화는 계속 기다림)
+        if not e.spontaneous():
+            self._stop_address_search()
+        super().hideEvent(e)
 
     # ================= 주민번호 표시 제어 =================
     def _set_rrn_state(self, original: str) -> None:
@@ -374,7 +454,7 @@ class ClientForm(QWidget):
         is_corp = self.client_type.value() in C.CORP_TYPES
         return Client(
             id=self.client_id, code=self.code.text(), biz_no=self.biz_no.text(), name=self.name.text(),
-            client_type=self._client_type(), address=self.address.text(),
+            client_type=self._client_type(), address=self.address.text(), zip_code=self.zip_code.text(),
             rep_name=self.rep_name.text(), vat_type=self.vat_type.value(), status=self.status.value(),
             rrn=self._rrn_value(), corp_reg_no=self.corp_reg_no.text() if is_corp else "",
             fiscal_month=self.fiscal_month.currentData() if is_corp else None,
@@ -386,6 +466,7 @@ class ClientForm(QWidget):
     def _state(self):
         c = self._collect()
         return (c.code.strip(), digits(c.biz_no), c.name.strip(), c.client_type, c.address.strip(),
+                digits(c.zip_code),
                 c.rep_name.strip(), c.vat_type, c.status, c.rrn, digits(c.corp_reg_no), c.fiscal_month,
                 str(c.bookkeeping_fee),
                 c.wht_type, tuple(c.income_types), c.memo)

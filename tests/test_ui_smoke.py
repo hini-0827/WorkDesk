@@ -296,6 +296,15 @@ class UiSmokeTest(unittest.TestCase):
         f.public_cb.setChecked(False)
         self.assertTrue(f.save())
         self.assertEqual(db.get_client(saved.id).client_type, "법인")
+        # 주소 검색 결과 입력 → 우편번호·주소 저장
+        f.apply_address({"zonecode": "06236", "address": "서울 강남구 테헤란로 1 (역삼동)"})
+        f.address.setText(f.address.text() + "101호")
+        self.assertTrue(f.save())
+        got_c = db.get_client(saved.id)
+        self.assertEqual((got_c.zip_code, got_c.address), ("06236", "서울 강남구 테헤란로 1 (역삼동) 101호"))
+        f.zip_code.setText("123")
+        self.assertFalse(f.save())                                     # 우편번호 형식 오류
+        f.zip_code.setText("06236")
         self.assertEqual(db.get_client(saved.id).name, "테스트상사(수정)")
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")  # 주민번호 유지
 

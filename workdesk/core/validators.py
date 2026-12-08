@@ -135,6 +135,9 @@ def validate_client(c) -> list[tuple[str, str]]:
         errors.append(("client_type", "구분(법인/개인/공익법인)을 선택하세요."))
 
     c.address = (c.address or "").strip()
+    c.zip_code = digits(c.zip_code)
+    if c.zip_code and len(c.zip_code) not in (5, 6):
+        errors.append(("zip_code", "우편번호는 숫자 5자리입니다."))
 
     c.rep_name = (c.rep_name or "").strip()
     if not c.rep_name:
