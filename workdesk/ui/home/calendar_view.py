@@ -157,7 +157,7 @@ class CalendarView(QWidget):
         wd = (d.weekday() + 1) % 7
         color = theme.SUNDAY if wd == 0 else theme.SATURDAY if wd == 6 else theme.TEXT
         if not in_month:
-            color = "#C9CBD3"
+            color = "#CFCAC7"
         nf = theme.sized(base, 7 if week else 1, bold=week or d == today)
         p.setFont(nf)
         fm = QFontMetrics(nf)

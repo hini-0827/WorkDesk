@@ -78,6 +78,6 @@ def register_resources() -> str:
     global CHECK_WHITE_PATH
     _RESOURCE_DIR.mkdir(parents=True, exist_ok=True)
     path = _RESOURCE_DIR / "check_on_primary.png"
-    _render("check", "#4F3A40", 34, stroke=3).save(str(path), "PNG")
+    _render("check", "#5A3B3A", 34, stroke=3).save(str(path), "PNG")
     CHECK_WHITE_PATH = str(path).replace("\\", "/")
     return CHECK_WHITE_PATH

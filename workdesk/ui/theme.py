@@ -6,44 +6,41 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QWidget
 
-# ── 색상: 흰색 바탕 + 보내주신 파스텔 색상표에서 고른 조합 ──────────────
-#   포인트(로즈): F2D3D5 · E5BBBE · D4A3A1 · C39599
-#   일정(세이지): D6E1D6 · 5C6E56   신고기한(살구): F0D8B8 · 8F5E53
-#   할 일(라벤더 그레이): DBE6EB · 565D83   완료: F5ECDA · B1A995
-#   글자: 444447 · 636464 · B1A995
+# ── 색상: 흰색 바탕 + 'Cotton Candy' 팔레트(파란색 제외) ──────────────────
+#   회청색 C8CED6 · 연회색 E7E4E2 · 연핑크 F0CFCC · 더스티 로즈 BA8C8A
+#   (글자로 쓰는 색은 같은 색을 진하게 한 톤으로 읽기 쉽게)
 DEFAULT_BG = "#FFFFFF"            # 작업 영역 배경: 흰색 (화면 설정에서 변경 가능)
 BG = DEFAULT_BG
 SURFACE = "#FFFFFF"               # 카드·사이드바
-BORDER = "#ECE7E5"
-BORDER_STRONG = "#DDD6D3"
-TEXT = "#444447"
-TEXT_SUB = "#636464"
-TEXT_MUTED = "#B1A995"
-PRIMARY = "#C39599"               # 포인트(글자·테두리·강조선)
-PRIMARY_FILL = "#E5BBBE"          # 주요 버튼·선택 상태 바탕
-PRIMARY_FILL_HOVER = "#D4A3A1"
-ON_PRIMARY = "#4F3A40"            # 포인트 바탕 위 글자 (진한 로즈 브라운)
+BORDER = "#EDEAE8"                # 연회색 E7E4E2 계열
+BORDER_STRONG = "#E7E4E2"
+TEXT = "#45403F"
+TEXT_SUB = "#6E6866"
+TEXT_MUTED = "#AAA4A1"
+PRIMARY = "#BA8C8A"               # 더스티 로즈: 강조선·테두리·포인트 글자
+PRIMARY_FILL = "#F0CFCC"          # 연핑크: 주요 버튼·선택 상태 바탕
+PRIMARY_FILL_HOVER = "#E8BDB9"
+ON_PRIMARY = "#5A3B3A"            # 연핑크 바탕 위 글자
 PRIMARY_DARK = PRIMARY_FILL_HOVER
-PRIMARY_LIGHT = "#F9EDEE"         # F2D3D5 보다 한 단계 옅게
-PRIMARY_TINT = "#FCF6F6"
-HOVER = "#F7F3F2"
-DANGER = "#C8685E"                # 미수 (DB7E6A 계열을 글자로 읽히게 조금 진하게)
-DANGER_LIGHT = "#FBEDEA"
-SUCCESS = "#6A756A"
-WARN = "#A8726E"                  # 미발급 등 주의 표시 (더스티 로즈를 글자로 읽히게)               # 발급·입금 (차분한 올리브 그레이)
-SUNDAY = "#DB7E6A"
-SATURDAY = "#7774B6"
+PRIMARY_LIGHT = "#F9EBE9"         # 연핑크를 더 옅게
+PRIMARY_TINT = "#FCF5F4"
+HOVER = "#F5F3F2"                 # 연회색을 더 옅게
+DANGER = "#A9605C"                # 미수 (더스티 로즈를 진하게)
+DANGER_LIGHT = "#F9EBE9"
+SUCCESS = "#6F7887"               # 발급·입금 (회청색을 진하게)
+WARN = "#A9726F"                  # 미발급 (더스티 로즈 글자)
+SUNDAY = "#BA8C8A"
+SATURDAY = "#8A93A1"
 
-# 캘린더 항목 종류별 색 (글자색, 배경색) — 'Cotton Candy' 팔레트(파란색 제외)
-#   회청색 C8CED6 · 연회색 E7E4E2 · 연핑크 F0CFCC · 더스티 로즈 BA8C8A
+# 캘린더 항목 종류별 색 (글자색, 배경색)
 KIND_COLORS = {
     "event": ("#8A5A58", "#F0CFCC"),     # 일정: 연핑크
-    "deadline": ("#FFFFFF", "#BA8C8A"),  # 신고기한: 더스티 로즈 (가장 눈에 띄게)
+    "deadline": ("#FFFFFF", "#BA8C8A"),  # 신고기한: 더스티 로즈
     "task": ("#4D5562", "#C8CED6"),      # 할 일: 회청색
     "task_done": ("#9A9592", "#E7E4E2"), # 완료한 할 일: 연회색
 }
-# 범례 점 색 (글자색이 흰색인 종류도 보이도록 바탕색 기준)
-KIND_DOT = {"event": "#E3B2AE", "deadline": "#BA8C8A", "task": "#AEB6C2", "task_done": "#D3CFCC"}
+# 범례 점 색 = 캘린더에 표시되는 바탕색과 같게
+KIND_DOT = {k: v[1] for k, v in KIND_COLORS.items()}
 
 
 DEFAULT_FONT_SIZE = 10.0
@@ -52,8 +49,9 @@ FONT_SIZE_RANGE = (9, 14)
 # 배경색 기본 제공 목록 (이름, 색)
 BG_PRESETS = [
     ("흰색 (기본)", DEFAULT_BG),
-    ("파스텔 라벤더", "#F7F5FA"),
-    ("연회색", "#F6F6F8"),
+    ("연회색", "#F5F3F2"),
+    ("연핑크", "#FCF5F4"),
+    ("연회청", "#F3F5F8"),
     ("따뜻한 베이지", "#F7F4EE"),
     ("연한 파랑", "#F1F5FA"),
     ("연한 초록", "#F1F6F2"),

@@ -127,7 +127,7 @@ class CenterCombo(QComboBox):
         f.setBold(self._bold)
         p.setFont(f)
         if not self.isEnabled():
-            p.setPen(QColor("#B7B9C2"))
+            p.setPen(QColor("#BDB8B5"))
         elif self._color:
             p.setPen(QColor(self._color))
         arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
