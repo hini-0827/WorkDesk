@@ -23,8 +23,23 @@ def korean_font_families() -> list[str]:
     return sorted(set(names), key=str.casefold)
 
 
+OLD_DEFAULT_BG = "#F6F6F8"
+
+
 def load_appearance() -> dict:
-    return theme.normalize_appearance(load_config().get("appearance") or {})
+    cfg = load_config()
+    a = dict(cfg.get("appearance") or {})
+    # v1.7.0 파스텔 톤 적용: 예전 기본 배경(연회색)으로 저장돼 있으면 한 번만 새 기본(파스텔)으로 바꾼다
+    if not cfg.get("pastel_v1"):
+        if str(a.get("bg", "")).upper() == OLD_DEFAULT_BG:
+            a["bg"] = theme.DEFAULT_BG
+            cfg["appearance"] = a
+        cfg["pastel_v1"] = True
+        try:
+            save_config(cfg)
+        except OSError:
+            pass
+    return theme.normalize_appearance(a)
 
 
 def save_appearance(a: dict) -> None:

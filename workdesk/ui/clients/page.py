@@ -65,7 +65,7 @@ class ClientsPage(BasePage):
 
         self.add_btn = QToolButton()
         self.add_btn.setText(" 거래처 추가")
-        self.add_btn.setIcon(icons.icon("plus", "#FFFFFF"))
+        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY))
         self.add_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.add_btn.setProperty("primary", True)
         self.add_btn.setMinimumHeight(38)

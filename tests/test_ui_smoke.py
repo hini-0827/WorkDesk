@@ -431,6 +431,16 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부
+        # 파스텔 톤: 예전 기본 배경으로 저장된 설정은 한 번만 새 파스텔 기본으로
+        storage.save_config({"appearance": {"bg": "#F6F6F8", "font_size": 11}})
+        self.assertEqual(load_appearance()["bg"], theme.DEFAULT_BG)
+        save_cfg = storage.load_config()
+        save_cfg["appearance"]["bg"] = "#F6F6F8"            # 이후 사용자가 연회색을 직접 고르면 유지
+        storage.save_config(save_cfg)
+        self.assertEqual(load_appearance()["bg"], "#F6F6F8")
+        css = theme.build_stylesheet(theme.DEFAULT_BG, 10, "x")
+        self.assertIn(theme.PRIMARY_FILL, css)
+        self.assertNotIn("color: white; font-weight: 700", css)   # 파스텔 바탕 위 흰 글씨 없음
         # 업데이트 알림 창
         from workdesk.core.updater import ReleaseInfo
         from workdesk.ui.update import UpdateDialog

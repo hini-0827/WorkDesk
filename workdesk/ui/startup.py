@@ -65,7 +65,7 @@ class DataFileDialog(_Frame):
         info.setWordWrap(True)
         b.addWidget(info)
         new_b = QPushButton("  새 데이터 파일 만들기")
-        new_b.setIcon(icons.icon("plus", "#FFFFFF"))
+        new_b.setIcon(icons.icon("plus", theme.ON_PRIMARY))
         new_b.setProperty("primary", True)
         new_b.setMinimumHeight(42)
         new_b.clicked.connect(self._new)

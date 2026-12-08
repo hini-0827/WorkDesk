@@ -77,7 +77,7 @@ def register_resources() -> str:
     """스타일시트에서 쓰는 체크박스 아이콘을 PNG로 만들어 경로를 돌려준다."""
     global CHECK_WHITE_PATH
     _RESOURCE_DIR.mkdir(parents=True, exist_ok=True)
-    path = _RESOURCE_DIR / "check_white.png"
-    _render("check", "#FFFFFF", 34, stroke=3).save(str(path), "PNG")
+    path = _RESOURCE_DIR / "check_on_primary.png"
+    _render("check", "#5E2D43", 34, stroke=3).save(str(path), "PNG")
     CHECK_WHITE_PATH = str(path).replace("\\", "/")
     return CHECK_WHITE_PATH

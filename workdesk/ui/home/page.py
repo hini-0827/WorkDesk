@@ -260,7 +260,7 @@ class HomePage(BasePage):
         self.mode_seg.changed.connect(self._set_mode)
         head.addWidget(self.mode_seg)
         add_ev = QPushButton(" 일정")
-        add_ev.setIcon(icons.icon("plus", "#FFFFFF"))
+        add_ev.setIcon(icons.icon("plus", theme.ON_PRIMARY))
         add_ev.setProperty("primary", True)
         add_ev.setCursor(Qt.CursorShape.PointingHandCursor)
         add_ev.clicked.connect(lambda: self._add_event(self.cal.selected))

@@ -6,31 +6,35 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QWidget
 
-DEFAULT_BG = "#F6F6F8"
-BG = DEFAULT_BG           # 작업 영역 배경 (화면 설정에서 변경 가능)
-SURFACE = "#FFFFFF"       # 카드·사이드바
-BORDER = "#E8E8EC"
-BORDER_STRONG = "#D9D9E0"
-TEXT = "#1E1F24"
-TEXT_SUB = "#5F6270"
-TEXT_MUTED = "#9A9CA8"
-PRIMARY = "#B24E68"       # 포인트 컬러(차분한 로즈)
-PRIMARY_DARK = "#963E56"
-PRIMARY_LIGHT = "#F8EEF1"
-PRIMARY_TINT = "#FBF4F6"
-HOVER = "#F3F3F6"
-DANGER = "#D14343"
-DANGER_LIGHT = "#FDF0F0"
-SUCCESS = "#2F8F5B"
-SUNDAY = "#D9534F"
-SATURDAY = "#3B6FB6"
+# ── 파스텔 톤 색상 ───────────────────────────────────────────
+DEFAULT_BG = "#F7F5FA"            # 아주 연한 라벤더 회색
+BG = DEFAULT_BG                   # 작업 영역 배경 (화면 설정에서 변경 가능)
+SURFACE = "#FFFFFF"               # 카드·사이드바
+BORDER = "#ECE8F2"
+BORDER_STRONG = "#DED8E8"
+TEXT = "#2A2733"
+TEXT_SUB = "#6B6678"
+TEXT_MUTED = "#A49FB0"
+PRIMARY = "#C27C96"               # 포인트(글자·테두리·강조선): 파스텔 로즈를 조금 진하게
+PRIMARY_FILL = "#F4CAD7"          # 주요 버튼·선택 상태 바탕 (파스텔 핑크)
+PRIMARY_FILL_HOVER = "#EDB7C8"
+ON_PRIMARY = "#5E2D43"            # 파스텔 바탕 위 글자색 (읽기 쉬운 진한 로즈)
+PRIMARY_DARK = PRIMARY_FILL_HOVER
+PRIMARY_LIGHT = "#FBEFF3"
+PRIMARY_TINT = "#FDF6F9"
+HOVER = "#F4F1F8"
+DANGER = "#D0707A"
+DANGER_LIGHT = "#FCEEF0"
+SUCCESS = "#4F9E7A"
+SUNDAY = "#D77A84"
+SATURDAY = "#6C8FC4"
 
-# 캘린더 항목 종류별 색 (글자색, 배경색)
+# 캘린더 항목 종류별 색 (글자색, 배경색) — 파스텔
 KIND_COLORS = {
-    "event": ("#2F5E9E", "#EAF1FB"),
-    "task": ("#2C7A50", "#E8F5EE"),
-    "task_done": ("#9A9CA8", "#F1F1F4"),
-    "deadline": ("#A8620F", "#FDF3E4"),
+    "event": ("#4A72A8", "#E6EFFB"),
+    "task": ("#3F8A64", "#E4F4EB"),
+    "task_done": ("#A49FB0", "#F2F0F5"),
+    "deadline": ("#B0743A", "#FDEEDD"),
 }
 
 
@@ -39,7 +43,8 @@ FONT_SIZE_RANGE = (9, 14)
 
 # 배경색 기본 제공 목록 (이름, 색)
 BG_PRESETS = [
-    ("연회색 (기본)", DEFAULT_BG),
+    ("파스텔 라벤더 (기본)", DEFAULT_BG),
+    ("연회색", "#F6F6F8"),
     ("흰색", "#FFFFFF"),
     ("따뜻한 베이지", "#F7F4EE"),
     ("연한 파랑", "#F1F5FA"),
@@ -82,7 +87,7 @@ QPushButton#NavButton {{
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; }}
 QPushButton#NavButton:checked {{
-    background: {SURFACE}; border: 1px solid {BORDER_STRONG}; color: {TEXT}; font-weight: 700;
+    background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
 QFrame#DataFileBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 10px; }}
 
@@ -106,12 +111,12 @@ QPushButton, QToolButton {{
 QPushButton:hover, QToolButton:hover {{ background: {HOVER}; }}
 QPushButton:disabled, QToolButton:disabled {{ color: {TEXT_MUTED}; background: {BG}; }}
 QPushButton[primary="true"], QToolButton[primary="true"] {{
-    background: {PRIMARY}; border: 1px solid {PRIMARY}; color: white; font-weight: 700;
+    background: {PRIMARY_FILL}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
-QPushButton[primary="true"]:hover, QToolButton[primary="true"]:hover {{ background: {PRIMARY_DARK}; }}
+QPushButton[primary="true"]:hover, QToolButton[primary="true"]:hover {{ background: {PRIMARY_FILL_HOVER}; border-color: {PRIMARY_FILL_HOVER}; }}
 QToolButton[primary="true"] {{ padding-right: 30px; }}
 QToolButton[primary="true"]::menu-button {{
-    border: none; border-left: 1px solid rgba(255,255,255,0.35); width: 24px;
+    border: none; border-left: 1px solid rgba(94,45,67,0.18); width: 24px;
     border-top-right-radius: 8px; border-bottom-right-radius: 8px;
 }}
 QPushButton[danger="true"] {{ color: {DANGER}; border-color: #EFC9C9; }}
@@ -127,7 +132,7 @@ QPushButton[choice="true"] {{
 }}
 QPushButton[choice="true"]:hover {{ border-color: {PRIMARY}; color: {PRIMARY}; }}
 QPushButton[choice="true"]:checked {{
-    background: {PRIMARY}; border-color: {PRIMARY}; color: white; font-weight: 700;
+    background: {PRIMARY_FILL}; border-color: {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
 QPushButton[choice="true"]:disabled {{ color: {TEXT_MUTED}; background: {BG}; border-color: {BORDER}; }}
 QPushButton[segment="true"] {{
@@ -151,9 +156,9 @@ QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView {{ border: 1px solid {BORDER_STRONG}; selection-background-color: {PRIMARY_LIGHT}; selection-color: {TEXT}; }}
 QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 5px; border: 1px solid {BORDER_STRONG}; background: white; }}
-QCheckBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{check_path}"); }}
+QCheckBox::indicator:checked {{ background: {PRIMARY_FILL}; border-color: {PRIMARY}; image: url("{check_path}"); }}
 QProgressBar {{ background: {HOVER}; border: none; border-radius: 3px; height: 6px; }}
-QProgressBar::chunk {{ background: {PRIMARY}; border-radius: 3px; }}
+QProgressBar::chunk {{ background: {PRIMARY_FILL_HOVER}; border-radius: 3px; }}
 
 /* ---------- 목록·표 ---------- */
 QFrame#ClientSidebar {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}

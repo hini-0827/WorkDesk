@@ -145,7 +145,7 @@ class ReceivablesPage(BasePage):
         bar.addStretch(1)
         self.create_btn = QPushButton()
         self.create_btn.setProperty("primary", True)
-        self.create_btn.setIcon(icons.icon("plus", "#FFFFFF"))
+        self.create_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY))
         self.create_btn.setToolTip("이 달 청구 기록이 없는 기장 거래처의 청구를 현재 기장료로 만듭니다.")
         self.create_btn.clicked.connect(self._create_month)
         bar.addWidget(self.create_btn)

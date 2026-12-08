@@ -166,9 +166,9 @@ class CalendarView(QWidget):
             circle = QRect(rect.center().x() - size // 2, rect.top() + 10, size, size)
             if d == today:
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(theme.PRIMARY))
+                p.setBrush(QColor(theme.PRIMARY_FILL))
                 p.drawEllipse(circle)
-                color = "#FFFFFF"
+                color = theme.ON_PRIMARY
             p.setPen(QColor(color))
             p.drawText(circle, Qt.AlignmentFlag.AlignCenter, str(d.day))
             y = circle.bottom() + 4
@@ -189,9 +189,9 @@ class CalendarView(QWidget):
         circle = QRect(rect.left() + 6, rect.top() + 5, max(size, fm.horizontalAdvance("30") + 10), size)
         if d == today:
             p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(QColor(theme.PRIMARY))
+            p.setBrush(QColor(theme.PRIMARY_FILL))
             p.drawRoundedRect(circle, size / 2, size / 2)
-            color = "#FFFFFF"
+            color = theme.ON_PRIMARY
         p.setPen(QColor(color))
         p.drawText(circle, Qt.AlignmentFlag.AlignCenter, str(d.day))
         return circle.bottom() + 4

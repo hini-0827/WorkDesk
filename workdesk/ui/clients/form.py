@@ -58,7 +58,7 @@ class ClientForm(QWidget):
         self.subtitle = label("", "sub")
         self.save_btn = QPushButton("저장")
         self.save_btn.setProperty("primary", True)
-        self.save_btn.setIcon(icons.icon("check", "#FFFFFF"))
+        self.save_btn.setIcon(icons.icon("check", theme.ON_PRIMARY))
         self.save_btn.setMinimumWidth(110)
         self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.save_btn.setToolTip("저장 (Ctrl+S)")
