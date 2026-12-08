@@ -604,7 +604,11 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(memo_page.empty.isVisibleTo(memo_page) and not memo_page.cards)
         memo_page.search.clear()
         # 상세 검색: 모든 거래처, 거래처 지정, 기간, 중요만 → 결과 더블클릭으로 이동
-        other = next(c for c in db.list_clients() if c.id != saved.id)
+        from workdesk.core.models import Client as _Cl
+        oid = db.add_client(_Cl(code="M900", biz_no=biz("413456789"), name="메모검색상사", client_type="개인",
+                                rep_name="최", vat_type="일반", status="기장", bookkeeping_fee=100000))
+        memo_page.reload_clients()
+        other = next(c for c in db.list_clients() if c.id == oid)
         db.save_memo(ClientMemo(client_id=other.id, memo_date="2026-12-05", content="다른 거래처 부가세 자료"))
         adv = MP.AdvancedSearchDialog(db, memo_page.client, win)
         adv.keyword.setText("부가세")
