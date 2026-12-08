@@ -201,6 +201,28 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(len(self.db.list_tasks()), 1)
 
 
+class InUseMarkerTests(unittest.TestCase):
+    """'다른 컴퓨터에서 사용 중' 표시는 데이터 파일 안에 기록되고 .lock 파일은 생기지 않는다."""
+
+    def test_marker_in_db_and_no_lock_file(self):
+        from workdesk.core.storage import LockFile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "d.db")
+            open(path + ".lock", "w").write("{}")          # 예전 버전이 남긴 잠금 파일
+            db = Database(path)
+            lock = LockFile(db)
+            self.assertFalse(os.path.exists(path + ".lock"))  # 열 때 지움
+            self.assertIsNone(lock.other_holder())
+            lock.acquire()
+            self.assertEqual(sorted(os.listdir(tmp)), ["d.db"])
+            other = LockFile(db)
+            other.host = "다른PC"
+            self.assertEqual(other.other_holder()["host"], lock.host)
+            lock.release()
+            self.assertIsNone(other.other_holder())
+            db.close()
+
+
 class QueryTests(unittest.TestCase):
     def setUp(self):
         mk = lambda i, name, rep, t="개인", **kw: client(id=i, code=f"C{i}", name=name, rep_name=rep,  # noqa

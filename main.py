@@ -86,7 +86,7 @@ def main() -> int:
             cfg.pop("db_path", None)
             continue
 
-        lock = LockFile(path)
+        lock = LockFile(db)
         holder = lock.other_holder()
         if holder and not confirm_other_pc(holder):
             db.close()

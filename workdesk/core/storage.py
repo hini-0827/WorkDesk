@@ -43,40 +43,56 @@ def save_config(cfg: dict) -> None:
 
 # ---------------- 동시 사용 잠금 ----------------
 class LockFile:
-    """같은 데이터 파일을 두 PC에서 동시에 열면 동기화 충돌이 생길 수 있어 경고용 잠금 파일을 둔다."""
+    """같은 데이터 파일을 두 PC에서 동시에 열면 동기화 충돌이 생길 수 있어 '사용 중' 표시를 남긴다.
 
-    def __init__(self, db_path: str):
-        self.path = Path(db_path + ".lock")
+    표시는 별도 파일(.lock) 대신 데이터 파일 안(meta)에 기록해, 폴더에 파일이 따로 생기지 않는다.
+    예전 버전이 만든 '*.db.lock' 파일은 열 때 지운다.
+    """
+    KEY = "in_use"
+
+    def __init__(self, db):
+        self.db = db
         self.host = socket.gethostname()
         self.pid = os.getpid()
         self.owned = False
+        self._remove_legacy_file()
+
+    def _remove_legacy_file(self) -> None:
+        try:
+            Path(self.db.path + ".lock").unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    def _read(self) -> Optional[dict]:
+        try:
+            raw = self.db.get_setting(self.KEY, "")
+            return json.loads(raw) if raw else None
+        except (ValueError, Exception):  # noqa: BLE001 - 손상된 값은 무시
+            return None
 
     def other_holder(self) -> Optional[dict]:
         """다른 컴퓨터가 사용 중이면 그 정보를, 아니면 None."""
-        try:
-            info = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return None
-        if info.get("host") == self.host:
-            return None  # 같은 PC에서 비정상 종료 후 남은 잠금 → 무시
+        info = self._read()
+        if not info or info.get("host") == self.host:
+            return None  # 같은 PC에서 비정상 종료 후 남은 표시 → 무시
         return info
 
     def acquire(self) -> None:
         info = {"host": self.host, "pid": self.pid, "since": datetime.now().strftime("%Y-%m-%d %H:%M")}
         try:
-            self.path.write_text(json.dumps(info, ensure_ascii=False), encoding="utf-8")
+            self.db.set_setting(self.KEY, json.dumps(info, ensure_ascii=False))
             self.owned = True
-        except OSError:
+        except Exception:  # noqa: BLE001
             self.owned = False
 
     def release(self) -> None:
         if not self.owned:
             return
+        info = self._read()
         try:
-            info = json.loads(self.path.read_text(encoding="utf-8"))
-            if info.get("host") == self.host and info.get("pid") == self.pid:
-                self.path.unlink()
-        except (OSError, ValueError):
+            if info and info.get("host") == self.host and info.get("pid") == self.pid:
+                self.db.set_setting(self.KEY, "")
+        except Exception:  # noqa: BLE001
             pass
         self.owned = False
 

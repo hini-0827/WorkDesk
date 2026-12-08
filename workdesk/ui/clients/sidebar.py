@@ -19,15 +19,15 @@ ID_ROLE = Qt.ItemDataRole.UserRole
 INFO_ROLE = Qt.ItemDataRole.UserRole + 1
 EXPANDED_ROLE = Qt.ItemDataRole.UserRole + 2
 
-PUBLIC_TAG_COLORS = ("#6B4FA0", "#F1ECF8")
+PUBLIC_TAG_COLORS = ("#7774B6", "#E7E6F3")
 # 원천세 신고유형이 '미설정'인 거래처 배경색 (바로 구분되도록)
-WHT_UNSET_BG = "#FFF1DC"
-WHT_UNSET_HOVER = "#FCE5C2"
-WHT_UNSET_MARK = "#E39B2F"
+WHT_UNSET_BG = "#F7EADB"
+WHT_UNSET_HOVER = "#F0D8B8"
+WHT_UNSET_MARK = "#C6A692"
 STATUS_TAG_COLORS = {
-    "신고대리": ("#6B5B95", "#EFEBF8"),
-    "폐업": ("#7A7C88", "#EFEFF3"),
-    "이관": ("#A8620F", "#FDF3E4"),
+    "신고대리": ("#565D83", "#DBE6EB"),
+    "폐업": ("#636464", "#EEEAE6"),
+    "이관": ("#8F5E53", "#F0D8B8"),
 }
 
 
@@ -93,7 +93,7 @@ class ClientDelegate(QStyledItemDelegate):
         if cluster != "single":
             top = r.top() + (14 if cluster == "first" else 0)
             bottom = r.bottom() - (14 if cluster == "last" else -1)
-            p.setPen(QPen(QColor("#E3C3CC"), 2))
+            p.setPen(QPen(QColor("#E5BBBE"), 2))
             p.drawLine(r.left() + 14, top, r.left() + 14, bottom)
 
         x = r.left() + 26

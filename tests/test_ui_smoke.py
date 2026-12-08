@@ -62,7 +62,7 @@ class UiSmokeTest(unittest.TestCase):
         db.save_task(Task(title="지난 일", due_date="2020-01-01"))
 
         ctx = AppContext(db)
-        win = MainWindow(ctx, LockFile(db.path))
+        win = MainWindow(ctx, LockFile(db))
         win.show()
         self.app.processEvents()
         home, schedule, tasks, clients, recv = win.pages
@@ -442,9 +442,10 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부
-        # 파스텔 톤: 예전 기본 배경으로 저장된 설정은 한 번만 새 파스텔 기본으로
-        storage.save_config({"appearance": {"bg": "#F6F6F8", "font_size": 11}})
-        self.assertEqual(load_appearance()["bg"], theme.DEFAULT_BG)
+        # 흰색 기본: 예전 기본 배경으로 저장된 설정은 한 번만 새 기본(흰색)으로
+        self.assertEqual(theme.DEFAULT_BG, "#FFFFFF")
+        storage.save_config({"appearance": {"bg": "#F7F5FA", "font_size": 11}})
+        self.assertEqual(load_appearance()["bg"], "#FFFFFF")
         save_cfg = storage.load_config()
         save_cfg["appearance"]["bg"] = "#F6F6F8"            # 이후 사용자가 연회색을 직접 고르면 유지
         storage.save_config(save_cfg)

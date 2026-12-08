@@ -6,35 +6,39 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QWidget
 
-# ── 파스텔 톤 색상 ───────────────────────────────────────────
-DEFAULT_BG = "#F7F5FA"            # 아주 연한 라벤더 회색
-BG = DEFAULT_BG                   # 작업 영역 배경 (화면 설정에서 변경 가능)
+# ── 색상: 흰색 바탕 + 보내주신 파스텔 색상표에서 고른 조합 ──────────────
+#   포인트(로즈): F2D3D5 · E5BBBE · D4A3A1 · C39599
+#   일정(세이지): D6E1D6 · 5C6E56   신고기한(살구): F0D8B8 · 8F5E53
+#   할 일(라벤더 그레이): DBE6EB · 565D83   완료: F5ECDA · B1A995
+#   글자: 444447 · 636464 · B1A995
+DEFAULT_BG = "#FFFFFF"            # 작업 영역 배경: 흰색 (화면 설정에서 변경 가능)
+BG = DEFAULT_BG
 SURFACE = "#FFFFFF"               # 카드·사이드바
-BORDER = "#ECE8F2"
-BORDER_STRONG = "#DED8E8"
-TEXT = "#2A2733"
-TEXT_SUB = "#6B6678"
-TEXT_MUTED = "#A49FB0"
-PRIMARY = "#C27C96"               # 포인트(글자·테두리·강조선): 파스텔 로즈를 조금 진하게
-PRIMARY_FILL = "#F4CAD7"          # 주요 버튼·선택 상태 바탕 (파스텔 핑크)
-PRIMARY_FILL_HOVER = "#EDB7C8"
-ON_PRIMARY = "#5E2D43"            # 파스텔 바탕 위 글자색 (읽기 쉬운 진한 로즈)
+BORDER = "#ECE7E5"
+BORDER_STRONG = "#DDD6D3"
+TEXT = "#444447"
+TEXT_SUB = "#636464"
+TEXT_MUTED = "#B1A995"
+PRIMARY = "#C39599"               # 포인트(글자·테두리·강조선)
+PRIMARY_FILL = "#E5BBBE"          # 주요 버튼·선택 상태 바탕
+PRIMARY_FILL_HOVER = "#D4A3A1"
+ON_PRIMARY = "#4F3A40"            # 포인트 바탕 위 글자 (진한 로즈 브라운)
 PRIMARY_DARK = PRIMARY_FILL_HOVER
-PRIMARY_LIGHT = "#FBEFF3"
-PRIMARY_TINT = "#FDF6F9"
-HOVER = "#F4F1F8"
-DANGER = "#D0707A"
-DANGER_LIGHT = "#FCEEF0"
-SUCCESS = "#857E93"               # 완료·발급·입금 표시 (차분한 회보라)
-SUNDAY = "#D77A84"
-SATURDAY = "#8E86B0"              # 토요일 (연보라)
+PRIMARY_LIGHT = "#F9EDEE"         # F2D3D5 보다 한 단계 옅게
+PRIMARY_TINT = "#FCF6F6"
+HOVER = "#F7F3F2"
+DANGER = "#C8685E"                # 미수 (DB7E6A 계열을 글자로 읽히게 조금 진하게)
+DANGER_LIGHT = "#FBEDEA"
+SUCCESS = "#6A756A"               # 발급·입금 (차분한 올리브 그레이)
+SUNDAY = "#DB7E6A"
+SATURDAY = "#7774B6"
 
-# 캘린더 항목 종류별 색 (글자색, 배경색) — 파랑·초록 대신 파스텔 라벤더·연회색
+# 캘린더 항목 종류별 색 (글자색, 배경색)
 KIND_COLORS = {
-    "event": ("#6B5B95", "#EFEBF8"),     # 일정: 파스텔 라벤더
-    "task": ("#5E5A68", "#F0EFF3"),      # 할 일: 옅은 회색
-    "task_done": ("#ABA7B5", "#F6F5F8"),
-    "deadline": ("#B0743A", "#FDEEDD"),
+    "event": ("#5C6E56", "#D6E1D6"),     # 일정: 세이지
+    "deadline": ("#8F5E53", "#F0D8B8"),  # 신고기한: 살구
+    "task": ("#565D83", "#DBE6EB"),      # 할 일: 라벤더 그레이
+    "task_done": ("#B1A995", "#F5ECDA"), # 완료한 할 일: 크림
 }
 
 
@@ -43,9 +47,9 @@ FONT_SIZE_RANGE = (9, 14)
 
 # 배경색 기본 제공 목록 (이름, 색)
 BG_PRESETS = [
-    ("파스텔 라벤더 (기본)", DEFAULT_BG),
+    ("흰색 (기본)", DEFAULT_BG),
+    ("파스텔 라벤더", "#F7F5FA"),
     ("연회색", "#F6F6F8"),
-    ("흰색", "#FFFFFF"),
     ("따뜻한 베이지", "#F7F4EE"),
     ("연한 파랑", "#F1F5FA"),
     ("연한 초록", "#F1F6F2"),
