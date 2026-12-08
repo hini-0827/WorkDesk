@@ -7,7 +7,7 @@ from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QWidget
 
 # ── 색상: 흰색 바탕 + 'Cotton Candy' 팔레트(파란색 제외) ──────────────────
-#   회청색 C8CED6 · 연회색 E7E4E2 · 연핑크 F0CFCC · 더스티 로즈 BA8C8A
+#   연회색 E7E4E2 · 연핑크 F0CFCC · 더스티 로즈 BA8C8A  (푸른 기가 있는 색은 쓰지 않음)
 #   (글자로 쓰는 색은 같은 색을 진하게 한 톤으로 읽기 쉽게)
 DEFAULT_BG = "#FFFFFF"            # 작업 영역 배경: 흰색 (화면 설정에서 변경 가능)
 BG = DEFAULT_BG
@@ -27,17 +27,17 @@ PRIMARY_TINT = "#FCF5F4"
 HOVER = "#F5F3F2"                 # 연회색을 더 옅게
 DANGER = "#A9605C"                # 미수 (더스티 로즈를 진하게)
 DANGER_LIGHT = "#F9EBE9"
-SUCCESS = "#6F7887"               # 발급·입금 (회청색을 진하게)
+SUCCESS = "#7A7270"               # 발급·입금 (따뜻한 회색)
 WARN = "#A9726F"                  # 미발급 (더스티 로즈 글자)
 SUNDAY = "#BA8C8A"
-SATURDAY = "#8A93A1"
+SATURDAY = "#8A8482"               # 토요일 (따뜻한 회색)
 
 # 캘린더 항목 종류별 색 (글자색, 배경색)
 KIND_COLORS = {
     "event": ("#8A5A58", "#F0CFCC"),     # 일정: 연핑크
     "deadline": ("#FFFFFF", "#BA8C8A"),  # 신고기한: 더스티 로즈
-    "task": ("#4D5562", "#C8CED6"),      # 할 일: 회청색
-    "task_done": ("#9A9592", "#E7E4E2"), # 완료한 할 일: 연회색
+    "task": ("#5E5856", "#E7E4E2"),      # 할 일: 연회색
+    "task_done": ("#AAA4A1", "#F5F3F2"), # 완료한 할 일: 더 옅은 회색
 }
 # 범례 점 색 = 캘린더에 표시되는 바탕색과 같게
 KIND_DOT = {k: v[1] for k, v in KIND_COLORS.items()}
@@ -51,11 +51,7 @@ BG_PRESETS = [
     ("흰색 (기본)", DEFAULT_BG),
     ("연회색", "#F5F3F2"),
     ("연핑크", "#FCF5F4"),
-    ("연회청", "#F3F5F8"),
     ("따뜻한 베이지", "#F7F4EE"),
-    ("연한 파랑", "#F1F5FA"),
-    ("연한 초록", "#F1F6F2"),
-    ("연한 분홍", "#FAF3F5"),
 ]
 
 
@@ -184,9 +180,9 @@ QHeaderView::section {{
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: #D4D4DB; border-radius: 4px; min-height: 30px; }}
+QScrollBar::handle:vertical {{ background: #DAD6D4; border-radius: 4px; min-height: 30px; }}
 QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: #D4D4DB; border-radius: 4px; min-width: 30px; }}
+QScrollBar::handle:horizontal {{ background: #DAD6D4; border-radius: 4px; min-width: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ width: 0; height: 0; }}
 QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 

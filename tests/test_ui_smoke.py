@@ -515,6 +515,13 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(load_appearance()["bg"], "#F6F6F8")
         css = theme.build_stylesheet(theme.DEFAULT_BG, 10, "x")
         self.assertIn(theme.PRIMARY_FILL, css)
+        # 푸른 계열 색은 쓰지 않음 (할 일 포함)
+        import colorsys
+        for name in ("task", "task_done", "event", "deadline"):
+            for hexc in theme.KIND_COLORS[name]:
+                r, g, b = (int(hexc[i:i + 2], 16) / 255 for i in (1, 3, 5))
+                h, _l, sat = colorsys.rgb_to_hls(r, g, b)
+                self.assertFalse(0.45 <= h <= 0.75 and sat > 0.08, f"{name} {hexc} 푸른색")
         self.assertNotIn("color: white; font-weight: 700", css)   # 파스텔 바탕 위 흰 글씨 없음
         # 업데이트 알림 창
         from workdesk.core.updater import ReleaseInfo

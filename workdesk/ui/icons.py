@@ -59,7 +59,7 @@ def _render(name: str, color: str, px: int, stroke: float = 1.8) -> QImage:
 
 
 @lru_cache(maxsize=256)
-def icon(name: str, color: str = "#5F6270", size: int = 18) -> QIcon:
+def icon(name: str, color: str = "#6E6866", size: int = 18) -> QIcon:
     ic = QIcon()
     for scale in (1, 2):
         img = _render(name, color, size * scale)

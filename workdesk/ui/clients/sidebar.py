@@ -19,13 +19,13 @@ ID_ROLE = Qt.ItemDataRole.UserRole
 INFO_ROLE = Qt.ItemDataRole.UserRole + 1
 EXPANDED_ROLE = Qt.ItemDataRole.UserRole + 2
 
-PUBLIC_TAG_COLORS = ("#4D5562", "#C8CED6")
+PUBLIC_TAG_COLORS = ("#6E6866", "#E7E4E2")
 # 원천세 신고유형이 '미설정'인 거래처 배경색 (바로 구분되도록)
 WHT_UNSET_BG = "#F9EBE9"
 WHT_UNSET_HOVER = "#F0CFCC"
 WHT_UNSET_MARK = "#BA8C8A"
 STATUS_TAG_COLORS = {
-    "신고대리": ("#4D5562", "#E3E7EC"),
+    "신고대리": ("#8A5A58", "#F9EBE9"),
     "폐업": ("#8A8482", "#E7E4E2"),
     "이관": ("#8A5A58", "#F0CFCC"),
 }
