@@ -291,6 +291,8 @@ class UiSmokeTest(unittest.TestCase):
             self.assertEqual(it.font().family(), self.app.font().family())
             self.assertEqual(it.font().pixelSize(), self.app.font().pixelSize())
             self.assertTrue(it.font().bold())
+            hdr = clients.table.table.horizontalHeader()
+            self.assertEqual(hdr.sectionResizeMode(1), hdr.ResizeMode.Stretch)
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부

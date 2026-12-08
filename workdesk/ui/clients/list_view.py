@@ -4,7 +4,7 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from ...core import constants as C
@@ -58,11 +58,10 @@ class ClientTable(Card):
         self.table.setCursor(Qt.CursorShape.PointingHandCursor)
         hh = self.table.horizontalHeader()
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        # 상호명은 남는 폭을 모두 쓰고, 나머지 열은 내용 폭에 맞춤 → 상호명이 잘리지 않게
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for i, w in enumerate([100, 0, 100, 130, 80, 80, 100, 70, 130]):
-            if w:
-                self.table.setColumnWidth(i, w)
+        hh.setMinimumSectionSize(48)
         self.table.cellClicked.connect(self._clicked)
         self.body.addWidget(self.table, 1)
 
@@ -74,7 +73,8 @@ class ClientTable(Card):
 
     def set_clients(self, clients: list[Client], total: int) -> None:
         self._clients, self._total = clients, total
-        base = self.table.font()                         # 현재 화면 설정 글꼴
+        base = QApplication.font()                       # 현재 화면 설정 글꼴 (표의 글꼴이 늦게 바뀌는 경우 대비)
+        self.table.setFont(base)
         bold = theme.sized(base, 0, bold=True)
         self.table.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
         self.table.horizontalHeader().setFont(theme.sized(base, 0))
@@ -93,6 +93,8 @@ class ClientTable(Card):
                 if col == 0:
                     it.setData(Qt.ItemDataRole.UserRole, c.id)
                 it.setFont(bold if col == 1 else base)
+                if col == 1:
+                    it.setToolTip(v)
                 if c.status == "폐업":
                     it.setForeground(QColor(theme.TEXT_MUTED))
                 self.table.setItem(r, col, it)
