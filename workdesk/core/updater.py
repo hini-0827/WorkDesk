@@ -9,7 +9,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import ssl
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -140,3 +142,45 @@ def download(info: ReleaseInfo, dest_dir: Path,
     except urllib.error.URLError as e:
         part.unlink(missing_ok=True)
         raise OSError(f"다운로드하지 못했습니다: {e.reason}") from e
+
+
+# ---------------- 실행 중인 프로그램 자리에 새 버전 설치 ----------------
+def running_exe() -> Optional[Path]:
+    """실행 파일(WorkDesk.exe)로 실행 중이면 그 경로, 소스로 실행 중이면 None."""
+    if getattr(sys, "frozen", False) and sys.executable.lower().endswith(".exe"):
+        return Path(sys.executable)
+    return None
+
+
+def _old_path(current_exe: Path) -> Path:
+    return current_exe.with_name(current_exe.name + ".old")
+
+
+def install_in_place(new_file: Path, current_exe: Path) -> Path:
+    """새 실행 파일을 지금 쓰는 WorkDesk.exe 자리로 옮긴다.
+
+    Windows는 실행 중인 exe를 덮어쓸 수 없지만 이름은 바꿀 수 있으므로,
+    지금 파일을 'WorkDesk.exe.old'로 바꾼 뒤 새 파일을 원래 이름으로 옮긴다.
+    바탕화면·작업표시줄 바로가기는 그대로 새 버전을 연다. 실패하면 원래대로 되돌린다.
+    """
+    old = _old_path(current_exe)
+    if old.exists():
+        old.unlink()
+    current_exe.rename(old)
+    try:
+        shutil.move(str(new_file), str(current_exe))
+    except OSError:
+        if not current_exe.exists():
+            old.rename(current_exe)
+        raise
+    return current_exe
+
+
+def cleanup_old(current_exe: Optional[Path]) -> None:
+    """지난 업데이트 때 남은 'WorkDesk.exe.old'를 지운다 (실행 시)."""
+    if current_exe is None:
+        return
+    try:
+        _old_path(current_exe).unlink(missing_ok=True)
+    except OSError:
+        pass

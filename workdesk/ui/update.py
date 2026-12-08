@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from typing import Optional
 
-from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QProcess, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
                                QPushButton, QVBoxLayout)
@@ -67,8 +67,8 @@ class UpdateDialog(QDialog):
         notes.setMinimumHeight(160)
         card.body.addWidget(notes)
         lay.addWidget(card)
-        lay.addWidget(label("데이터 파일은 그대로 두고 프로그램만 바뀝니다. 새 파일을 받은 뒤 기존 WorkDesk.exe 대신 실행하세요.",
-                            "muted"))
+        lay.addWidget(label("데이터 파일은 그대로 두고 프로그램만 바뀝니다. 지금 쓰는 WorkDesk.exe 자리에 새 버전이 설치되므로 "
+                            "바탕화면·작업표시줄 아이콘을 그대로 쓰면 됩니다.", "muted"))
         btns = QHBoxLayout()
         skip = QPushButton("이 버전 건너뛰기")
         skip.setProperty("flat", True)
@@ -141,15 +141,23 @@ class UpdateDialog(QDialog):
             return
         self.accept()
         win = self.parent()
-        if sys.platform.startswith("win") and str(path).lower().endswith(".exe"):
+        current = updater.running_exe()
+        if current is not None and str(path).lower().endswith(".exe"):
+            try:
+                installed = updater.install_in_place(path, current)
+            except OSError as e:
+                QMessageBox.warning(win, "업데이트", f"새 버전을 지금 프로그램 자리에 설치하지 못했습니다.\n{e}\n\n"
+                                                    f"받은 파일을 직접 실행해 주세요:\n{path}")
+                QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+                return
             r = QMessageBox.question(
-                win, "다운로드 완료",
-                f"새 버전을 내려받았습니다.\n{path}\n\n지금 업무데스크를 종료하고 새 버전을 실행할까요?",
+                win, "업데이트 준비 완료",
+                f"새 버전({self.info.tag})을 설치했습니다.\n지금 업무데스크를 다시 시작할까요?\n\n"
+                "‘아니요’를 누르면 다음에 실행할 때부터 새 버전이 열립니다.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if r == QMessageBox.StandardButton.Yes and win is not None and win.close():
-                from PySide6.QtCore import QProcess
-                QProcess.startDetached(str(path), [])
-                return
+                QProcess.startDetached(str(installed), [])
+            return
         QMessageBox.information(win, "다운로드 완료", f"새 버전을 내려받았습니다.\n{path}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 

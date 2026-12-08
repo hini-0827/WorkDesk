@@ -39,6 +39,9 @@ def main() -> int:
     from PySide6.QtCore import QLocale
 
     QLocale.setDefault(QLocale(QLocale.Language.Korean, QLocale.Country.SouthKorea))
+    from workdesk.core import updater
+    updater.cleanup_old(updater.running_exe())   # 지난 업데이트 때 남은 WorkDesk.exe.old 정리
+
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     from workdesk.ui.appearance import load_appearance

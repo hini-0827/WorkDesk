@@ -49,6 +49,27 @@ class UpdaterTests(unittest.TestCase):
             self.assertIsNone(updater.download(info, out, cancelled=lambda: True))
             self.assertFalse(any(p.suffix == ".part" for p in out.iterdir()))
 
+    def test_install_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cur = Path(tmp) / "WorkDesk.exe"
+            cur.write_bytes(b"old")
+            new = Path(tmp) / "dl" / "WorkDesk_v9.9.9.exe"
+            new.parent.mkdir()
+            new.write_bytes(b"new")
+            out = updater.install_in_place(new, cur)
+            self.assertEqual(out, cur)
+            self.assertEqual(cur.read_bytes(), b"new")            # 같은 자리에 새 버전
+            self.assertTrue((Path(tmp) / "WorkDesk.exe.old").exists())
+            self.assertFalse(new.exists())
+            updater.cleanup_old(cur)
+            self.assertFalse((Path(tmp) / "WorkDesk.exe.old").exists())
+            # 실패하면 원래 파일로 되돌림
+            missing = Path(tmp) / "없는파일.exe"
+            with self.assertRaises(OSError):
+                updater.install_in_place(missing, cur)
+            self.assertEqual(cur.read_bytes(), b"new")
+            self.assertIsNone(updater.running_exe())                # 소스 실행 시
+
 
 if __name__ == "__main__":
     unittest.main()
