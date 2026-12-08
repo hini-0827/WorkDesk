@@ -232,11 +232,21 @@ def make_font(family: str, pixel_size: int, bold: bool = False) -> QFont:
     f = QFont(family)
     f.setPixelSize(max(8, int(pixel_size)))
     f.setBold(bold)
-    # 글자 윤곽을 화면 픽셀 격자에 맞춰 또렷하게 (Windows 기본 프로그램과 같은 방식)
-    f.setHintingPreference(QFont.HintingPreference.PreferFullHinting if sys.platform.startswith("win")
-                           else QFont.HintingPreference.PreferDefaultHinting)
+    f.setHintingPreference(hinting_for(family))
     f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
     return f
+
+
+# 글자 윤곽을 화면 픽셀에 딱 맞추는 '완전 힌팅'은 Windows 기본 글꼴(맑은 고딕 등)처럼 힌팅 정보가 충실한 글꼴에서만
+# 선명하고, 다른 글꼴(OTF·웹폰트 등)에서는 획이 뭉개지거나 깨져 보일 수 있어 그 외 글꼴은 글꼴 기본값을 쓴다.
+FULL_HINTING_FONTS = {"malgun gothic", "맑은 고딕", "gulim", "굴림", "dotum", "돋움", "batang", "바탕",
+                      "segoe ui", "arial", "tahoma", "verdana"}
+
+
+def hinting_for(family: str):
+    if sys.platform.startswith("win") and family.strip().casefold() in FULL_HINTING_FONTS:
+        return QFont.HintingPreference.PreferFullHinting
+    return QFont.HintingPreference.PreferDefaultHinting
 
 
 def font_px(font: QFont) -> int:
@@ -251,6 +261,7 @@ def sized(font: QFont, delta_px: int = 0, bold=None) -> QFont:
     """기준 글꼴에서 크기만 정수 픽셀로 바꾼 글꼴 (직접 그리는 화면용)."""
     f = QFont(font)
     f.setPixelSize(max(8, font_px(font) + int(delta_px)))
+    f.setHintingPreference(hinting_for(f.family()))
     if bold is not None:
         f.setBold(bold)
     return f

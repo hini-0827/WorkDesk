@@ -5,7 +5,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ...core import constants as C
@@ -104,11 +104,22 @@ class ClientForm(QWidget):
         self.biz_no.editingFinished.connect(lambda: self._reformat(self.biz_no, format_biz_no))
         self.name = QLineEdit()
         self.name.setPlaceholderText("회사명(상호)")
-        self.client_type = ChoiceButtons(C.CLIENT_TYPES)
+        # 구분은 법인/개인, 공익법인은 부가세 구분 옆 체크로 (저장 값은 기존과 같이 '공익법인')
+        self.client_type = ChoiceButtons(["법인", "개인"])
         self.client_type.changed.connect(self._update_corp_fields)
+        self.public_cb = QCheckBox("공익법인")
+        self.public_cb.setToolTip("공익법인이면 체크하세요 (구분이 ‘법인’일 때 선택 가능)")
+        self.public_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         self.address = QLineEdit()
         self.rep_name = QLineEdit()
         self.vat_type = ChoiceButtons(C.VAT_TYPES)
+        vat_box = QWidget()
+        vl = QHBoxLayout(vat_box)
+        vl.setContentsMargins(0, 0, 0, 0)
+        vl.setSpacing(14)
+        vl.addWidget(self.vat_type)
+        vl.addWidget(self.public_cb)
+        vl.addStretch(1)
         self.status = ChoiceButtons(C.STATUSES)
         self.status.changed.connect(self._update_fee_field)
 
@@ -161,7 +172,7 @@ class ClientForm(QWidget):
             [("거래처코드", True, self.code), ("사업자번호", True, self.biz_no)],
             [("상호명", True, self.name), ("구분", True, self.client_type)],
             [("주소", False, self.address)],
-            [("대표자명", True, self.rep_name), ("부가세 구분", False, self.vat_type)],
+            [("대표자명", True, self.rep_name), ("부가세 구분", False, vat_box)],
             [("상태", False, self.status), ("대표자 주민번호", False, rrn_box)],
             [("법인등록번호", False, self.corp_reg_no), ("결산월", False, self.fiscal_month)],
             [("기장료", False, fee_box)],
@@ -176,7 +187,7 @@ class ClientForm(QWidget):
                     g.addWidget(_field_label(t, req), r, i * 2)
                     g.addWidget(w, r, i * 2 + 1)
         card.body.addLayout(g)
-        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’ 또는 ‘공익법인’일 때 입력할 수 있습니다.", "muted")
+        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’일 때 입력할 수 있습니다(공익법인 포함).", "muted")
         card.body.addWidget(self.corp_hint)
 
         self._fields = {
@@ -231,6 +242,7 @@ class ClientForm(QWidget):
         for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no, self.fee):
             w.setText("")
         self.client_type.set_value("")
+        self.public_cb.setChecked(False)
         self.vat_type.set_value(C.DEFAULT_VAT)
         self.status.set_value(C.DEFAULT_STATUS)
         self.fiscal_month.setCurrentIndex(0)
@@ -255,7 +267,8 @@ class ClientForm(QWidget):
         self.code.setText(c.code)
         self.biz_no.setText(format_biz_no(c.biz_no))
         self.name.setText(c.name)
-        self.client_type.set_value(c.client_type)
+        self.client_type.set_value("법인" if c.client_type == "공익법인" else c.client_type)
+        self.public_cb.setChecked(c.client_type == "공익법인")
         self.address.setText(c.address)
         self.rep_name.setText(c.rep_name)
         self.vat_type.set_value(c.vat_type)
@@ -344,17 +357,24 @@ class ClientForm(QWidget):
 
     def _update_corp_fields(self) -> None:
         is_corp = self.client_type.value() in C.CORP_TYPES
+        self.public_cb.setEnabled(self.client_type.value() == "법인")
+        if self.client_type.value() != "법인" and self.public_cb.isChecked():
+            self.public_cb.setChecked(False)
         self.corp_reg_no.setEnabled(is_corp)
         self.fiscal_month.setEnabled(is_corp)
         self.corp_hint.setVisible(not is_corp)
         if is_corp and self.fiscal_month.currentIndex() == 0 and self.client_id is None:
             self.fiscal_month.setCurrentIndex(C.DEFAULT_FISCAL_MONTH)
 
+    def _client_type(self) -> str:
+        t = self.client_type.value()
+        return "공익법인" if t == "법인" and self.public_cb.isChecked() else t
+
     def _collect(self) -> Client:
         is_corp = self.client_type.value() in C.CORP_TYPES
         return Client(
             id=self.client_id, code=self.code.text(), biz_no=self.biz_no.text(), name=self.name.text(),
-            client_type=self.client_type.value(), address=self.address.text(),
+            client_type=self._client_type(), address=self.address.text(),
             rep_name=self.rep_name.text(), vat_type=self.vat_type.value(), status=self.status.value(),
             rrn=self._rrn_value(), corp_reg_no=self.corp_reg_no.text() if is_corp else "",
             fiscal_month=self.fiscal_month.currentData() if is_corp else None,

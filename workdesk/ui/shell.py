@@ -140,7 +140,8 @@ class MainWindow(QMainWindow):
     def open_appearance(self) -> None:
         from .appearance import AppearanceDialog
         AppearanceDialog(self).exec()
-        for p in self.pages:
+        for p in self.pages:          # 표 등 글꼴을 직접 지정한 곳도 새 글꼴로 다시 그림
+            p.on_activated()
             p.update()
 
     def switch_to(self, index: int) -> None:

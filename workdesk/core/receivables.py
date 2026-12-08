@@ -156,3 +156,71 @@ def build_year(db, year: int) -> tuple[list[YearRow], YearSummary]:
         total.unpaid += y.unpaid
         total.unpaid_clients += 1 if y.unpaid else 0
     return out, total
+
+
+# ---------------- 연간 청구·세금계산서 대조 ----------------
+@dataclass
+class InvoiceCell:
+    billed: int = 0       # 그 달 청구액 (기장료 + 조정료)
+    issued: int = 0       # 세금계산서를 발급한 금액
+
+    @property
+    def unissued(self) -> int:
+        return max(self.billed - self.issued, 0)
+
+
+@dataclass
+class InvoiceYearRow:
+    client: Client
+    months: list = field(default_factory=lambda: [None] * 12)   # InvoiceCell 또는 None(청구 없음)
+
+    @property
+    def billed(self) -> int:
+        return sum(c.billed for c in self.months if c)
+
+    @property
+    def issued(self) -> int:
+        return sum(c.issued for c in self.months if c)
+
+    @property
+    def unissued(self) -> int:
+        return sum(c.unissued for c in self.months if c)
+
+
+@dataclass
+class InvoiceYearSummary:
+    billed: int = 0
+    issued: int = 0
+    unissued: int = 0
+    unissued_count: int = 0       # 미발급 세금계산서 건수 (기장료·조정료 각각)
+    monthly_billed: list = field(default_factory=lambda: [0] * 12)
+    monthly_issued: list = field(default_factory=lambda: [0] * 12)
+
+
+def issued_amount(r: Receivable) -> int:
+    return (r.fee if r.invoice_issued else 0) + (r.adjust_amount if r.adjust_invoice_issued else 0)
+
+
+def build_year_invoices(db, year: int) -> tuple[list[InvoiceYearRow], InvoiceYearSummary]:
+    """그 해 거래처별·월별 청구액과 세금계산서 발급 금액을 대조한다."""
+    clients = {c.id: c for c in db.list_clients()}
+    rows: dict[int, InvoiceYearRow] = {}
+    s = InvoiceYearSummary()
+    for r in db.list_receivables(until_month=f"{year:04d}-12"):
+        if not r.month.startswith(f"{year:04d}-") or r.client_id not in clients or not r.total:
+            continue
+        m = int(r.month[5:7]) - 1
+        row = rows.setdefault(r.client_id, InvoiceYearRow(clients[r.client_id]))
+        cell = row.months[m] or InvoiceCell()
+        cell.billed += r.total
+        cell.issued += issued_amount(r)
+        row.months[m] = cell
+        s.monthly_billed[m] += r.total
+        s.monthly_issued[m] += issued_amount(r)
+        s.unissued_count += not_issued_count(r)
+    out = sorted(rows.values(), key=lambda y: ("".join(y.client.name.split()).casefold(), y.client.code))
+    for y in out:
+        s.billed += y.billed
+        s.issued += y.issued
+        s.unissued += y.unissued
+    return out, s

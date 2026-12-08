@@ -286,6 +286,16 @@ class UiSmokeTest(unittest.TestCase):
         f.name.setText("테스트상사(수정)")
         self.assertTrue(f.is_dirty())
         self.assertTrue(f.save())
+        # 공익법인: 구분은 법인/개인, 공익법인은 부가세 구분 옆 체크
+        self.assertEqual(list(f.client_type.buttons), ["법인", "개인"])
+        f.public_cb.setChecked(True)
+        self.assertTrue(f.save())
+        self.assertEqual(db.get_client(saved.id).client_type, "공익법인")
+        f.load_client(saved.id)
+        self.assertEqual((f.client_type.value(), f.public_cb.isChecked()), ("법인", True))
+        f.public_cb.setChecked(False)
+        self.assertTrue(f.save())
+        self.assertEqual(db.get_client(saved.id).client_type, "법인")
         self.assertEqual(db.get_client(saved.id).name, "테스트상사(수정)")
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")  # 주민번호 유지
 
@@ -367,6 +377,7 @@ class UiSmokeTest(unittest.TestCase):
         recv.table.item(row_index(), RP.C_CHECK).setCheckState(Qt.CheckState.Checked)
         self.assertIn(saved.id, recv._checked)
         self.assertIn("1곳 체크", recv.tools_btn.text())
+        self.assertTrue(recv.tools_btn.text().startswith("도구모음"))
         self.assertEqual(recv._bulk_issue(adjust=False, confirm=False), 1)
         self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).record.invoice_issued)
         self.assertEqual(recv._bulk_pay_full(confirm=False), 1)
@@ -378,7 +389,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(recv.table.item(row_index(), RP.C_CHECK).checkState() == Qt.CheckState.Checked)  # 체크 유지
         recv._check_all(False)
         self.assertEqual(recv._checked, set())
-        self.assertEqual(recv.tools_btn.text().strip(), "도구")
+        self.assertEqual(recv.tools_btn.text().strip(), "도구모음")
         self.assertEqual(RP.parse_date_input("2026-12-08", 2026), ("2026-12-08", None))
         self.assertEqual(RP.parse_date_input("1208", 2026), ("2026-12-08", None))
         self.assertIsNotNone(RP.parse_date_input("13.40", 2026)[1])
@@ -390,6 +401,14 @@ class UiSmokeTest(unittest.TestCase):
         recv.refresh()
         self.assertEqual(recv.stack.currentIndex(), 1)
         self.assertIn("250,000", recv.y_unpaid.value.text())
+        self.assertLessEqual(recv.ytable.columnWidth(0), 200)                 # 상호명 칸 너무 넓지 않게
+        recv.year_view_seg.set_value("청구·세금계산서 대조")
+        recv._refresh_year()
+        self.assertEqual(recv.year_stack.currentIndex(), 1)
+        self.assertIn("450,000", recv.y_billed.value.text())                 # 연간 청구액
+        self.assertEqual(recv.itable.horizontalHeaderItem(15).text(), "미발급 금액")
+        recv.year_view_seg.set_value("미수")
+        recv._refresh_year()
         recv._year_cell_open(0, int(recv.month[5:7]))
         self.assertEqual(recv.stack.currentIndex(), 0)
 

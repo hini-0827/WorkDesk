@@ -135,6 +135,20 @@ class ReceivableTests(unittest.TestCase):
         rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
         self.assertEqual((rec.vat, rec.total), (0, 150000))
 
+    def test_year_invoice_reconciliation(self):
+        R.create_month(self.db, "2026-01")
+        R.create_month(self.db, "2026-02")
+        jan = R.find_row(R.build_month(self.db, "2026-01"), self.a).record
+        jan.invoice_issued = True
+        jan.adjust_amount = 300000            # 조정료는 미발급
+        self.db.save_receivable(jan)
+        rows, s = R.build_year_invoices(self.db, 2026)
+        a = next(r for r in rows if r.client.id == self.a)
+        self.assertEqual((a.months[0].billed, a.months[0].issued, a.months[0].unissued), (450000, 150000, 300000))
+        self.assertEqual((a.billed, a.issued, a.unissued), (600000, 150000, 450000))
+        self.assertIsNone(a.months[2])
+        self.assertEqual((s.billed, s.issued, s.unissued, s.unissued_count), (1040000, 150000, 890000, 4))
+
     def test_month_helpers(self):
         self.assertEqual(R.shift_month("2026-12", 1), "2027-01")
         self.assertEqual(R.shift_month("2026-01", -1), "2025-12")

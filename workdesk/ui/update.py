@@ -6,7 +6,7 @@ from typing import Optional
 
 from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
+from PySide6.QtWidgets import (QDialog, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
                                QPushButton, QVBoxLayout)
 
 from .. import APP_VERSION
@@ -121,8 +121,17 @@ class UpdateDialog(QDialog):
             self._open_page()
             self.accept()
             return
-        self._progress = QProgressDialog("새 버전을 내려받는 중…", "취소", 0, 100, self)
+        self._progress = QProgressDialog(self)
         self._progress.setWindowTitle("다운로드")
+        # 진행 글자(예: 12.3 / 53.2 MB)가 길어져도 잘리지 않게 넉넉한 폭과 줄바꿈
+        lb = QLabel("새 버전을 내려받는 중…")
+        lb.setWordWrap(True)
+        lb.setMinimumWidth(360)
+        self._progress.setLabel(lb)
+        self._progress.setCancelButtonText("취소")
+        self._progress.setRange(0, 100)
+        self._progress.setMinimumWidth(460)
+        self._progress.resize(480, 150)
         self._progress.setMinimumDuration(0)
         self._progress.setAutoClose(False)
         self._progress.setAutoReset(False)
