@@ -162,6 +162,21 @@ class UiSmokeTest(unittest.TestCase):
         home.refresh()
         tasks._shift(1)
         tasks._shift(-1)
+        # 캘린더 아이콘으로 날짜 이동, '날짜로 이동' 입력칸 없음
+        self.assertFalse(hasattr(tasks, "date_edit"))
+        tasks._open_calendar()
+        from PySide6.QtCore import QDate
+        tasks._cal_menu.close()
+        tasks._on_date_edit(QDate(2027, 3, 2))
+        self.assertEqual(tasks.cal.selected, date(2027, 3, 2))
+        self.assertEqual(tasks.todo_title.text(), "3월 2일 (화)")          # '할 일' 없이 날짜만
+        tasks._go_today()
+        # 선택(굵은 글씨) 상태에서도 글자가 잘리지 않게 버튼 폭 확보
+        from PySide6.QtGui import QFont, QFontMetrics
+        for b in tasks.scope_seg.buttons.values():
+            bf = QFont(b.font())
+            bf.setBold(True)
+            self.assertGreaterEqual(b.sizeHint().width(), QFontMetrics(bf).horizontalAdvance(b.text()) + 20)
         win.switch_to(0)                                       # HOME에도 반영
         self.assertFalse(hasattr(home, "quick"))                # 빠른 입력줄 제거됨
         lay = home.todo_list                                   # 지금 목록에 있는 행만 확인

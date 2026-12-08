@@ -6,11 +6,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QDateEdit, QHBoxLayout, QPushButton, QVBoxLayout
+from PySide6.QtCore import QPoint, QSize, Qt
+from PySide6.QtWidgets import (QCalendarWidget, QHBoxLayout, QMenu, QPushButton, QToolButton, QVBoxLayout,
+                               QWidgetAction)
 
 from ..home.calendar_view import CalendarView
 from ..home.page import HomePage, _flat_icon_button
+from .. import icons, theme
 from ..widgets import AppContext, BasePage, Card, from_qdate, kr_date, label, to_qdate
 
 
@@ -40,18 +42,19 @@ class TasksPage(HomePage):
         today_b = QPushButton("오늘")
         today_b.setCursor(Qt.CursorShape.PointingHandCursor)
         today_b.clicked.connect(self._go_today)
-        self.date_edit = QDateEdit()
-        self.date_edit.setCalendarPopup(True)
-        self.date_edit.setDisplayFormat("yyyy-MM-dd (ddd)")
-        self.date_edit.dateChanged.connect(self._on_date_edit)
+        self.cal_btn = QToolButton()
+        self.cal_btn.setIcon(icons.icon("calendar", theme.TEXT_SUB, 18))
+        self.cal_btn.setIconSize(QSize(18, 18))
+        self.cal_btn.setToolTip("달력에서 날짜 선택")
+        self.cal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cal_btn.clicked.connect(self._open_calendar)
         row.addWidget(prev_b)
         row.addWidget(self.day_lb)
         row.addWidget(next_b)
         row.addSpacing(8)
         row.addWidget(today_b)
+        row.addWidget(self.cal_btn)
         row.addStretch(1)
-        row.addWidget(label("날짜로 이동", "muted"))
-        row.addWidget(self.date_edit)
         nav.body.addLayout(row)
         root.addWidget(nav)
 
@@ -66,9 +69,6 @@ class TasksPage(HomePage):
     def _refresh_calendar(self) -> None:
         sel = self.cal.selected
         self.day_lb.setText(kr_date(sel, with_year=True))
-        self.date_edit.blockSignals(True)
-        self.date_edit.setDate(to_qdate(sel))
-        self.date_edit.blockSignals(False)
 
     def _refresh_day(self) -> None:
         pass
@@ -76,6 +76,22 @@ class TasksPage(HomePage):
     def _shift(self, step: int) -> None:
         self.cal.select(self.cal.selected + timedelta(days=step))
         self._after_date_change()
+
+    def _open_calendar(self) -> None:
+        """캘린더 아이콘 아래에 달력을 띄우고, 날짜를 누르면 그 날로 이동."""
+        menu = QMenu(self)
+        cal = QCalendarWidget()
+        cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        cal.setFirstDayOfWeek(Qt.DayOfWeek.Sunday)
+        cal.setGridVisible(False)
+        cal.setSelectedDate(to_qdate(self.cal.selected))
+        cal.setMinimumSize(300, 240)
+        act = QWidgetAction(menu)
+        act.setDefaultWidget(cal)
+        menu.addAction(act)
+        cal.clicked.connect(lambda qd: (menu.close(), self._on_date_edit(qd)))
+        self._cal_menu = menu
+        menu.popup(self.cal_btn.mapToGlobal(QPoint(0, self.cal_btn.height() + 4)))
 
     def _on_date_edit(self, qd) -> None:
         self.cal.select(from_qdate(qd))

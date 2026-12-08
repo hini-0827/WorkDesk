@@ -401,10 +401,10 @@ class HomePage(BasePage):
         today_iso = date.today().isoformat()
         if self.scope == "date":
             scoped = [t for t in self._tasks if t.due_date == sel_iso]
-            self.todo_title.setText(f"{kr_date(sel)} 할 일" if sel_iso != today_iso else "오늘 할 일")
+            self.todo_title.setText(kr_date(sel))
         else:
             scoped = list(self._tasks)
-            self.todo_title.setText("전체 할 일")
+            self.todo_title.setText("전체")
         done = [t for t in scoped if t.done]
         todo = [t for t in scoped if not t.done]
         total = len(scoped)

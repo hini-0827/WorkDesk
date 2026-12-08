@@ -4,7 +4,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, QObject, Qt, Signal
+from PySide6.QtCore import QDate, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
 
@@ -64,6 +65,27 @@ def label(text: str = "", role: str = "", parent=None) -> QLabel:
     return lb
 
 
+class BoldSafeButton(QPushButton):
+    """선택(굵은 글씨) 상태에서도 글자가 잘리지 않도록 굵은 글씨 폭으로 크기를 잡는 버튼."""
+    PADDING = 34
+
+    def _bold_width(self) -> int:
+        f = QFont(self.font())
+        f.setBold(True)
+        w = QFontMetrics(f).horizontalAdvance(self.text()) + self.PADDING
+        if not self.icon().isNull():
+            w += self.iconSize().width() + 4
+        return w
+
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(max(s.width(), self._bold_width()), s.height())
+
+    def minimumSizeHint(self) -> QSize:
+        s = super().minimumSizeHint()
+        return QSize(max(s.width(), self._bold_width()), s.height())
+
+
 class Card(QFrame):
     def __init__(self, parent=None, margins=(22, 20, 22, 20), spacing=14):
         super().__init__(parent)
@@ -90,7 +112,7 @@ class ChoiceButtons(QFrame):
         lay.setSpacing(6)
         self.buttons: dict[str, QPushButton] = {}
         for opt in self.options:
-            b = QPushButton(opt)
+            b = BoldSafeButton(opt)
             b.setCheckable(True)
             b.setProperty("choice", True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -140,7 +162,7 @@ class Segment(QFrame):
         self.group.setExclusive(True)
         self.buttons: dict[str, QPushButton] = {}
         for opt in options:
-            b = QPushButton(opt)
+            b = BoldSafeButton(opt)
             b.setCheckable(True)
             b.setProperty("segment", True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
