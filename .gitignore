@@ -1,0 +1,29 @@
+# ── 거래처 데이터·개인정보 (절대 올리지 않음) ──
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.lock
+backups/
+error.log
+config.json
+# 엑셀 파일(거래처 목록, 업로드 파일, 오류 행 파일 등)은 모두 제외
+*.xlsx
+*.xls
+*.xlsm
+*.csv
+
+# ── 빌드·환경 ──
+.venv/
+venv/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+.ruff_cache/
+.pytest_cache/
+.DS_Store
+Thumbs.db
