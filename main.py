@@ -25,6 +25,23 @@ def _install_error_handler(app) -> None:
     sys.excepthook = hook
 
 
+def _schedule_old_cleanup(updater, tries: int = 20, interval_ms: int = 3000) -> None:
+    from PySide6.QtCore import QTimer
+    exe = updater.running_exe()
+    if exe is None or not updater.leftover_old_files(exe):
+        return
+    state = {"left": tries}
+
+    def attempt():
+        if updater.cleanup_old(exe):
+            return
+        state["left"] -= 1
+        if state["left"] > 0:
+            QTimer.singleShot(interval_ms, attempt)
+
+    attempt()
+
+
 def main() -> int:
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -40,7 +57,6 @@ def main() -> int:
 
     QLocale.setDefault(QLocale(QLocale.Language.Korean, QLocale.Country.SouthKorea))
     from workdesk.core import updater
-    updater.cleanup_old(updater.running_exe())   # 지난 업데이트 때 남은 WorkDesk.exe.old 정리
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
@@ -90,6 +106,7 @@ def main() -> int:
     ctx = AppContext(db)
     win = MainWindow(ctx, lock)
     win.show()
+    _schedule_old_cleanup(updater)               # 지난 업데이트 때 남은 예전 실행 파일 정리 (지워질 때까지 재시도)
     from workdesk.ui.update import UpdateNotifier
     UpdateNotifier(win).start()   # 새 버전이 있으면 알림 (인터넷 연결이 없으면 조용히 넘어감)
     return app.exec()

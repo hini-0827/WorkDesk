@@ -58,17 +58,20 @@ class UpdaterTests(unittest.TestCase):
             new.write_bytes(b"new")
             out = updater.install_in_place(new, cur)
             self.assertEqual(out, cur)
-            self.assertEqual(cur.read_bytes(), b"new")            # 같은 자리에 새 버전
-            self.assertTrue((Path(tmp) / "WorkDesk.exe.old").exists())
+            self.assertEqual(cur.read_bytes(), b"new")                     # 같은 자리에 새 버전
+            self.assertFalse((Path(tmp) / "WorkDesk.exe.old").exists())    # 실행 파일 옆에 .old 안 남음
             self.assertFalse(new.exists())
-            updater.cleanup_old(cur)
-            self.assertFalse((Path(tmp) / "WorkDesk.exe.old").exists())
+            self.assertTrue(updater.leftover_old_files(cur))               # 임시 폴더에 잠시 보관
+            # 예전 방식으로 옆에 남은 .old 도 함께 정리
+            (Path(tmp) / "WorkDesk.exe.old").write_bytes(b"older")
+            self.assertTrue(updater.cleanup_old(cur))
+            self.assertEqual(updater.leftover_old_files(cur), [])
             # 실패하면 원래 파일로 되돌림
-            missing = Path(tmp) / "없는파일.exe"
             with self.assertRaises(OSError):
-                updater.install_in_place(missing, cur)
+                updater.install_in_place(Path(tmp) / "없는파일.exe", cur)
             self.assertEqual(cur.read_bytes(), b"new")
-            self.assertIsNone(updater.running_exe())                # 소스 실행 시
+            updater.cleanup_old(cur)
+            self.assertIsNone(updater.running_exe())                       # 소스 실행 시
 
     def test_restart_env_reset_flag_in_source(self):
         # 재시작 시 PyInstaller 임시 폴더를 공유하지 않도록 환경을 초기화하는지 (경고 창 방지)

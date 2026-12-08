@@ -10,11 +10,13 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import ssl
 import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -153,34 +155,62 @@ def running_exe() -> Optional[Path]:
 
 
 def _old_path(current_exe: Path) -> Path:
+    """(이전 버전 방식) 실행 파일 옆에 남던 'WorkDesk.exe.old'."""
     return current_exe.with_name(current_exe.name + ".old")
+
+
+def old_dir() -> Path:
+    """교체된 예전 실행 파일을 잠시 두는 곳 (Windows 임시 폴더 안)."""
+    return Path(tempfile.gettempdir()) / "WorkDesk_old"
 
 
 def install_in_place(new_file: Path, current_exe: Path) -> Path:
     """새 실행 파일을 지금 쓰는 WorkDesk.exe 자리로 옮긴다.
 
-    Windows는 실행 중인 exe를 덮어쓸 수 없지만 이름은 바꿀 수 있으므로,
-    지금 파일을 'WorkDesk.exe.old'로 바꾼 뒤 새 파일을 원래 이름으로 옮긴다.
+    Windows는 실행 중인 exe를 덮어쓸 수 없지만 옮길 수는 있으므로, 지금 파일을 임시 폴더로 옮긴 뒤
+    (다른 드라이브라 옮길 수 없으면 옆에 'WorkDesk.exe.old'로) 새 파일을 원래 이름으로 옮긴다.
     바탕화면·작업표시줄 바로가기는 그대로 새 버전을 연다. 실패하면 원래대로 되돌린다.
+    예전 파일은 다음 실행 때 cleanup_old 가 지운다.
     """
-    old = _old_path(current_exe)
-    if old.exists():
-        old.unlink()
-    current_exe.rename(old)
+    stamp = datetime.now().strftime("%Y%m%d%H%M%S%f")
+    old = None
+    try:
+        old_dir().mkdir(parents=True, exist_ok=True)
+        old = old_dir() / f"WorkDesk_{stamp}.exe.old"
+        current_exe.rename(old)
+    except OSError:
+        old = _old_path(current_exe)
+        if old.exists():
+            old.unlink()
+        current_exe.rename(old)
     try:
         shutil.move(str(new_file), str(current_exe))
     except OSError:
         if not current_exe.exists():
-            old.rename(current_exe)
+            shutil.move(str(old), str(current_exe))
         raise
     return current_exe
 
 
-def cleanup_old(current_exe: Optional[Path]) -> None:
-    """지난 업데이트 때 남은 'WorkDesk.exe.old'를 지운다 (실행 시)."""
-    if current_exe is None:
-        return
-    try:
-        _old_path(current_exe).unlink(missing_ok=True)
-    except OSError:
-        pass
+def leftover_old_files(current_exe: Optional[Path]) -> list[Path]:
+    files = [p for p in old_dir().glob("*.old")] if old_dir().is_dir() else []
+    if current_exe is not None:
+        side = _old_path(current_exe)
+        if side.exists():
+            files.append(side)
+    return files
+
+
+def cleanup_old(current_exe: Optional[Path]) -> bool:
+    """지난 업데이트 때 남은 예전 실행 파일을 지운다. 모두 지웠으면 True.
+
+    방금 다시 시작한 경우 예전 프로그램이 아직 끝나는 중이라 지워지지 않을 수 있어,
+    호출하는 쪽에서 잠시 뒤 다시 시도한다.
+    """
+    ok = True
+    for f in leftover_old_files(current_exe):
+        try:
+            f.unlink()
+        except OSError:
+            ok = False
+    return ok
