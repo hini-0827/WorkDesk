@@ -44,7 +44,7 @@ def visible_range(mode: str, anchor: date) -> tuple[date, date, int]:
 class CalendarView(QWidget):
     date_selected = Signal(object)          # date
     item_activated = Signal(str, int)       # kind, id
-    add_requested = Signal(object)          # date (빈 곳 더블클릭)
+    day_open_requested = Signal(object)     # date (날짜 칸 더블클릭 → 그 날 크게 보기)
 
     HEAD_H = 30
 
@@ -270,8 +270,8 @@ class CalendarView(QWidget):
     def mouseDoubleClickEvent(self, e):
         pos = e.position().toPoint()
         d = self._date_at(pos)
-        if d is not None and self._item_at(pos) is None:
-            self.add_requested.emit(d)
+        if d is not None:
+            self.day_open_requested.emit(d)
 
     def mouseMoveEvent(self, e):
         it = self._item_at(e.position().toPoint())

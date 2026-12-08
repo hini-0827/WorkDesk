@@ -209,6 +209,26 @@ class UiSmokeTest(unittest.TestCase):
                   if lay.itemAt(i).widget() is not None and hasattr(lay.itemAt(i).widget(), "task")]
         self.assertIn("할일탭에서 추가(수정)", titles)
 
+        # 하루 크게 보기: 일정·할 일 표시, 바로 추가·완료, 하루 이동
+        from workdesk.ui.home.page import DayDetailDialog, TaskRow as _TR
+        dd = DayDetailDialog(home, date.today())
+        texts = [dd.body.itemAt(i).widget() for i in range(dd.body.count()) if dd.body.itemAt(i).widget()]
+        self.assertTrue(any(isinstance(w, _TR) for w in texts))
+        dd._start_add_task()
+        inp = next(dd.body.itemAt(i).widget() for i in range(dd.body.count())
+                   if type(dd.body.itemAt(i).widget()).__name__ == "InlineTaskInput")
+        inp.edit.setText("크게보기에서 추가")
+        inp._commit()
+        self.app.processEvents()
+        added_dd = next(t for t in db.list_tasks() if t.title == "크게보기에서 추가")
+        self.assertEqual(added_dd.due_date, today)
+        dd._toggle(added_dd.id, True)
+        self.assertTrue(next(t for t in db.list_tasks() if t.id == added_dd.id).done)
+        dd._go(1)
+        self.assertEqual(dd.day, date.today() + timedelta(days=1))
+        self.assertGreater(dd.font().pixelSize(), self.app.font().pixelSize())   # 글씨가 더 큼
+        dd.accept()
+
         # 할 일 옮기기: 안 한 일은 내일로 미루기, 한 일은 내일 또 하기(복사), 지난 일은 오늘 기준 내일로
         tomorrow = (date.today() + timedelta(days=1)).isoformat()
         undone = Task(title="미룰 일", due_date=today)

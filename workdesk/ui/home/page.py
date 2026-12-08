@@ -8,7 +8,8 @@ from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QSizePolicy,
-                               QMenu, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
+                               QMenu, QMessageBox, QPushButton, QScrollArea, QToolButton, QVBoxLayout,
+                               QWidget)
 
 from ...core import recurrence
 from ...core.models import Task
@@ -285,7 +286,7 @@ class HomePage(BasePage):
         self.cal.mode = "week" if default_mode == "주" else "month"
         self.cal.date_selected.connect(self._on_date_selected)
         self.cal.item_activated.connect(self._on_item_activated)
-        self.cal.add_requested.connect(self._add_event)
+        self.cal.day_open_requested.connect(self._open_day)
         cal_card.body.addWidget(self.cal, 1)
         return cal_card
 
@@ -573,7 +574,7 @@ class HomePage(BasePage):
             n += 1
         self.day_count.setText(f"{n}건")
         if n == 0:
-            empty = label("등록된 일정이 없습니다.\n캘린더 날짜를 더블클릭하거나 + 를 눌러 추가하세요.", "empty")
+            empty = label("등록된 일정이 없습니다.\n+ 를 눌러 추가하세요. 캘린더 날짜를 더블클릭하면 그 날을 크게 볼 수 있습니다.", "empty")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
             lay.addWidget(empty)
         lay.addStretch(1)
@@ -691,5 +692,176 @@ class HomePage(BasePage):
         self.ctx.db.set_task_done(task_id, done)
         self.refresh()
 
+    def _open_day(self, d) -> None:
+        """캘린더 날짜 칸 더블클릭: 그 날의 일정과 할 일을 크게 보는 창."""
+        self.cal.select(d)
+        self._after_date_change()
+        DayDetailDialog(self, d).exec()
+        self.refresh()
+
     def _on_clients_changed(self) -> None:
         self.refresh()
+
+
+class DayDetailDialog(QDialog):
+    """하루 크게 보기: 그 날의 일정·할 일을 큰 글씨로 보고, 바로 추가·완료·수정·삭제·옮기기."""
+
+    def __init__(self, page: "HomePage", d: date):
+        super().__init__(page)
+        self.page = page
+        self.day = d
+        self.setWindowTitle("하루 크게 보기")
+        self.resize(760, 620)
+        self.setMinimumSize(560, 420)
+        self.setFont(theme.sized(QApplication.font(), 2))          # 글씨를 한 단계 크게
+        self._adding = False
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(24, 20, 24, 18)
+        root.setSpacing(12)
+        head = QHBoxLayout()
+        prev_b = _flat_icon_button("chev-left", "전날")
+        next_b = _flat_icon_button("chev-right", "다음날")
+        prev_b.clicked.connect(lambda: self._go(-1))
+        next_b.clicked.connect(lambda: self._go(1))
+        self.title_lb = label("", "pageTitle")
+        head.addWidget(prev_b)
+        head.addWidget(self.title_lb)
+        head.addWidget(next_b)
+        head.addStretch(1)
+        add_ev = QPushButton(" 일정")
+        add_ev.setIcon(icons.icon("plus", theme.ON_PRIMARY))
+        add_ev.setProperty("primary", True)
+        add_ev.clicked.connect(self._add_event)
+        add_task = QPushButton(" 할 일")
+        add_task.setIcon(icons.icon("plus"))
+        add_task.clicked.connect(self._start_add_task)
+        head.addWidget(add_ev)
+        head.addWidget(add_task)
+        root.addLayout(head)
+
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        wrap = QWidget()
+        self.body = QVBoxLayout(wrap)
+        self.body.setContentsMargins(0, 0, 8, 0)
+        self.body.setSpacing(4)
+        area.setWidget(wrap)
+        root.addWidget(area, 1)
+
+        btns = QHBoxLayout()
+        btns.addWidget(label("일정을 누르면 수정, 할 일은 체크·수정·옮기기·삭제를 여기서 바로 할 수 있습니다.", "muted"))
+        btns.addStretch(1)
+        close = QPushButton("닫기")
+        close.clicked.connect(self.accept)
+        btns.addWidget(close)
+        root.addLayout(btns)
+        self.reload()
+
+    # ---------- 내용 ----------
+    def _section(self, text: str) -> None:
+        lb = label(text, "sectionTitle")
+        lb.setContentsMargins(4, 10, 0, 4)
+        self.body.addWidget(lb)
+
+    def _empty(self, text: str) -> None:
+        lb = label(text, "muted")
+        lb.setContentsMargins(8, 2, 0, 6)
+        self.body.addWidget(lb)
+
+    def reload(self) -> None:
+        page, d = self.page, self.day
+        self.title_lb.setText(kr_date(d, with_year=True) + ("  · 오늘" if d == date.today() else ""))
+        while self.body.count():
+            it = self.body.takeAt(0)
+            if it.widget() is not None:
+                it.widget().deleteLater()
+        occ = recurrence.on_day(page.ctx.db.event_occurrences(d, d), d)
+        self._section(f"일정  {len(occ)}")
+        if not occ:
+            self._empty("등록된 일정이 없습니다.")
+        for o in occ:
+            ev = o.event
+            when = "신고기한" if ev.kind == recurrence.KIND_DEADLINE else (ev.time or "종일")
+            subs = []
+            if o.multi_day:
+                subs.append(f"{o.start.month}.{o.start.day}~{o.end.month}.{o.end.day}")
+            if ev.repeat:
+                subs.append(recurrence.REPEATS.get(ev.repeat, ""))
+            cname = page.ctx.client_name(ev.client_id)
+            if cname:
+                subs.append(cname)
+            row = page._day_row(ev.kind or "event", when, ev.title, "  ·  ".join(subs),
+                                lambda e=ev: self._open_event(e.id))
+            row.setToolTip(page._event_tooltip(o))
+            self.body.addWidget(row)
+
+        tasks = [t for t in page.ctx.db.list_tasks() if t.due_date == d.isoformat()]
+        todo = [t for t in tasks if not t.done]
+        done = [t for t in tasks if t.done]
+        self._section(f"할 일  {len(done)}/{len(tasks)}")
+        if self._adding:
+            inp = InlineTaskInput()
+            inp.submitted.connect(self._finish_add_task)
+            inp.cancelled.connect(self._cancel_add_task)
+            self.body.addWidget(inp)
+            inp.focus()
+        if not tasks and not self._adding:
+            self._empty("등록된 할 일이 없습니다.")
+        for t in todo + done:
+            self.body.addWidget(TaskRow(t, page.ctx.client_name(t.client_id), False,
+                                        self._toggle, self._edit_task, self._delete_task, self._move_task))
+        self.body.addStretch(1)
+
+    # ---------- 동작 (본 화면과 같은 기능, 끝나면 이 창도 새로 고침) ----------
+    def _go(self, step: int) -> None:
+        self.day += timedelta(days=step)
+        self.page.cal.select(self.day)
+        self.page._after_date_change()
+        self._adding = False
+        self.reload()
+
+    def _after(self) -> None:
+        self.page.refresh()
+        self.reload()
+
+    def _open_event(self, event_id: int) -> None:
+        self.page._open_event(event_id)
+        self.reload()
+
+    def _add_event(self) -> None:
+        self.page._add_event(self.day)
+        self.page.cal.select(self.day)
+        self._after()
+
+    def _start_add_task(self) -> None:
+        self._adding = True
+        self.reload()
+
+    def _cancel_add_task(self) -> None:
+        self._adding = False
+        self.reload()
+
+    def _finish_add_task(self, title: str) -> None:
+        self._adding = False
+        self.page.ctx.db.save_task(Task(title=title, due_date=self.day.isoformat()))
+        self._after()
+
+    def _toggle(self, task_id: int, done: bool) -> None:
+        self.page.ctx.db.set_task_done(task_id, done)
+        self._after()
+
+    def _edit_task(self, task: Task) -> None:
+        dlg = TaskDialog(self.page.ctx, task, on_date=self.day, parent=self)
+        if dlg.exec() and dlg.changed:
+            self._after()
+
+    def _delete_task(self, task: Task) -> None:
+        if QMessageBox.question(self, "삭제 확인", f"‘{task.title}’을(를) 삭제할까요?\n삭제하면 되돌릴 수 없습니다."
+                                ) == QMessageBox.StandardButton.Yes:
+            self.page.ctx.db.delete_task(task.id)
+            self._after()
+
+    def _move_task(self, task: Task, mode: str) -> None:
+        self.page._move_task(task, mode)
+        self.reload()

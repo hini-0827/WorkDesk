@@ -20,7 +20,7 @@ class SchedulePage(HomePage):
 
         root.addWidget(label("일정관리", "pageTitle"))
         root.addWidget(label("월별·주간 캘린더에서 날짜를 고르고 일정과 할 일을 등록하세요. "
-                             "날짜를 더블클릭하면 바로 일정을 추가합니다.", "sub"))
+                             "날짜를 더블클릭하면 그 날의 일정과 할 일을 크게 볼 수 있습니다.", "sub"))
 
         body = QHBoxLayout()
         body.setSpacing(18)
