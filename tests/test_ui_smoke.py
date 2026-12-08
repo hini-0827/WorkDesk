@@ -432,6 +432,7 @@ class UiSmokeTest(unittest.TestCase):
         # 하위 페이지: 신고대리 / 폐업·이관 (거래처 상태 기준)
         self.assertEqual([recv.group_cb.itemText(i) for i in range(recv.group_cb.count())],
                          ["기장", "신고대리", "폐업/이관"])
+        recv.mode_seg.set_value("월별")
         recv.group_cb.setCurrentText("신고대리")
         self.app.processEvents()
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE).text(), "수수료")
@@ -442,6 +443,8 @@ class UiSmokeTest(unittest.TestCase):
         recv.group_cb.setCurrentText("기장")
         self.app.processEvents()
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE).text(), "월 기장료")
+        recv.mode_seg.set_value("연간")
+        recv.refresh()
         recv.year_view_seg.set_value("미수")
         recv._refresh_year()
         recv._year_cell_open(0, int(recv.month[5:7]))
