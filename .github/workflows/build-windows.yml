@@ -32,7 +32,16 @@ jobs:
           pip install -r requirements.txt pyinstaller
 
       - name: 기능 테스트 (저장·암호화·검증·엑셀·화면)
+        env:
+          WORKDESK_NO_UPDATE_CHECK: "1"
         run: python -m unittest discover -s tests -v
+
+      - name: 태그와 프로그램 버전 일치 확인 (릴리스일 때만)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          $v = python -c "import workdesk; print(workdesk.APP_VERSION)"
+          if ("v$v" -ne "${{ github.ref_name }}") { throw "태그(${{ github.ref_name }})와 APP_VERSION(v$v)이 다릅니다." }
 
       - name: WorkDesk.exe 빌드
         run: >
@@ -59,4 +68,4 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${{ github.ref_name }}" dist/WorkDesk.exe --title "업무데스크 ${{ github.ref_name }}" --notes "Windows용 실행 파일"
+        run: gh release create "${{ github.ref_name }}" dist/WorkDesk.exe --title "업무데스크 ${{ github.ref_name }}" --notes-file RELEASE_NOTES.md

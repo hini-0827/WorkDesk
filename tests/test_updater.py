@@ -1,0 +1,54 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from workdesk.core import updater  # noqa: E402
+
+
+class UpdaterTests(unittest.TestCase):
+    def test_versions(self):
+        self.assertEqual(updater.parse_version("v1.10.2"), (1, 10, 2))
+        self.assertTrue(updater.is_newer("v1.2.0", "1.1.9"))
+        self.assertTrue(updater.is_newer("1.10.0", "1.9.0"))
+        self.assertFalse(updater.is_newer("v1.1", "1.1.0"))
+        self.assertFalse(updater.is_newer("v1.0.0", "1.1.0"))
+        self.assertFalse(updater.is_newer("latest", "1.0.0"))
+
+    def test_parse_release(self):
+        data = {"tag_name": "v1.2.0", "name": "업무데스크 v1.2.0", "body": "변경", "html_url": "https://x",
+                "assets": [{"name": "notes.txt", "browser_download_url": "u1", "size": 1},
+                           {"name": "WorkDesk.exe", "browser_download_url": "u2", "size": 2}]}
+        info = updater.parse_release(data)
+        self.assertEqual((info.version, info.asset_name, info.asset_url), ("1.2.0", "WorkDesk.exe", "u2"))
+        self.assertIsNone(updater.parse_release(dict(data, prerelease=True)))
+        self.assertIsNone(updater.parse_release(dict(data, tag_name="nightly")))
+
+    def test_disabled_check(self):
+        os.environ["WORKDESK_NO_UPDATE_CHECK"] = "1"
+        try:
+            self.assertIsNone(updater.check_latest("1.0.0"))
+        finally:
+            del os.environ["WORKDESK_NO_UPDATE_CHECK"]
+
+    def test_download(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src.exe"
+            src.write_bytes(b"x" * 600_000)
+            out = Path(tmp) / "out"
+            out.mkdir()
+            info = updater.ReleaseInfo("1.2.0", "v1.2.0", "", "", "", src.as_uri(), "WorkDesk.exe", 600_000)
+            seen = []
+            path = updater.download(info, out, progress=lambda d, t: seen.append(d))
+            self.assertEqual(path.name, "WorkDesk_v1.2.0.exe")
+            self.assertEqual(path.stat().st_size, 600_000)
+            self.assertEqual(seen[-1], 600_000)
+            self.assertIsNone(updater.download(info, out, cancelled=lambda: True))
+            self.assertFalse(any(p.suffix == ".part" for p in out.iterdir()))
+
+
+if __name__ == "__main__":
+    unittest.main()

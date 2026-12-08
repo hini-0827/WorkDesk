@@ -1,0 +1,172 @@
+"""실행 시 새 버전 알림 팝업과 다운로드."""
+from __future__ import annotations
+
+import sys
+from typing import Optional
+
+from PySide6.QtCore import QObject, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QDialog, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
+                               QPushButton, QVBoxLayout)
+
+from .. import APP_VERSION
+from ..core import updater
+from ..core.storage import load_config, save_config
+from .widgets import Card, label
+
+
+class _CheckWorker(QThread):
+    found = Signal(object)
+
+    def run(self):
+        ext = ".exe" if sys.platform.startswith("win") else ""
+        info = updater.check_latest(APP_VERSION, prefer_ext=ext or ".exe")
+        if info is not None:
+            self.found.emit(info)
+
+
+class _DownloadWorker(QThread):
+    progressed = Signal(int, int)
+    finished_ok = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, info: updater.ReleaseInfo, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self._cancel = False
+
+    def cancel(self):
+        self._cancel = True
+
+    def run(self):
+        try:
+            path = updater.download(self.info, updater.default_download_dir(),
+                                    progress=lambda d, t: self.progressed.emit(d, t),
+                                    cancelled=lambda: self._cancel)
+        except OSError as e:
+            self.failed.emit(str(e))
+            return
+        self.finished_ok.emit(path)
+
+
+class UpdateDialog(QDialog):
+    def __init__(self, info: updater.ReleaseInfo, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self.setWindowTitle("업데이트 알림")
+        self.setMinimumWidth(500)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        lay.addWidget(label("새 버전이 있습니다", "pageTitle"))
+        lay.addWidget(label(f"현재 v{APP_VERSION}  →  새 버전 {info.tag}", "sectionTitle"))
+        card = Card(margins=(16, 14, 16, 14), spacing=8)
+        card.body.addWidget(label("업데이트 내용", "fieldLabel"))
+        notes = QPlainTextEdit(info.notes or "변경 내용이 등록되지 않았습니다.")
+        notes.setReadOnly(True)
+        notes.setMinimumHeight(160)
+        card.body.addWidget(notes)
+        lay.addWidget(card)
+        lay.addWidget(label("데이터 파일은 그대로 두고 프로그램만 바뀝니다. 새 파일을 받은 뒤 기존 WorkDesk.exe 대신 실행하세요.",
+                            "muted"))
+        btns = QHBoxLayout()
+        skip = QPushButton("이 버전 건너뛰기")
+        skip.setProperty("flat", True)
+        skip.clicked.connect(self._skip)
+        later = QPushButton("다음에")
+        later.clicked.connect(self.reject)
+        dl = QPushButton("  다운로드")
+        dl.setProperty("primary", True)
+        dl.setDefault(True)
+        dl.clicked.connect(self._download)
+        btns.addWidget(skip)
+        btns.addStretch(1)
+        btns.addWidget(later)
+        btns.addWidget(dl)
+        lay.addLayout(btns)
+        self._worker: Optional[_DownloadWorker] = None
+        self._progress: Optional[QProgressDialog] = None
+
+    def _skip(self):
+        cfg = load_config()
+        cfg["skip_version"] = self.info.version
+        save_config(cfg)
+        self.reject()
+
+    def _open_page(self):
+        QDesktopServices.openUrl(QUrl(self.info.page_url))
+
+    def _download(self):
+        if not self.info.asset_url:
+            self._open_page()
+            self.accept()
+            return
+        self._progress = QProgressDialog("새 버전을 내려받는 중…", "취소", 0, 100, self)
+        self._progress.setWindowTitle("다운로드")
+        self._progress.setMinimumDuration(0)
+        self._progress.setAutoClose(False)
+        self._progress.setAutoReset(False)
+        self._worker = _DownloadWorker(self.info, self)
+        self._worker.progressed.connect(self._on_progress)
+        self._worker.finished_ok.connect(self._on_done)
+        self._worker.failed.connect(self._on_failed)
+        self._progress.canceled.connect(self._worker.cancel)
+        self._worker.start()
+
+    def _on_progress(self, done: int, total: int):
+        if self._progress is None:
+            return
+        if total > 0:
+            self._progress.setMaximum(100)
+            self._progress.setValue(int(done * 100 / total))
+            self._progress.setLabelText(f"새 버전을 내려받는 중… {done / 1048576:.1f} / {total / 1048576:.1f} MB")
+        else:
+            self._progress.setMaximum(0)
+
+    def _close_progress(self):
+        if self._progress is not None:
+            self._progress.close()
+            self._progress = None
+
+    def _on_failed(self, msg: str):
+        self._close_progress()
+        r = QMessageBox.warning(self, "다운로드 실패", f"{msg}\n\n웹 브라우저에서 직접 내려받으시겠습니까?",
+                                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        if r == QMessageBox.StandardButton.Yes:
+            self._open_page()
+
+    def _on_done(self, path):
+        self._close_progress()
+        if path is None:  # 취소
+            return
+        self.accept()
+        win = self.parent()
+        if sys.platform.startswith("win") and str(path).lower().endswith(".exe"):
+            r = QMessageBox.question(
+                win, "다운로드 완료",
+                f"새 버전을 내려받았습니다.\n{path}\n\n지금 업무데스크를 종료하고 새 버전을 실행할까요?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
+            if r == QMessageBox.StandardButton.Yes and win is not None and win.close():
+                from PySide6.QtCore import QProcess
+                QProcess.startDetached(str(path), [])
+                return
+        QMessageBox.information(win, "다운로드 완료", f"새 버전을 내려받았습니다.\n{path}")
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
+
+
+class UpdateNotifier(QObject):
+    """메인 창이 뜬 뒤 백그라운드에서 새 버전을 확인한다."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.window = window
+        self._worker = _CheckWorker(self)
+        self._worker.found.connect(self._on_found)
+
+    def start(self, delay_ms: int = 1500):
+        QTimer.singleShot(delay_ms, self._worker.start)
+
+    def _on_found(self, info: updater.ReleaseInfo):
+        if load_config().get("skip_version") == info.version:
+            return
+        UpdateDialog(info, self.window).exec()

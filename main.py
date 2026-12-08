@@ -87,6 +87,8 @@ def main() -> int:
     ctx = AppContext(db)
     win = MainWindow(ctx, lock)
     win.show()
+    from workdesk.ui.update import UpdateNotifier
+    UpdateNotifier(win).start()   # 새 버전이 있으면 알림 (인터넷 연결이 없으면 조용히 넘어감)
     return app.exec()
 
 

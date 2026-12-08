@@ -64,7 +64,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db.path))
         win.show()
         self.app.processEvents()
-        home, clients = win.pages
+        home, schedule, clients = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -79,8 +79,25 @@ class UiSmokeTest(unittest.TestCase):
         home.cal.repaint()
         self.app.processEvents()
 
-        # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
+        # 일정 관리: 월별 기본, 주간 전환, 일정·할 일 등록이 HOME과 공유됨
         win.switch_to(1)
+        self.assertIs(win.stack.currentWidget(), schedule)
+        self.assertEqual(schedule.cal.mode, "month")
+        schedule._set_mode("주")
+        self.assertEqual(schedule.cal.mode, "week")
+        schedule._set_mode("월")
+        schedule.quick.setText("일정관리 탭에서 추가")
+        schedule._quick_add()
+        self.assertIn("일정관리 탭에서 추가", [t.title for t in db.list_tasks()])
+        db.save_event(Event(date=today, title="일정관리 일정"))
+        schedule.refresh()
+        self.assertGreaterEqual(int(schedule.day_count.text().rstrip("건")), 2)   # 미팅 + 일정관리 일정
+        win.switch_to(0)
+        self.assertIn("일정관리 탭에서 추가", [w.task.title for w in home.todo_wrap.findChildren(
+            __import__("workdesk.ui.home.page", fromlist=["TaskRow"]).TaskRow)])
+
+        # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
+        win.switch_to(2)
         clients.new_client()
         f = clients.form
         f.code.setText("A100")
@@ -104,7 +121,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")
         self.assertEqual(saved.bookkeeping_fee, 150000)
         self.assertIn(saved.id, clients.sidebar._items)
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "거래처"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "거래처"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -176,6 +193,10 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부
+        # 업데이트 알림 창
+        from workdesk.core.updater import ReleaseInfo
+        from workdesk.ui.update import UpdateDialog
+        UpdateDialog(ReleaseInfo("9.9.9", "v9.9.9", "t", "변경 내용", "https://x", "", "", 0), win)
         win.close()
 
 

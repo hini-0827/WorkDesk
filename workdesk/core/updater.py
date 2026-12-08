@@ -1,0 +1,142 @@
+"""새 버전 확인과 내려받기 (GitHub Releases).
+
+- 실행할 때 UPDATE_REPO 저장소의 최신 릴리스(v1.2.0 같은 태그)를 확인한다.
+- 지금 버전보다 높으면 화면에 알림을 띄운다. 인터넷이 안 되거나 확인에 실패하면 조용히 넘어간다.
+- 거래처 데이터는 주고받지 않는다. 버전 정보 조회와 실행 파일 다운로드만 한다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import ssl
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Optional
+
+UPDATE_REPO = "hini-0827/WorkDesk"
+API_URL = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+TIMEOUT = 6
+USER_AGENT = "WorkDesk-Updater"
+
+
+@dataclass
+class ReleaseInfo:
+    version: str          # "1.2.0"
+    tag: str              # "v1.2.0"
+    title: str
+    notes: str
+    page_url: str         # 릴리스 웹 페이지
+    asset_url: str        # 실행 파일 직접 다운로드 주소 ("" 이면 없음)
+    asset_name: str
+    asset_size: int
+
+
+def parse_version(s: str) -> tuple[int, ...]:
+    m = re.match(r"^\s*v?(\d+(?:\.\d+)*)", s or "")
+    if not m:
+        return ()
+    return tuple(int(x) for x in m.group(1).split("."))
+
+
+def is_newer(latest: str, current: str) -> bool:
+    a, b = parse_version(latest), parse_version(current)
+    if not a or not b:
+        return False
+    n = max(len(a), len(b))
+    return a + (0,) * (n - len(a)) > b + (0,) * (n - len(b))
+
+
+def _ssl_context() -> ssl.SSLContext:
+    ctx = ssl.create_default_context()
+    try:  # 실행 파일에 포함된 인증서 묶음(certifi)이 있으면 사용
+        import certifi
+        ctx.load_verify_locations(certifi.where())
+    except Exception:  # noqa: BLE001
+        pass
+    return ctx
+
+
+def _pick_asset(assets: list, prefer_ext: str) -> dict:
+    for a in assets:
+        if str(a.get("name", "")).lower().endswith(prefer_ext):
+            return a
+    return assets[0] if assets else {}
+
+
+def parse_release(data: dict, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:
+    tag = str(data.get("tag_name") or "")
+    if not parse_version(tag) or data.get("draft") or data.get("prerelease"):
+        return None
+    asset = _pick_asset(data.get("assets") or [], prefer_ext)
+    return ReleaseInfo(
+        version=".".join(str(x) for x in parse_version(tag)), tag=tag,
+        title=str(data.get("name") or tag), notes=str(data.get("body") or "").strip(),
+        page_url=str(data.get("html_url") or f"https://github.com/{UPDATE_REPO}/releases/latest"),
+        asset_url=str(asset.get("browser_download_url") or ""), asset_name=str(asset.get("name") or ""),
+        asset_size=int(asset.get("size") or 0),
+    )
+
+
+def check_latest(current_version: str, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:
+    """새 버전이 있으면 ReleaseInfo, 없거나 확인할 수 없으면 None."""
+    if os.environ.get("WORKDESK_NO_UPDATE_CHECK"):
+        return None
+    req = urllib.request.Request(API_URL, headers={"Accept": "application/vnd.github+json",
+                                                   "User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:
+            data = json.loads(r.read().decode("utf-8"))
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+    info = parse_release(data, prefer_ext)
+    if info and is_newer(info.version, current_version):
+        return info
+    return None
+
+
+def default_download_dir() -> Path:
+    d = Path.home() / "Downloads"
+    return d if d.is_dir() else Path.home()
+
+
+def download(info: ReleaseInfo, dest_dir: Path,
+             progress: Callable[[int, int], None] = lambda done, total: None,
+             cancelled: Callable[[], bool] = lambda: False) -> Optional[Path]:
+    """실행 파일을 내려받아 경로를 돌려준다. 취소하면 None. 실패하면 OSError."""
+    if not info.asset_url:
+        raise OSError("이 릴리스에는 내려받을 실행 파일이 없습니다.")
+    name = info.asset_name or f"WorkDesk_{info.tag}.exe"
+    stem, ext = os.path.splitext(name)
+    target = dest_dir / f"{stem}_{info.tag}{ext}" if info.tag not in stem else dest_dir / name
+    part = target.with_name(target.name + ".part")
+    req = urllib.request.Request(info.asset_url, headers={"User-Agent": USER_AGENT,
+                                                          "Accept": "application/octet-stream"})
+    try:
+        with urllib.request.urlopen(req, timeout=30, context=_ssl_context()) as r, open(part, "wb") as f:
+            total = int(r.headers.get("Content-Length") or info.asset_size or 0)
+            done = 0
+            while True:
+                if cancelled():
+                    break
+                chunk = r.read(256 * 1024)
+                if not chunk:
+                    break
+                f.write(chunk)
+                done += len(chunk)
+                progress(done, total)
+        if cancelled():
+            part.unlink(missing_ok=True)
+            return None
+        if total and part.stat().st_size != total:
+            part.unlink(missing_ok=True)
+            raise OSError("다운로드가 중간에 끊겼습니다. 다시 시도해 주세요.")
+        if target.exists():
+            target.unlink()
+        part.rename(target)
+        return target
+    except urllib.error.URLError as e:
+        part.unlink(missing_ok=True)
+        raise OSError(f"다운로드하지 못했습니다: {e.reason}") from e

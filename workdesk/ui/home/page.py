@@ -131,7 +131,21 @@ class HomePage(BasePage):
         root.addWidget(self.date_lb)
         root.addWidget(self.headline)
 
-        # ---- 캘린더 카드 ----
+        root.addWidget(self._build_calendar_card("주"), 5)
+
+        # ---- 하단 카드 ----
+        bottom = QHBoxLayout()
+        bottom.setSpacing(18)
+        bottom.addWidget(self._build_todo_card(), 3)
+        bottom.addWidget(self._build_day_card(), 2)
+        root.addLayout(bottom, 4)
+
+        ctx.clients_changed.connect(self._on_clients_changed)
+        self.refresh()
+
+    # ================= 캘린더 카드 =================
+    def _build_calendar_card(self, default_mode: str, with_task_button: bool = False,
+                             two_rows: bool = False) -> Card:
         cal_card = Card(margins=(18, 14, 18, 14), spacing=10)
         head = QHBoxLayout()
         head.setSpacing(6)
@@ -149,21 +163,25 @@ class HomePage(BasePage):
         head.addSpacing(6)
         head.addWidget(today_b)
         head.addStretch(1)
+        legend = head
+        if two_rows:   # 좁은 화면: 범례·신고기한은 둘째 줄로
+            legend = QHBoxLayout()
+            legend.setSpacing(6)
         for text, kind in (("일정", "event"), ("할 일", "task"), ("신고기한", "deadline")):
-            head.addWidget(_dot(theme.KIND_COLORS[kind][0]))
-            head.addWidget(label(text, "muted"))
-            head.addSpacing(6)
+            legend.addWidget(_dot(theme.KIND_COLORS[kind][0]))
+            legend.addWidget(label(text, "muted"))
+            legend.addSpacing(6)
         self.deadline_cb = QCheckBox("신고기한 표시")
         self.deadline_cb.setChecked(self.show_deadlines)
         self.deadline_cb.setToolTip("주요 세무 신고·납부 기본 기한을 표시합니다.\n"
                                     "주말은 다음 월요일로 반영하며, 공휴일·대체공휴일 및 개별 연장은 반영하지 않습니다.")
         self.deadline_cb.toggled.connect(self._toggle_deadlines)
-        head.addWidget(self.deadline_cb)
-        head.addSpacing(8)
+        legend.addWidget(self.deadline_cb)
+        legend.addSpacing(8)
         self.range_lb = label("", "count")
-        head.addWidget(self.range_lb)
-        head.addSpacing(8)
-        self.mode_seg = Segment(["주", "월"], "주")
+        legend.addWidget(self.range_lb)
+        legend.addSpacing(8)
+        self.mode_seg = Segment(["주", "월"], default_mode)
         self.mode_seg.changed.connect(self._set_mode)
         head.addWidget(self.mode_seg)
         add_ev = QPushButton(" 일정")
@@ -172,26 +190,26 @@ class HomePage(BasePage):
         add_ev.setCursor(Qt.CursorShape.PointingHandCursor)
         add_ev.clicked.connect(lambda: self._add_event(self.cal.selected))
         head.addWidget(add_ev)
+        if with_task_button:
+            add_task = QPushButton(" 할 일")
+            add_task.setIcon(icons.icon("plus"))
+            add_task.setCursor(Qt.CursorShape.PointingHandCursor)
+            add_task.clicked.connect(lambda: self._edit_task(None))
+            head.addWidget(add_task)
         cal_card.body.addLayout(head)
+        if two_rows:
+            legend.addStretch(1)
+            cal_card.body.addLayout(legend)
         self.cal = CalendarView()
+        self.cal.mode = "week" if default_mode == "주" else "month"
         self.cal.date_selected.connect(self._on_date_selected)
         self.cal.item_activated.connect(self._on_item_activated)
         self.cal.add_requested.connect(self._add_event)
         cal_card.body.addWidget(self.cal, 1)
-        root.addWidget(cal_card, 5)
-
-        # ---- 하단 카드 ----
-        bottom = QHBoxLayout()
-        bottom.setSpacing(18)
-        bottom.addWidget(self._build_todo_card(), 3)
-        bottom.addWidget(self._build_day_card(), 2)
-        root.addLayout(bottom, 4)
-
-        ctx.clients_changed.connect(self._on_clients_changed)
-        self.refresh()
+        return cal_card
 
     # ================= 할 일 카드 =================
-    def _build_todo_card(self) -> Card:
+    def _build_todo_card(self, compact: bool = False) -> Card:
         card = Card(margins=(20, 16, 20, 12), spacing=10)
         head = QHBoxLayout()
         head.setSpacing(10)
@@ -220,12 +238,20 @@ class HomePage(BasePage):
         row.addWidget(self.scope_seg)
         self.quick = QLineEdit()
         self.quick.returnPressed.connect(self._quick_add)
-        row.addWidget(self.quick, 1)
         self.quick_client = ClientPicker(self.ctx)
         self.quick_client.setMaximumWidth(220)
-        row.addWidget(self.quick_client)
         qa = QPushButton("추가")
         qa.clicked.connect(self._quick_add)
+        if compact:
+            row.addStretch(1)
+            card.body.addLayout(row)
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            self.quick_client.hide()
+            row.addWidget(self.quick, 1)
+        else:
+            row.addWidget(self.quick, 1)
+            row.addWidget(self.quick_client)
         row.addWidget(qa)
         card.body.addLayout(row)
 
@@ -268,11 +294,17 @@ class HomePage(BasePage):
         self.refresh()
 
     def refresh(self) -> None:
+        self._tasks = self.ctx.db.list_tasks()
+        self._refresh_header()
+        self._refresh_calendar()
+        self._refresh_todo()
+        self._refresh_day()
+
+    def _refresh_header(self) -> None:
         today = date.today()
         self.date_lb.setText(f"{today.year}년 {today.month}월 {today.day}일 {WEEKDAY_FULL[today.weekday()]}"
                              f" · {today.isocalendar()[1]}주차")
         db = self.ctx.db
-        self._tasks = db.list_tasks()
         today_events = db.list_events(today.isoformat(), today.isoformat())
         today_tasks = [t for t in self._tasks if t.due_date == today.isoformat() and not t.done]
         overdue = [t for t in self._tasks if t.due_date and t.due_date < today.isoformat() and not t.done]
@@ -288,9 +320,6 @@ class HomePage(BasePage):
         if overdue:
             text += f"  기한 지난 할 일 {len(overdue)}건"
         self.headline.setText(text)
-        self._refresh_calendar()
-        self._refresh_todo()
-        self._refresh_day()
 
     def _period_text(self) -> str:
         cal = self.cal
