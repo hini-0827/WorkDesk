@@ -422,9 +422,12 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(recv.year_stack.currentIndex(), 1)
         self.assertIn("450,000", recv.y_billed.value.text())                 # 연간 청구액
         self.assertEqual(recv.itable.horizontalHeaderItem(15).text(), "미발급액")
-        self.assertEqual(recv.itable.item(0, 0).text(), "미발급 합계")             # 모두 발급 → 합계 행만
+        self.assertEqual(recv.itable.item(0, 0).text(), saved_name := recv.itable.item(0, 0).text())
+        self.assertEqual(recv.itable.item(0, int(recv.month[5:7])).text(), "발급")
         recv.inv_filter.set_value("미발급 있는 곳")
         recv._refresh_year()
+        self.assertEqual(recv.itable.item(0, 0).text(), "미발급 합계")             # 모두 발급 → 합계 행만
+        self.assertTrue(saved_name)
         recv.inv_filter.set_value("전체")
         # 하위 페이지: 신고대리 / 폐업·이관 (거래처 상태 기준)
         self.assertEqual([recv.group_cb.itemText(i) for i in range(recv.group_cb.count())],
