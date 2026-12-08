@@ -1,0 +1,293 @@
+import os
+import sqlite3
+import sys
+import tempfile
+import unittest
+from datetime import date
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from openpyxl import Workbook, load_workbook  # noqa: E402
+
+from workdesk.core import excel_io, query, tax_calendar, validators as V  # noqa: E402
+from workdesk.core.models import Client, Event, Task  # noqa: E402
+from workdesk.core.repository import Database, DuplicateError, LockedError  # noqa: E402
+
+
+def make_biz(prefix9: str) -> str:
+    """앞 9자리에 맞는 검증번호를 붙여 유효한 사업자번호를 만든다."""
+    for last in range(10):
+        d = prefix9 + str(last)
+        if V.biz_no_checksum_ok(d):
+            return d
+    raise AssertionError
+
+
+def client(**kw) -> Client:
+    base = dict(code="A001", biz_no=make_biz("123456789"), name="가나상사", client_type="개인",
+                rep_name="홍길동", vat_type="일반", status="기장")
+    base.update(kw)
+    return Client(**base)
+
+
+class ValidatorTests(unittest.TestCase):
+    def test_known_valid_biz_no(self):
+        # 공개된 대기업 사업자번호
+        self.assertTrue(V.biz_no_checksum_ok("1248100998"))
+        self.assertFalse(V.biz_no_checksum_ok("1248100997"))
+
+    def test_biz_no_format(self):
+        self.assertEqual(V.check_biz_no("124-81-00998"), ("1248100998", None))
+        self.assertIsNotNone(V.check_biz_no("12345")[1])
+        self.assertEqual(V.format_biz_no("1248100998"), "124-81-00998")
+
+    def test_rrn(self):
+        self.assertIsNone(V.check_rrn("900101-1234567")[1])
+        self.assertIsNotNone(V.check_rrn("901301-1234567")[1])
+        self.assertEqual(V.mask_rrn("9001011234567"), "900101-1******")
+
+    def test_corp_only_fields_cleared_for_individual(self):
+        c = client(corp_reg_no="1101111234567", fiscal_month=12)
+        self.assertEqual(V.validate_client(c), [])
+        self.assertEqual(c.corp_reg_no, "")
+        self.assertIsNone(c.fiscal_month)
+
+    def test_corp_cannot_be_simplified_vat(self):
+        c = client(client_type="법인", vat_type="간이")
+        self.assertIn("vat_type", [f for f, _ in V.validate_client(c)])
+
+    def test_required(self):
+        errs = {f for f, _ in V.validate_client(Client())}
+        self.assertTrue({"code", "biz_no", "name", "client_type", "rep_name"} <= errs)
+
+
+class RepositoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.tmp.name, "t.db")
+        self.db = Database(self.path)
+        self.db.set_password("pw-1234!")
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def test_rrn_encrypted_at_rest_and_persisted(self):
+        c = client(rrn="9001011234567")
+        V.validate_client(c)
+        cid = self.db.add_client(c)
+        self.db.close()
+        raw = sqlite3.connect(self.path).execute("SELECT rrn_enc FROM clients").fetchone()[0]
+        self.assertNotIn("900101", raw)
+        with open(self.path, "rb") as f:
+            self.assertNotIn(b"9001011234567", f.read())
+        # 재실행 시 잘못된 비밀번호 거부, 올바른 비밀번호로 복호화
+        db2 = Database(self.path)
+        self.assertFalse(db2.unlock("wrong"))
+        with self.assertRaises(LockedError):
+            db2.get_rrn(cid)
+        self.assertTrue(db2.unlock("pw-1234!"))
+        self.assertEqual(db2.get_rrn(cid), "9001011234567")
+        self.assertTrue(db2.get_client(cid).has_rrn)
+        self.db = db2
+
+    def test_duplicate_biz_no_blocked(self):
+        self.db.add_client(client())
+        with self.assertRaises(DuplicateError) as cm:
+            self.db.add_client(client(code="A002"))
+        self.assertEqual(cm.exception.field, "biz_no")
+        with self.assertRaises(DuplicateError) as cm:
+            self.db.add_client(client(biz_no=make_biz("222222222")))
+        self.assertEqual(cm.exception.field, "code")
+
+    def test_update_keeps_or_clears_rrn(self):
+        c = client(rrn="9001011234567")
+        cid = self.db.add_client(c)
+        c2 = self.db.get_client(cid)
+        c2.name = "가나상사(변경)"
+        c2.wht_type = "반기"
+        c2.income_types = ["근로(상용)", "사업"]
+        c2.memo = "메모"
+        self.db.update_client(c2)  # rrn=None → 유지
+        got = self.db.get_client(cid)
+        self.assertEqual((got.name, got.wht_type, got.income_types, got.memo),
+                         ("가나상사(변경)", "반기", ["근로(상용)", "사업"], "메모"))
+        self.assertEqual(self.db.get_rrn(cid), "9001011234567")
+        got.rrn = ""
+        self.db.update_client(got)
+        self.assertEqual(self.db.get_rrn(cid), "")
+        self.assertFalse(self.db.get_client(cid).has_rrn)
+
+    def test_update_duplicate(self):
+        self.db.add_client(client())
+        cid = self.db.add_client(client(code="B", biz_no=make_biz("222222222")))
+        c = self.db.get_client(cid)
+        c.biz_no = make_biz("123456789")
+        with self.assertRaises(DuplicateError):
+            self.db.update_client(c)
+        self.assertTrue(self.db.biz_no_exists(make_biz("123456789"), exclude_id=cid))
+        self.assertFalse(self.db.biz_no_exists(make_biz("222222222"), exclude_id=cid))
+
+    def test_events_tasks(self):
+        cid = self.db.add_client(client())
+        eid = self.db.save_event(Event(date="2026-12-10", title="원천세", client_id=cid))
+        self.db.save_event(Event(date="2026-12-31", time="14:00", title="미팅"))
+        self.assertEqual(len(self.db.list_events("2026-12-01", "2026-12-31")), 2)
+        self.db.delete_event(eid)
+        self.assertEqual(len(self.db.list_events("2026-12-01", "2026-12-31")), 1)
+        tid = self.db.save_task(Task(title="장부 마감", due_date="2026-12-09", client_id=cid))
+        self.db.save_task(Task(title="날짜없음"))
+        self.db.set_task_done(tid, True)
+        tasks = self.db.list_tasks()
+        self.assertEqual(tasks[-1].title, "장부 마감")
+        self.assertTrue(tasks[-1].done)
+        self.db.delete_task(tid)
+        self.assertEqual(len(self.db.list_tasks()), 1)
+
+
+class QueryTests(unittest.TestCase):
+    def setUp(self):
+        mk = lambda i, name, rep, t="개인", **kw: client(id=i, code=f"C{i}", name=name, rep_name=rep,  # noqa
+                                                        client_type=t, biz_no=make_biz(f"{i:09d}"), **kw)
+        self.cs = [
+            mk(1, "다라상회", "김철수"),
+            mk(2, "가나상사", "이영희"),
+            mk(3, "하늘마트", "김철수"),
+            mk(4, "나무식당", "박민수"),
+            mk(5, "가람(주)", "김철수", "법인", status="폐업"),
+            mk(6, "바다재단", "최", "공익법인", vat_type="면세", wht_type="반기"),
+        ]
+
+    def test_sidebar_order_groups_same_rep(self):
+        order = query.sidebar_order(self.cs)
+        names = [[c.name for c in cl] for cl in order["개인"]]
+        # 가나상사(이영희) → 나무식당(박민수) → [다라상회, 하늘마트](김철수) 순
+        self.assertEqual(names, [["가나상사"], ["나무식당"], ["다라상회", "하늘마트"]])
+        self.assertEqual([c.name for c in query.flat_sidebar_order(self.cs)][:1], ["가람(주)"])
+
+    def test_search(self):
+        f = query.ClientFilter()
+        self.assertEqual({c.id for c in query.apply(self.cs, "김철수", f)}, {1, 3, 5})
+        self.assertEqual({c.id for c in query.apply(self.cs, "상사", f)}, {2})
+        biz = V.format_biz_no(self.cs[3].biz_no)
+        self.assertEqual({c.id for c in query.apply(self.cs, biz, f)}, {4})
+        self.assertEqual({c.id for c in query.apply(self.cs, "c6", f)}, {6})
+
+    def test_filter_combination(self):
+        f = query.ClientFilter(types={"법인", "공익법인"})
+        self.assertEqual({c.id for c in query.apply(self.cs, "", f)}, {5, 6})
+        f.statuses = {"기장"}
+        self.assertEqual({c.id for c in query.apply(self.cs, "", f)}, {6})
+        f.whts = {"반기"}
+        f.vats = {"면세"}
+        self.assertEqual({c.id for c in query.apply(self.cs, "", f)}, {6})
+        f.vats = {"일반"}
+        self.assertEqual(query.apply(self.cs, "", f), [])
+
+
+class ExcelTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def p(self, name):
+        return os.path.join(self.tmp.name, name)
+
+    def test_template_has_all_columns(self):
+        excel_io.write_template(self.p("t.xlsx"))
+        ws = load_workbook(self.p("t.xlsx"))["거래처"]
+        headers = [c.value for c in ws[1]]
+        self.assertEqual(headers[:4], ["거래처코드*", "사업자번호*", "상호명*", "구분*"])
+        for h in ["원천세신고유형", "소득_근로(상용)", "소득_이자배당", "대표자주민번호", "결산월", "메모"]:
+            self.assertIn(h, headers)
+
+    def _write(self, rows, header=None):
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "거래처"
+        ws.append(header or [c.header for c in excel_io.COLUMNS])
+        for r in rows:
+            ws.append(r)
+        wb.save(self.p("u.xlsx"))
+        return self.p("u.xlsx")
+
+    def row(self, **kw):
+        d = {c.key: "" for c in excel_io.COLUMNS}
+        d.update(kw)
+        return [d[c.key] for c in excel_io.COLUMNS]
+
+    def test_parse_and_validate(self):
+        good = make_biz("111111111")
+        dup_existing = make_biz("333333333")
+        path = self._write([
+            self.row(code="X1", biz_no=V.format_biz_no(good), name="좋은상사", client_type="법인",
+                     rep_name="대표", rrn="900101-1234567", corp_reg_no="110111-1234567",
+                     wht_type="반기", **{"income:근로(상용)": "O", "income:사업": "o"}),
+            self.row(code="X2", biz_no="1234567890", name="잘못", client_type="개인", rep_name="a"),
+            self.row(code="X3", biz_no=good, name="파일중복", client_type="개인", rep_name="b"),
+            self.row(code="X4", biz_no=dup_existing, name="기존중복", client_type="개인", rep_name="c"),
+            self.row(code="X5", biz_no=make_biz("444444444"), name="", client_type="모름", rep_name=""),
+            self.row(),  # 빈 행 무시
+            self.row(code="X6", biz_no=int(make_biz("555555555")), name="숫자셀", client_type="개인",
+                     rep_name="d", corp_reg_no="1101111234567"),
+        ])
+        res = excel_io.parse_upload(path, existing_biz={dup_existing}, existing_codes=set())
+        by = {r.row_no: r for r in res.rows}
+        self.assertEqual(len(res.rows), 6)
+        self.assertTrue(by[2].ok, by[2].errors)
+        c = by[2].client
+        self.assertEqual((c.fiscal_month, c.wht_type, c.income_types), (12, "반기", ["근로(상용)", "사업"]))
+        self.assertEqual(by[2].display("rrn"), "900101-1******")
+        self.assertIn("검증번호", " ".join(by[3].errors))
+        self.assertIn("파일 안에서 사업자번호가 중복", " ".join(by[4].errors))
+        self.assertIn("이미 등록된 사업자번호", " ".join(by[5].errors))
+        self.assertGreaterEqual(len(by[6].errors), 3)
+        self.assertIn("일 때만 입력", " ".join(by[8].errors))
+
+        # 오류행 내보내기 → 수정 → 재업로드
+        excel_io.write_error_rows(self.p("err.xlsx"), res.error_rows)
+        wb = load_workbook(self.p("err.xlsx"))
+        ws = wb["거래처"]
+        self.assertEqual(ws.cell(1, len(excel_io.COLUMNS) + 1).value, "오류사유")
+        self.assertEqual(ws.max_row, 1 + len(res.error_rows))
+        ws.cell(2, 2).value = make_biz("666666666")  # X2 수정
+        wb.save(self.p("err.xlsx"))
+        res2 = excel_io.parse_upload(self.p("err.xlsx"), existing_biz={good, dup_existing}, existing_codes={"X1"})
+        self.assertTrue(res2.rows[0].ok, res2.rows[0].errors)
+
+    def test_missing_required_column(self):
+        path = self._write([["a"]], header=["상호명"])
+        with self.assertRaises(excel_io.UploadFormatError):
+            excel_io.parse_upload(path, set(), set())
+
+    def test_bulk_insert_with_db(self):
+        db = Database(self.p("d.db"))
+        db.set_password("x")
+        path = self._write([
+            self.row(code="Y1", biz_no=make_biz("777777777"), name="일", client_type="개인", rep_name="a",
+                     rrn="8001012345678"),
+            self.row(code="Y2", biz_no=make_biz("888888888"), name="이", client_type="공익법인", rep_name="b"),
+        ])
+        res = excel_io.parse_upload(path, db.all_biz_nos(), db.all_codes())
+        ok, failed = db.add_clients_bulk((r.row_no, r.client) for r in res.ok_rows)
+        self.assertEqual((ok, failed), (2, []))
+        cid = [c for c in db.list_clients() if c.code == "Y1"][0].id
+        self.assertEqual(db.get_rrn(cid), "8001012345678")
+        ok, failed = db.add_clients_bulk((r.row_no, r.client) for r in res.ok_rows)
+        self.assertEqual(ok, 0)
+        self.assertEqual(len(failed), 2)
+        db.close()
+
+
+class TaxCalendarTests(unittest.TestCase):
+    def test_weekend_shift(self):
+        d = tax_calendar.deadlines_between(date(2026, 1, 1), date(2026, 1, 31))
+        # 2026-01-10 은 토요일 → 01-12(월)
+        self.assertIn("원천세 신고·납부", d[date(2026, 1, 12)])
+        self.assertIn("부가세 2기 확정신고", d[date(2026, 1, 26)])  # 1/25 일요일
+
+
+if __name__ == "__main__":
+    unittest.main()

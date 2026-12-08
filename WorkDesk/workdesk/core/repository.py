@@ -1,0 +1,339 @@
+"""SQLite 저장소.
+
+데이터 파일 1개(.db)에 거래처, 일정, 할 일과 암호화 설정(salt, 검증값)을 모두 담는다.
+동기화 폴더(OneDrive 등)에 두고 여러 PC에서 같은 파일을 열 수 있도록
+WAL 대신 기본 저널 모드(DELETE)를 사용하고, 변경은 즉시 커밋한다.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import sqlite3
+from datetime import datetime
+from typing import Iterable, Optional
+
+from . import crypto
+from .models import Client, Event, Task
+
+SCHEMA_VERSION = 1
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS clients (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    code          TEXT NOT NULL UNIQUE,
+    biz_no        TEXT NOT NULL UNIQUE,
+    name          TEXT NOT NULL,
+    client_type   TEXT NOT NULL,
+    address       TEXT NOT NULL DEFAULT '',
+    rep_name      TEXT NOT NULL,
+    vat_type      TEXT NOT NULL,
+    status        TEXT NOT NULL,
+    rrn_enc       TEXT,
+    corp_reg_no   TEXT NOT NULL DEFAULT '',
+    fiscal_month  INTEGER,
+    wht_type      TEXT NOT NULL,
+    income_types  TEXT NOT NULL DEFAULT '[]',
+    memo          TEXT NOT NULL DEFAULT '',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_clients_name ON clients(name);
+CREATE INDEX IF NOT EXISTS idx_clients_rep  ON clients(rep_name);
+
+CREATE TABLE IF NOT EXISTS events (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    date       TEXT NOT NULL,
+    time       TEXT NOT NULL DEFAULT '',
+    title      TEXT NOT NULL,
+    client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    memo       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_date ON events(date);
+
+CREATE TABLE IF NOT EXISTS tasks (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    title      TEXT NOT NULL,
+    due_date   TEXT NOT NULL DEFAULT '',
+    done       INTEGER NOT NULL DEFAULT 0,
+    client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    memo       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    done_at    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
+"""
+
+_CLIENT_COLS = ("id, code, biz_no, name, client_type, address, rep_name, vat_type, status, "
+                "rrn_enc IS NOT NULL AND rrn_enc != '' AS has_rrn, corp_reg_no, fiscal_month, "
+                "wht_type, income_types, memo, created_at, updated_at")
+
+
+class DuplicateError(Exception):
+    def __init__(self, field: str, message: str):
+        super().__init__(message)
+        self.field = field
+
+
+class LockedError(Exception):
+    """비밀번호 입력 전에 개인정보에 접근하려 할 때."""
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+class Database:
+    def __init__(self, path: str):
+        self.path = path
+        self.conn = sqlite3.connect(path, timeout=10)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute("PRAGMA foreign_keys = ON")
+        self.conn.execute("PRAGMA journal_mode = DELETE")
+        self.conn.executescript(_SCHEMA)
+        self._set_meta_default("schema_version", str(SCHEMA_VERSION))
+        self.conn.commit()
+        self._cipher: Optional[crypto.FieldCipher] = None
+
+    # ---------------- meta / 비밀번호 ----------------
+    def _get_meta(self, key: str) -> Optional[str]:
+        row = self.conn.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row["value"] if row else None
+
+    def _set_meta(self, key: str, value: str) -> None:
+        self.conn.execute("INSERT INTO meta(key, value) VALUES(?, ?) "
+                          "ON CONFLICT(key) DO UPDATE SET value=excluded.value", (key, value))
+
+    def _set_meta_default(self, key: str, value: str) -> None:
+        self.conn.execute("INSERT OR IGNORE INTO meta(key, value) VALUES(?, ?)", (key, value))
+
+    def get_setting(self, key: str, default: str = "") -> str:
+        v = self._get_meta("setting." + key)
+        return default if v is None else v
+
+    def set_setting(self, key: str, value: str) -> None:
+        self._set_meta("setting." + key, value)
+        self.conn.commit()
+
+    @property
+    def has_password(self) -> bool:
+        return self._get_meta("kdf_salt") is not None
+
+    @property
+    def unlocked(self) -> bool:
+        return self._cipher is not None
+
+    def set_password(self, password: str) -> None:
+        if self.has_password:
+            raise RuntimeError("이미 비밀번호가 설정된 데이터 파일입니다.")
+        salt = crypto.new_salt()
+        params = {"n": crypto.KDF_N, "r": crypto.KDF_R, "p": crypto.KDF_P}
+        key = crypto.derive_key(password, salt, **params)
+        cipher = crypto.FieldCipher(key)
+        self._set_meta("kdf_salt", base64.b64encode(salt).decode())
+        self._set_meta("kdf_params", json.dumps(params))
+        self._set_meta("verifier", cipher.make_verifier())
+        self.conn.commit()
+        self._cipher = cipher
+
+    def unlock(self, password: str) -> bool:
+        salt = base64.b64decode(self._get_meta("kdf_salt") or "")
+        params = json.loads(self._get_meta("kdf_params") or "{}")
+        key = crypto.derive_key(password, salt, **params)
+        cipher = crypto.FieldCipher(key)
+        if cipher.check_verifier(self._get_meta("verifier") or ""):
+            self._cipher = cipher
+            return True
+        return False
+
+    def _require_cipher(self) -> crypto.FieldCipher:
+        if self._cipher is None:
+            raise LockedError("잠금 해제되지 않았습니다.")
+        return self._cipher
+
+    def close(self) -> None:
+        try:
+            self.conn.close()
+        finally:
+            self._cipher = None
+
+    # ---------------- 거래처 ----------------
+    @staticmethod
+    def _row_to_client(r: sqlite3.Row) -> Client:
+        return Client(
+            id=r["id"], code=r["code"], biz_no=r["biz_no"], name=r["name"],
+            client_type=r["client_type"], address=r["address"], rep_name=r["rep_name"],
+            vat_type=r["vat_type"], status=r["status"], rrn=None, has_rrn=bool(r["has_rrn"]),
+            corp_reg_no=r["corp_reg_no"], fiscal_month=r["fiscal_month"], wht_type=r["wht_type"],
+            income_types=json.loads(r["income_types"] or "[]"), memo=r["memo"],
+            created_at=r["created_at"], updated_at=r["updated_at"],
+        )
+
+    def list_clients(self) -> list[Client]:
+        rows = self.conn.execute(f"SELECT {_CLIENT_COLS} FROM clients").fetchall()
+        return [self._row_to_client(r) for r in rows]
+
+    def get_client(self, client_id: int) -> Optional[Client]:
+        r = self.conn.execute(f"SELECT {_CLIENT_COLS} FROM clients WHERE id=?", (client_id,)).fetchone()
+        return self._row_to_client(r) if r else None
+
+    def get_rrn(self, client_id: int) -> str:
+        """복호화된 주민번호(숫자 13자리). 없으면 ""."""
+        r = self.conn.execute("SELECT rrn_enc FROM clients WHERE id=?", (client_id,)).fetchone()
+        if not r or not r["rrn_enc"]:
+            return ""
+        return self._require_cipher().decrypt(r["rrn_enc"], aad=b"rrn")
+
+    def biz_no_exists(self, biz_no: str, exclude_id: Optional[int] = None) -> bool:
+        r = self.conn.execute("SELECT id FROM clients WHERE biz_no=? AND id IS NOT ?",
+                              (biz_no, exclude_id)).fetchone()
+        return r is not None
+
+    def code_exists(self, code: str, exclude_id: Optional[int] = None) -> bool:
+        r = self.conn.execute("SELECT id FROM clients WHERE code=? AND id IS NOT ?",
+                              (code, exclude_id)).fetchone()
+        return r is not None
+
+    def all_biz_nos(self) -> set[str]:
+        return {r[0] for r in self.conn.execute("SELECT biz_no FROM clients")}
+
+    def all_codes(self) -> set[str]:
+        return {r[0] for r in self.conn.execute("SELECT code FROM clients")}
+
+    def _encrypt_rrn(self, rrn: str) -> Optional[str]:
+        if not rrn:
+            return None
+        return self._require_cipher().encrypt(rrn, aad=b"rrn")
+
+    @staticmethod
+    def _translate_integrity(e: sqlite3.IntegrityError) -> DuplicateError:
+        msg = str(e)
+        if "biz_no" in msg:
+            return DuplicateError("biz_no", "이미 등록된 사업자번호입니다.")
+        if "code" in msg:
+            return DuplicateError("code", "이미 사용 중인 거래처코드입니다.")
+        return DuplicateError("", f"저장할 수 없습니다: {msg}")
+
+    def _insert_client(self, c: Client) -> int:
+        now = _now()
+        cur = self.conn.execute(
+            "INSERT INTO clients(code, biz_no, name, client_type, address, rep_name, vat_type, status,"
+            " rrn_enc, corp_reg_no, fiscal_month, wht_type, income_types, memo, created_at, updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (c.code, c.biz_no, c.name, c.client_type, c.address, c.rep_name, c.vat_type, c.status,
+             self._encrypt_rrn(c.rrn or ""), c.corp_reg_no, c.fiscal_month, c.wht_type,
+             json.dumps(c.income_types, ensure_ascii=False), c.memo, now, now))
+        return int(cur.lastrowid)
+
+    def add_client(self, c: Client) -> int:
+        """검증을 마친 Client를 등록한다. 중복이면 DuplicateError."""
+        try:
+            with self.conn:
+                return self._insert_client(c)
+        except sqlite3.IntegrityError as e:
+            raise self._translate_integrity(e) from e
+
+    def update_client(self, c: Client) -> None:
+        if c.id is None:
+            raise ValueError("id가 없는 거래처는 수정할 수 없습니다.")
+        sets = ("code=?, biz_no=?, name=?, client_type=?, address=?, rep_name=?, vat_type=?, status=?,"
+                " corp_reg_no=?, fiscal_month=?, wht_type=?, income_types=?, memo=?, updated_at=?")
+        params: list = [c.code, c.biz_no, c.name, c.client_type, c.address, c.rep_name, c.vat_type,
+                        c.status, c.corp_reg_no, c.fiscal_month, c.wht_type,
+                        json.dumps(c.income_types, ensure_ascii=False), c.memo, _now()]
+        if c.rrn is not None:  # None 이면 기존 주민번호 유지
+            sets += ", rrn_enc=?"
+            params.append(self._encrypt_rrn(c.rrn))
+        params.append(c.id)
+        try:
+            with self.conn:
+                self.conn.execute(f"UPDATE clients SET {sets} WHERE id=?", params)
+        except sqlite3.IntegrityError as e:
+            raise self._translate_integrity(e) from e
+
+    def add_clients_bulk(self, items: Iterable[tuple[int, Client]]) -> tuple[int, list[tuple[int, str]]]:
+        """[(엑셀행번호, Client)] 를 한 건씩 등록. (성공건수, [(행번호, 실패사유)])"""
+        ok = 0
+        failed: list[tuple[int, str]] = []
+        for row_no, c in items:
+            try:
+                with self.conn:
+                    self._insert_client(c)
+                ok += 1
+            except sqlite3.IntegrityError as e:
+                failed.append((row_no, str(self._translate_integrity(e))))
+        return ok, failed
+
+    # ---------------- 일정 ----------------
+    @staticmethod
+    def _row_to_event(r) -> Event:
+        return Event(id=r["id"], date=r["date"], time=r["time"], title=r["title"],
+                     client_id=r["client_id"], memo=r["memo"])
+
+    def list_events(self, start: str, end: str) -> list[Event]:
+        """start <= date <= end (YYYY-MM-DD)"""
+        rows = self.conn.execute(
+            "SELECT * FROM events WHERE date BETWEEN ? AND ? ORDER BY date, time = '' DESC, time, id",
+            (start, end)).fetchall()
+        return [self._row_to_event(r) for r in rows]
+
+    def save_event(self, e: Event) -> int:
+        now = _now()
+        with self.conn:
+            if e.id is None:
+                cur = self.conn.execute(
+                    "INSERT INTO events(date, time, title, client_id, memo, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?,?)", (e.date, e.time, e.title, e.client_id, e.memo, now, now))
+                e.id = int(cur.lastrowid)
+            else:
+                self.conn.execute(
+                    "UPDATE events SET date=?, time=?, title=?, client_id=?, memo=?, updated_at=? WHERE id=?",
+                    (e.date, e.time, e.title, e.client_id, e.memo, now, e.id))
+        return e.id
+
+    def delete_event(self, event_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM events WHERE id=?", (event_id,))
+
+    # ---------------- 할 일 ----------------
+    @staticmethod
+    def _row_to_task(r) -> Task:
+        return Task(id=r["id"], title=r["title"], due_date=r["due_date"], done=bool(r["done"]),
+                    client_id=r["client_id"], memo=r["memo"], created_at=r["created_at"],
+                    done_at=r["done_at"])
+
+    def list_tasks(self) -> list[Task]:
+        rows = self.conn.execute(
+            "SELECT * FROM tasks ORDER BY done, due_date = '', due_date, id").fetchall()
+        return [self._row_to_task(r) for r in rows]
+
+    def save_task(self, t: Task) -> int:
+        now = _now()
+        with self.conn:
+            if t.id is None:
+                cur = self.conn.execute(
+                    "INSERT INTO tasks(title, due_date, done, client_id, memo, created_at, updated_at, done_at)"
+                    " VALUES(?,?,?,?,?,?,?,?)",
+                    (t.title, t.due_date, int(t.done), t.client_id, t.memo, now, now, now if t.done else ""))
+                t.id = int(cur.lastrowid)
+            else:
+                self.conn.execute(
+                    "UPDATE tasks SET title=?, due_date=?, done=?, client_id=?, memo=?, updated_at=? WHERE id=?",
+                    (t.title, t.due_date, int(t.done), t.client_id, t.memo, now, t.id))
+        return t.id
+
+    def set_task_done(self, task_id: int, done: bool) -> None:
+        now = _now()
+        with self.conn:
+            self.conn.execute("UPDATE tasks SET done=?, done_at=?, updated_at=? WHERE id=?",
+                              (int(done), now if done else "", now, task_id))
+
+    def delete_task(self, task_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))

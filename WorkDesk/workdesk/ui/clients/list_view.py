@@ -1,0 +1,143 @@
+"""오른쪽 거래처 목록(표)과 필터 팝업."""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
+                               QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+
+from ...core import constants as C
+from ...core.models import Client
+from ...core.query import ClientFilter
+from ...core.validators import format_biz_no
+from .. import theme
+from ..widgets import Card, label
+
+COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "부가세", "원천세 신고유형"]
+
+
+class ClientTable(Card):
+    client_activated = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent, margins=(8, 16, 8, 8), spacing=8)
+        head = QHBoxLayout()
+        head.setContentsMargins(14, 0, 14, 0)
+        head.addWidget(label("거래처 목록", "cardTitle"))
+        self.count = label("", "count")
+        head.addWidget(self.count)
+        head.addStretch(1)
+        head.addWidget(label("행을 클릭하면 상세정보가 열립니다", "muted"))
+        self.body.addLayout(head)
+
+        self.empty = label("", "empty")
+        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty.setWordWrap(True)
+        self.body.addWidget(self.empty)
+
+        self.table = QTableWidget(0, len(COLUMNS))
+        self.table.setHorizontalHeaderLabels(COLUMNS)
+        self.table.verticalHeader().setVisible(False)
+        self.table.verticalHeader().setDefaultSectionSize(40)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.table.setShowGrid(False)
+        self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.table.setCursor(Qt.CursorShape.PointingHandCursor)
+        hh = self.table.horizontalHeader()
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        for i, w in enumerate([100, 0, 100, 130, 80, 80, 70, 130]):
+            if w:
+                self.table.setColumnWidth(i, w)
+        self.table.cellClicked.connect(self._clicked)
+        self.body.addWidget(self.table, 1)
+
+    def set_clients(self, clients: list[Client], total: int) -> None:
+        self.table.setSortingEnabled(False)
+        self.table.setRowCount(len(clients))
+        for r, c in enumerate(clients):
+            vals = [c.code, c.name, c.rep_name, format_biz_no(c.biz_no), c.client_type, c.status,
+                    c.vat_type, c.wht_type]
+            for col, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                if col == 0:
+                    it.setData(Qt.ItemDataRole.UserRole, c.id)
+                if col == 1:
+                    f = it.font()
+                    f.setBold(True)
+                    it.setFont(f)
+                if c.status == "폐업":
+                    it.setForeground(QColor(theme.TEXT_MUTED))
+                self.table.setItem(r, col, it)
+        self.table.setSortingEnabled(True)
+        self.count.setText(f"{len(clients)}건" if len(clients) == total else f"{len(clients)}건 / 전체 {total}건")
+        if total == 0:
+            self.empty.setText("아직 등록된 거래처가 없습니다.\n상단의 ‘거래처 추가’를 누르거나, "
+                               "버튼 옆 화살표에서 엑셀 일괄 업로드를 이용하세요.")
+        elif not clients:
+            self.empty.setText("검색·필터 조건에 맞는 거래처가 없습니다.")
+        self.empty.setVisible(not clients)
+        self.table.setVisible(bool(clients))
+
+    def _clicked(self, row: int, _col: int) -> None:
+        it = self.table.item(row, 0)
+        if it is not None:
+            self.client_activated.emit(int(it.data(Qt.ItemDataRole.UserRole)))
+
+
+class FilterPopup(QFrame):
+    """여러 조건을 함께 고를 수 있는 필터 팝업 (같은 항목 안은 '또는', 항목끼리는 '그리고')."""
+    changed = Signal()
+
+    GROUPS = [
+        ("types", "구분", C.CLIENT_TYPES),
+        ("statuses", "상태", C.STATUSES),
+        ("vats", "부가세 구분", C.VAT_TYPES),
+        ("whts", "원천세 신고유형", C.WHT_TYPES),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setObjectName("FilterPopup")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(18, 16, 18, 14)
+        lay.setSpacing(10)
+        self.boxes: dict[str, dict[str, QCheckBox]] = {}
+        for key, title, opts in self.GROUPS:
+            lay.addWidget(label(title, "fieldLabel"))
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(16)
+            grid.setVerticalSpacing(6)
+            self.boxes[key] = {}
+            for i, o in enumerate(opts):
+                cb = QCheckBox(o)
+                cb.setCursor(Qt.CursorShape.PointingHandCursor)
+                cb.toggled.connect(lambda _c: self.changed.emit())
+                grid.addWidget(cb, i // 4, i % 4)
+                self.boxes[key][o] = cb
+            lay.addLayout(grid)
+        bottom = QHBoxLayout()
+        bottom.addWidget(label("같은 항목은 ‘또는’, 항목끼리는 ‘그리고’로 조합됩니다", "muted"))
+        bottom.addStretch(1)
+        reset = QPushButton("초기화")
+        reset.clicked.connect(self.reset)
+        bottom.addWidget(reset)
+        lay.addLayout(bottom)
+
+    def current(self) -> ClientFilter:
+        f = ClientFilter()
+        for key, _t, _o in self.GROUPS:
+            setattr(f, key, {o for o, cb in self.boxes[key].items() if cb.isChecked()})
+        return f
+
+    def reset(self) -> None:
+        for group in self.boxes.values():
+            for cb in group.values():
+                cb.blockSignals(True)
+                cb.setChecked(False)
+                cb.blockSignals(False)
+        self.changed.emit()

@@ -1,0 +1,238 @@
+"""여러 화면에서 함께 쓰는 위젯과 앱 공용 컨텍스트."""
+from __future__ import annotations
+
+from datetime import date
+from typing import Optional
+
+from PySide6.QtCore import QDate, QObject, Qt, Signal
+from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
+                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+
+from ..core.repository import Database
+from . import theme
+
+
+# ---------------- 앱 공용 컨텍스트 ----------------
+class AppContext(QObject):
+    """모든 탭이 공유하는 DB와 변경 알림."""
+    clients_changed = Signal()
+    schedule_changed = Signal()
+    notify = Signal(str)
+
+    def __init__(self, db: Database):
+        super().__init__()
+        self.db = db
+        self._client_names: dict[int, str] = {}
+        self.reload_client_names()
+        self.clients_changed.connect(self.reload_client_names)
+
+    def reload_client_names(self) -> None:
+        self._client_names = {c.id: c.name for c in self.db.list_clients()}
+
+    def client_name(self, client_id: Optional[int]) -> str:
+        if client_id is None:
+            return ""
+        return self._client_names.get(client_id, "")
+
+    def client_choices(self) -> list[tuple[int, str]]:
+        clients = sorted(self.db.list_clients(), key=lambda c: c.name)
+        return [(c.id, f"{c.name}  ·  {c.rep_name}") for c in clients]
+
+
+class BasePage(QWidget):
+    """탭 화면의 기본 클래스. 새 업무 탭은 이 클래스를 상속해 shell.PAGES에 등록한다."""
+
+    def __init__(self, ctx: AppContext, parent=None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.setObjectName("PageRoot")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+
+    def on_activated(self) -> None:
+        """탭이 화면에 표시될 때."""
+
+    def can_leave(self) -> bool:
+        """다른 탭으로 이동하거나 종료해도 되는지(저장 안 한 변경 확인)."""
+        return True
+
+
+# ---------------- 기본 위젯 ----------------
+def label(text: str = "", role: str = "", parent=None) -> QLabel:
+    lb = QLabel(text, parent)
+    if role:
+        lb.setProperty("role", role)
+    return lb
+
+
+class Card(QFrame):
+    def __init__(self, parent=None, margins=(22, 20, 22, 20), spacing=14):
+        super().__init__(parent)
+        self.setProperty("card", True)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(*margins)
+        self.body.setSpacing(spacing)
+
+
+class ChoiceButtons(QFrame):
+    """드롭다운 대신 쓰는 클릭형 버튼 묶음. multi=False 이면 하나만 선택."""
+    changed = Signal()
+
+    def __init__(self, options: list[str], multi: bool = False, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.multi = multi
+        self.options = list(options)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(not multi)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 2, 2, 2)
+        lay.setSpacing(6)
+        self.buttons: dict[str, QPushButton] = {}
+        for opt in self.options:
+            b = QPushButton(opt)
+            b.setCheckable(True)
+            b.setProperty("choice", True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+            self.group.addButton(b)
+            lay.addWidget(b)
+            self.buttons[opt] = b
+            b.toggled.connect(lambda _checked: self.changed.emit())
+        lay.addStretch(1)
+
+    def value(self) -> str:
+        for opt, b in self.buttons.items():
+            if b.isChecked():
+                return opt
+        return ""
+
+    def set_value(self, value: str) -> None:
+        self.blockSignals(True)
+        self.group.setExclusive(False)
+        for opt, b in self.buttons.items():
+            b.setChecked(opt == value)
+        self.group.setExclusive(not self.multi)
+        self.blockSignals(False)
+
+    def values(self) -> list[str]:
+        return [opt for opt, b in self.buttons.items() if b.isChecked()]
+
+    def set_values(self, values) -> None:
+        values = set(values or [])
+        self.blockSignals(True)
+        for opt, b in self.buttons.items():
+            b.setChecked(opt in values)
+        self.blockSignals(False)
+
+
+class Segment(QFrame):
+    """주/월 같은 작은 전환 버튼 (항상 하나 선택)."""
+    changed = Signal(str)
+
+    def __init__(self, options: list[str], current: str, parent=None):
+        super().__init__(parent)
+        self.setObjectName("SegmentBox")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(3, 3, 3, 3)
+        lay.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.group.setExclusive(True)
+        self.buttons: dict[str, QPushButton] = {}
+        for opt in options:
+            b = QPushButton(opt)
+            b.setCheckable(True)
+            b.setProperty("segment", True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setChecked(opt == current)
+            self.group.addButton(b)
+            lay.addWidget(b)
+            self.buttons[opt] = b
+            b.clicked.connect(lambda _c=False, o=opt: self.changed.emit(o))
+
+    def value(self) -> str:
+        for o, b in self.buttons.items():
+            if b.isChecked():
+                return o
+        return ""
+
+    def set_value(self, v: str) -> None:
+        if v in self.buttons:
+            self.buttons[v].setChecked(True)
+
+
+class ClientPicker(QComboBox):
+    """거래처 선택(입력하면 상호명·대표자명으로 찾기). 선택 안 함 가능."""
+    NONE_TEXT = "거래처 선택 안 함"
+
+    def __init__(self, ctx: AppContext, parent=None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.lineEdit().setPlaceholderText("거래처 (선택)")
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setMinimumWidth(180)
+        self.reload()
+
+    def reload(self) -> None:
+        current = self.selected_id()
+        self.blockSignals(True)
+        self.clear()
+        self.addItem(self.NONE_TEXT, None)
+        for cid, text in self.ctx.client_choices():
+            self.addItem(text, cid)
+        comp = QCompleter([self.itemText(i) for i in range(self.count())], self)
+        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        comp.setCompletionMode(QCompleter.CompletionMode.PopupCompletion)
+        self.setCompleter(comp)
+        self.set_selected(current)
+        self.blockSignals(False)
+
+    def selected_id(self) -> Optional[int]:
+        text = self.currentText().strip()
+        if not text or text == self.NONE_TEXT:
+            return None
+        idx = self.findText(text, Qt.MatchFlag.MatchExactly)
+        if idx < 0:
+            return None
+        return self.itemData(idx)
+
+    def set_selected(self, client_id: Optional[int]) -> None:
+        if client_id is None:
+            self.setCurrentIndex(0)
+            return
+        idx = self.findData(client_id)
+        self.setCurrentIndex(idx if idx >= 0 else 0)
+
+
+# ---------------- 날짜 도우미 ----------------
+WEEKDAYS_KR = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def to_qdate(d: date) -> QDate:
+    return QDate(d.year, d.month, d.day)
+
+
+def from_qdate(q: QDate) -> date:
+    return date(q.year(), q.month(), q.day())
+
+
+def parse_iso(s: str) -> Optional[date]:
+    try:
+        return date.fromisoformat(s) if s else None
+    except ValueError:
+        return None
+
+
+def kr_date(d: date, with_year: bool = False) -> str:
+    base = f"{d.month}월 {d.day}일 ({WEEKDAYS_KR[d.weekday()]})"
+    return f"{d.year}년 " + base if with_year else base
+
+
+def hline() -> QFrame:
+    f = QFrame()
+    f.setFixedHeight(1)
+    f.setStyleSheet(f"background: {theme.BORDER}; border: none;")
+    return f

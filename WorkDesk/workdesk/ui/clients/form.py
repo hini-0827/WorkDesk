@@ -1,0 +1,393 @@
+"""거래처 등록·상세정보 수정 화면 (한 페이지: 기본정보 → 원천세 설정 → 메모)."""
+from __future__ import annotations
+
+from typing import Optional
+
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+                               QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+
+from ...core import constants as C
+from ...core.models import Client
+from ...core.repository import DuplicateError
+from ...core.validators import digits, format_biz_no, format_corp_no, format_rrn, mask_rrn, validate_client
+from .. import icons, theme
+from ..widgets import AppContext, Card, ChoiceButtons, label
+
+RRN_AUTO_HIDE_MS = 30_000
+
+
+def _field_label(text: str, required: bool = False) -> QLabel:
+    lb = QLabel(text + (f' <span style="color:{theme.DANGER}">*</span>' if required else ""))
+    lb.setProperty("role", "fieldLabel")
+    lb.setTextFormat(Qt.TextFormat.RichText)
+    lb.setMinimumWidth(96)
+    return lb
+
+
+class ClientForm(QWidget):
+    saved = Signal(int)
+    back_requested = Signal()
+
+    def __init__(self, ctx: AppContext, parent=None):
+        super().__init__(parent)
+        self.ctx = ctx
+        self.client_id: Optional[int] = None
+        self._rrn_original = ""
+        self._rrn_revealed = True
+        self._snapshot = None
+        self._build()
+        sc = QShortcut(QKeySequence(QKeySequence.StandardKey.Save), self)
+        sc.activated.connect(self.save)
+
+    # ================= 화면 구성 =================
+    def _build(self) -> None:
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(14)
+
+        head = QHBoxLayout()
+        self.back_btn = QPushButton(" 목록")
+        self.back_btn.setIcon(icons.icon("back"))
+        self.back_btn.setProperty("flat", True)
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.clicked.connect(self.back_requested.emit)
+        self.title = label("", "pageTitle")
+        self.subtitle = label("", "sub")
+        self.save_btn = QPushButton("저장")
+        self.save_btn.setProperty("primary", True)
+        self.save_btn.setIcon(icons.icon("check", "#FFFFFF"))
+        self.save_btn.setMinimumWidth(110)
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.setToolTip("저장 (Ctrl+S)")
+        self.save_btn.clicked.connect(self.save)
+        tbox = QVBoxLayout()
+        tbox.setSpacing(2)
+        tbox.addWidget(self.title)
+        tbox.addWidget(self.subtitle)
+        head.addWidget(self.back_btn, 0, Qt.AlignmentFlag.AlignTop)
+        head.addSpacing(6)
+        head.addLayout(tbox, 1)
+        head.addWidget(self.save_btn, 0, Qt.AlignmentFlag.AlignTop)
+        outer.addLayout(head)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QScrollArea.Shape.NoFrame)
+        content = QWidget()
+        col = QVBoxLayout(content)
+        col.setContentsMargins(0, 0, 8, 16)
+        col.setSpacing(16)
+        scroll.setWidget(content)
+        outer.addWidget(scroll, 1)
+
+        col.addWidget(self._build_basic())
+        col.addWidget(self._build_wht())
+        col.addWidget(self._build_memo())
+        col.addStretch(1)
+
+    def _build_basic(self) -> Card:
+        card = Card()
+        card.body.addWidget(label("기본정보", "sectionTitle"))
+        g = QGridLayout()
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(12)
+        g.setColumnStretch(1, 1)
+        g.setColumnStretch(3, 1)
+
+        self.code = QLineEdit()
+        self.code.setPlaceholderText("예: 1001")
+        self.biz_no = QLineEdit()
+        self.biz_no.setPlaceholderText("000-00-00000")
+        self.biz_no.editingFinished.connect(lambda: self._reformat(self.biz_no, format_biz_no))
+        self.name = QLineEdit()
+        self.name.setPlaceholderText("회사명(상호)")
+        self.client_type = ChoiceButtons(C.CLIENT_TYPES)
+        self.client_type.changed.connect(self._update_corp_fields)
+        self.address = QLineEdit()
+        self.rep_name = QLineEdit()
+        self.vat_type = ChoiceButtons(C.VAT_TYPES)
+        self.status = ChoiceButtons(C.STATUSES)
+
+        self.rrn = QLineEdit()
+        self.rrn.setPlaceholderText("000000-0000000")
+        self.rrn.editingFinished.connect(
+            lambda: self._reformat(self.rrn, format_rrn) if self._rrn_revealed else None)
+        self.rrn_btn = QPushButton("보기")
+        self.rrn_btn.setIcon(icons.icon("eye"))
+        self.rrn_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rrn_btn.setToolTip("암호화되어 저장된 주민번호를 잠시 표시합니다 (30초 후 자동으로 가림)")
+        self.rrn_btn.clicked.connect(self._toggle_rrn)
+        rrn_box = QWidget()
+        rl = QHBoxLayout(rrn_box)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.setSpacing(6)
+        lock = QLabel()
+        lock.setPixmap(icons.icon("lock", theme.TEXT_MUTED, 16).pixmap(16, 16))
+        lock.setToolTip("암호화하여 저장됩니다")
+        rl.addWidget(self.rrn, 1)
+        rl.addWidget(self.rrn_btn)
+        rl.addWidget(lock)
+        self._rrn_timer = QTimer(self)
+        self._rrn_timer.setSingleShot(True)
+        self._rrn_timer.timeout.connect(self._auto_hide_rrn)
+
+        self.corp_reg_no = QLineEdit()
+        self.corp_reg_no.setPlaceholderText("000000-0000000")
+        self.corp_reg_no.editingFinished.connect(lambda: self._reformat(self.corp_reg_no, format_corp_no))
+        self.fiscal_month = QComboBox()
+        self.fiscal_month.addItem("선택 안 함", None)
+        for m in range(1, 13):
+            self.fiscal_month.addItem(f"{m}월", m)
+
+        rows = [
+            [("거래처코드", True, self.code), ("사업자번호", True, self.biz_no)],
+            [("상호명", True, self.name), ("구분", True, self.client_type)],
+            [("주소", False, self.address)],
+            [("대표자명", True, self.rep_name), ("부가세 구분", False, self.vat_type)],
+            [("상태", False, self.status), ("대표자 주민번호", False, rrn_box)],
+            [("법인등록번호", False, self.corp_reg_no), ("결산월", False, self.fiscal_month)],
+        ]
+        for r, pairs in enumerate(rows):
+            if len(pairs) == 1:
+                t, req, w = pairs[0]
+                g.addWidget(_field_label(t, req), r, 0)
+                g.addWidget(w, r, 1, 1, 3)
+            else:
+                for i, (t, req, w) in enumerate(pairs):
+                    g.addWidget(_field_label(t, req), r, i * 2)
+                    g.addWidget(w, r, i * 2 + 1)
+        card.body.addLayout(g)
+        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’일 때 입력할 수 있습니다.", "muted")
+        card.body.addWidget(self.corp_hint)
+
+        self._fields = {
+            "code": self.code, "biz_no": self.biz_no, "name": self.name, "client_type": self.client_type,
+            "address": self.address, "rep_name": self.rep_name, "vat_type": self.vat_type,
+            "status": self.status, "rrn": self.rrn, "corp_reg_no": self.corp_reg_no,
+            "fiscal_month": self.fiscal_month,
+        }
+        for key, w in self._fields.items():
+            if isinstance(w, QLineEdit):
+                w.textEdited.connect(lambda _t, k=key: self._clear_error(k))
+            elif isinstance(w, ChoiceButtons):
+                w.changed.connect(lambda k=key: self._clear_error(k))
+        return card
+
+    def _build_wht(self) -> Card:
+        card = Card()
+        card.body.addWidget(label("원천세 설정", "sectionTitle"))
+        row1 = QHBoxLayout()
+        row1.addWidget(_field_label("신고유형"))
+        row1.addWidget(label("하나만 선택", "muted"))
+        row1.addStretch(1)
+        card.body.addLayout(row1)
+        self.wht_type = ChoiceButtons(C.WHT_TYPES)
+        card.body.addWidget(self.wht_type)
+        card.body.addSpacing(4)
+        row2 = QHBoxLayout()
+        row2.addWidget(_field_label("소득 종류"))
+        row2.addWidget(label("여러 개 선택 가능", "muted"))
+        row2.addStretch(1)
+        card.body.addLayout(row2)
+        self.income_types = ChoiceButtons(C.INCOME_TYPES, multi=True)
+        card.body.addWidget(self.income_types)
+        self._fields["wht_type"] = self.wht_type
+        self._fields["income_types"] = self.income_types
+        return card
+
+    def _build_memo(self) -> Card:
+        card = Card()
+        card.body.addWidget(label("메모", "sectionTitle"))
+        self.memo = QPlainTextEdit()
+        self.memo.setPlaceholderText("거래처 관련 메모를 자유롭게 입력하세요.")
+        self.memo.setMinimumHeight(150)
+        card.body.addWidget(self.memo)
+        return card
+
+    # ================= 불러오기 =================
+    def load_new(self) -> None:
+        self.client_id = None
+        self.title.setText("신규 거래처 등록")
+        self.subtitle.setText("필수 항목(*)을 입력한 뒤 저장하세요.")
+        for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no):
+            w.setText("")
+        self.client_type.set_value("")
+        self.vat_type.set_value(C.DEFAULT_VAT)
+        self.status.set_value(C.DEFAULT_STATUS)
+        self.fiscal_month.setCurrentIndex(0)
+        self.wht_type.set_value(C.DEFAULT_WHT)
+        self.income_types.set_values([])
+        self.memo.setPlainText("")
+        self._set_rrn_state(original="")
+        self._clear_all_errors()
+        self._update_corp_fields()
+        self._snapshot = self._state()
+        self.code.setFocus()
+
+    def load_client(self, client_id: int) -> bool:
+        c = self.ctx.db.get_client(client_id)
+        if c is None:
+            return False
+        self.client_id = c.id
+        self.title.setText(c.name)
+        self.subtitle.setText(f"{c.client_type} · 대표자 {c.rep_name} · {format_biz_no(c.biz_no)}"
+                              f"   |   최종 수정 {c.updated_at[:16]}")
+        self.code.setText(c.code)
+        self.biz_no.setText(format_biz_no(c.biz_no))
+        self.name.setText(c.name)
+        self.client_type.set_value(c.client_type)
+        self.address.setText(c.address)
+        self.rep_name.setText(c.rep_name)
+        self.vat_type.set_value(c.vat_type)
+        self.status.set_value(c.status)
+        self.corp_reg_no.setText(format_corp_no(c.corp_reg_no))
+        idx = self.fiscal_month.findData(c.fiscal_month) if c.fiscal_month else 0
+        self.fiscal_month.setCurrentIndex(max(idx, 0))
+        self.wht_type.set_value(c.wht_type)
+        self.income_types.set_values(c.income_types)
+        self.memo.setPlainText(c.memo)
+        self._set_rrn_state(original=self.ctx.db.get_rrn(c.id) if c.has_rrn else "")
+        self._clear_all_errors()
+        self._update_corp_fields()
+        self._snapshot = self._state()
+        return True
+
+    # ================= 주민번호 표시 제어 =================
+    def _set_rrn_state(self, original: str) -> None:
+        self._rrn_timer.stop()
+        self._rrn_original = original
+        if original:
+            self._rrn_revealed = False
+            self.rrn.setText(mask_rrn(original))
+            self.rrn.setReadOnly(True)
+            self.rrn_btn.setText("보기")
+            self.rrn_btn.show()
+        else:
+            self._rrn_revealed = True
+            self.rrn.setText("")
+            self.rrn.setReadOnly(False)
+            self.rrn_btn.hide()
+
+    def _toggle_rrn(self) -> None:
+        if not self._rrn_revealed:
+            self._rrn_revealed = True
+            self.rrn.setReadOnly(False)
+            self.rrn.setText(format_rrn(self._rrn_original))
+            self.rrn_btn.setText("가리기")
+            self._rrn_timer.start(RRN_AUTO_HIDE_MS)
+        else:
+            if digits(self.rrn.text()) == self._rrn_original:
+                self._mask_rrn()
+            else:
+                QMessageBox.information(self, "주민번호", "변경한 주민번호는 저장하면 다시 가려집니다.")
+
+    def _auto_hide_rrn(self) -> None:
+        if self._rrn_revealed and self._rrn_original and digits(self.rrn.text()) == self._rrn_original \
+                and not self.rrn.hasFocus():
+            self._mask_rrn()
+
+    def _mask_rrn(self) -> None:
+        self._rrn_timer.stop()
+        self._rrn_revealed = False
+        self.rrn.setText(mask_rrn(self._rrn_original))
+        self.rrn.setReadOnly(True)
+        self.rrn_btn.setText("보기")
+
+    def _rrn_value(self) -> Optional[str]:
+        """None: 기존 값 유지 / "": 삭제 또는 없음 / 그 외: 새 값."""
+        if not self._rrn_revealed:
+            return None
+        d = digits(self.rrn.text())
+        if self._rrn_original and d == self._rrn_original:
+            return None
+        return d if (d or self._rrn_original) else ""
+
+    # ================= 상태 =================
+    def _update_corp_fields(self) -> None:
+        is_corp = self.client_type.value() == "법인"
+        self.corp_reg_no.setEnabled(is_corp)
+        self.fiscal_month.setEnabled(is_corp)
+        self.corp_hint.setVisible(not is_corp)
+        if is_corp and self.fiscal_month.currentIndex() == 0 and self.client_id is None:
+            self.fiscal_month.setCurrentIndex(C.DEFAULT_FISCAL_MONTH)
+
+    def _collect(self) -> Client:
+        is_corp = self.client_type.value() == "법인"
+        return Client(
+            id=self.client_id, code=self.code.text(), biz_no=self.biz_no.text(), name=self.name.text(),
+            client_type=self.client_type.value(), address=self.address.text(),
+            rep_name=self.rep_name.text(), vat_type=self.vat_type.value(), status=self.status.value(),
+            rrn=self._rrn_value(), corp_reg_no=self.corp_reg_no.text() if is_corp else "",
+            fiscal_month=self.fiscal_month.currentData() if is_corp else None,
+            wht_type=self.wht_type.value(), income_types=self.income_types.values(),
+            memo=self.memo.toPlainText(),
+        )
+
+    def _state(self):
+        c = self._collect()
+        return (c.code.strip(), digits(c.biz_no), c.name.strip(), c.client_type, c.address.strip(),
+                c.rep_name.strip(), c.vat_type, c.status, c.rrn, digits(c.corp_reg_no), c.fiscal_month,
+                c.wht_type, tuple(c.income_types), c.memo)
+
+    def is_dirty(self) -> bool:
+        return self._snapshot is not None and self._state() != self._snapshot
+
+    # ================= 오류 표시 =================
+    def _target(self, key: str):
+        return self._fields.get(key)
+
+    def _clear_error(self, key: str) -> None:
+        w = self._target(key)
+        if w is not None and w.property("error"):
+            theme.set_prop(w, "error", False)
+
+    def _clear_all_errors(self) -> None:
+        for k in self._fields:
+            self._clear_error(k)
+
+    def _show_errors(self, errors: list[tuple[str, str]]) -> None:
+        first = None
+        for key, _msg in errors:
+            w = self._target(key)
+            if w is not None:
+                theme.set_prop(w, "error", True)
+                first = first or w
+        if first is not None:
+            first.setFocus()
+        QMessageBox.warning(self, "입력 내용을 확인하세요",
+                            "\n".join(f"• {m}" for _k, m in errors))
+
+    @staticmethod
+    def _reformat(w: QLineEdit, fn) -> None:
+        if not w.isReadOnly():
+            w.setText(fn(w.text()))
+
+    # ================= 저장 =================
+    def save(self) -> bool:
+        if not self.isVisible():
+            return False
+        c = self._collect()
+        errors = validate_client(c)
+        keys = {k for k, _ in errors}
+        db = self.ctx.db
+        if "biz_no" not in keys and db.biz_no_exists(c.biz_no, exclude_id=c.id):
+            errors.append(("biz_no", "이미 등록된 사업자번호입니다."))
+        if "code" not in keys and db.code_exists(c.code, exclude_id=c.id):
+            errors.append(("code", "이미 사용 중인 거래처코드입니다."))
+        if errors:
+            self._show_errors(errors)
+            return False
+        try:
+            if c.id is None:
+                new_id = db.add_client(c)
+            else:
+                db.update_client(c)
+                new_id = c.id
+        except DuplicateError as e:
+            self._show_errors([(e.field, str(e))])
+            return False
+        self.load_client(new_id)
+        self.saved.emit(new_id)
+        return True

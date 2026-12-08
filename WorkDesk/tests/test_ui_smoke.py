@@ -1,0 +1,154 @@
+"""실제 Qt(PySide6)로 화면을 만들어 보는 점검. 화면 없이(offscreen) 실행된다.
+
+PySide6가 설치되지 않은 환경에서는 건너뛴다. GitHub Actions(Windows)에서는 빌드 전에 반드시 실행된다.
+"""
+import os
+import sys
+import tempfile
+import unittest
+from datetime import date
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+try:
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    HAVE_QT = True
+except ImportError:  # pragma: no cover
+    HAVE_QT = False
+
+
+@unittest.skipUnless(HAVE_QT, "PySide6 not installed")
+class UiSmokeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+        # 테스트 중 확인창이 뜨면 멈추므로 자동 응답으로 바꾼다
+        cls._orig = (QMessageBox.question, QMessageBox.warning, QMessageBox.information)
+        QMessageBox.question = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Discard)
+        QMessageBox.warning = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok)
+        QMessageBox.information = staticmethod(lambda *a, **k: QMessageBox.StandardButton.Ok)
+        from workdesk.ui.theme import apply_theme
+        apply_theme(cls.app)
+
+    @classmethod
+    def tearDownClass(cls):
+        QMessageBox.question, QMessageBox.warning, QMessageBox.information = cls._orig
+
+    def test_full_window(self):
+        from workdesk.core import excel_io
+        from workdesk.core import validators as V
+        from workdesk.core.models import Event, Task
+        from workdesk.core.repository import Database
+        from workdesk.core.storage import LockFile
+        from workdesk.ui.clients.excel_dialog import ExcelUploadDialog
+        from workdesk.ui.home.dialogs import EventDialog, TaskDialog
+        from workdesk.ui.shell import MainWindow
+        from workdesk.ui.startup import DataFileDialog, PasswordDialog
+        from workdesk.ui.widgets import AppContext
+
+        def biz(p):
+            return next(p + str(i) for i in range(10) if V.biz_no_checksum_ok(p + str(i)))
+
+        tmp = tempfile.mkdtemp()
+        db = Database(os.path.join(tmp, "ui.db"))
+        PasswordDialog(db)                    # 최초 비밀번호 화면 생성
+        DataFileDialog("")
+        db.set_password("test-password")
+        today = date.today().isoformat()
+        db.save_event(Event(date=today, time="10:00", title="미팅"))
+        db.save_task(Task(title="원천세 신고서", due_date=today))
+        db.save_task(Task(title="지난 일", due_date="2020-01-01"))
+
+        ctx = AppContext(db)
+        win = MainWindow(ctx, LockFile(db.path))
+        win.show()
+        self.app.processEvents()
+        home, clients = win.pages
+        self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
+
+        # 홈: 주/월 전환, 이동, 범위 전환
+        for mode in ("월", "주"):
+            home._set_mode(mode)
+            home._shift(1)
+            home._shift(-1)
+            self.app.processEvents()
+        home._go_today()
+        home._set_scope("전체")
+        home._set_scope("선택한 날짜")
+        home.cal.repaint()
+        self.app.processEvents()
+
+        # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
+        win.switch_to(1)
+        clients.new_client()
+        f = clients.form
+        f.code.setText("A100")
+        f.biz_no.setText(biz("123456789"))
+        f.name.setText("테스트상사")
+        f.client_type.set_value("법인")
+        f._update_corp_fields()
+        f.rep_name.setText("홍길동")
+        f.rrn.setText("900101-1234567")
+        f.wht_type.set_value("반기")
+        f.income_types.set_values(["근로(상용)", "사업"])
+        f.memo.setPlainText("메모")
+        self.assertTrue(f.save())
+        saved = [c for c in db.list_clients() if c.code == "A100"][0]
+        self.assertEqual((saved.client_type, saved.wht_type, saved.fiscal_month), ("법인", "반기", 12))
+        self.assertEqual(db.get_rrn(saved.id), "9001011234567")
+        self.assertIn(saved.id, clients.sidebar._items)
+        self.assertEqual(clients.table.table.rowCount(), 1)
+        self.assertFalse(f.is_dirty())
+        self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
+
+        f.name.setText("테스트상사(수정)")
+        self.assertTrue(f.is_dirty())
+        self.assertTrue(f.save())
+        self.assertEqual(db.get_client(saved.id).name, "테스트상사(수정)")
+        self.assertEqual(db.get_rrn(saved.id), "9001011234567")  # 주민번호 유지
+
+        # 중복 사업자번호는 저장 거부
+        clients.new_client()
+        f.code.setText("A101")
+        f.biz_no.setText(biz("123456789"))
+        f.name.setText("중복")
+        f.client_type.set_value("개인")
+        f.rep_name.setText("김")
+        self.assertFalse(f.save())
+
+        # 검색·필터
+        clients.search.setText("수정")
+        clients.apply_view()
+        self.assertEqual(clients.table.table.rowCount(), 1)
+        clients.filter_popup.boxes["types"]["개인"].setChecked(True)
+        self.assertEqual(clients.table.table.rowCount(), 0)
+        clients.filter_popup.reset()
+        clients.search.setText("")
+        clients.apply_view()
+        clients.show_list()
+
+        # 엑셀 미리보기 창
+        p = os.path.join(tmp, "u.xlsx")
+        excel_io.write_template(p)
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "거래처"
+        ws.append([c.header for c in excel_io.COLUMNS])
+        ws.append(["B1", biz("223456789"), "엑셀상사", "개인", "", "이"])
+        ws.append(["B2", "1", "", "", "", ""])
+        wb.save(p)
+        res = excel_io.parse_upload(p, db.all_biz_nos(), db.all_codes())
+        dlg = ExcelUploadDialog(db, res, win)
+        self.assertEqual(dlg.table.rowCount(), 2)
+
+        EventDialog(ctx, None, on_date=date.today(), parent=win)
+        TaskDialog(ctx, db.list_tasks()[0], parent=win)
+        win.switch_to(0)
+        self.app.processEvents()
+        win.close()
+
+
+if __name__ == "__main__":
+    unittest.main()
