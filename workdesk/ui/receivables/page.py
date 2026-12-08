@@ -4,18 +4,20 @@
 """
 from __future__ import annotations
 
+import os
 import re
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, QEvent, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFormLayout,
+from PySide6.QtCore import QDate, QEvent, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QColor, QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QMenu, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ...core import receivables as R
+from ...core import receivables_excel as X
 from ...core.models import Receivable
 from ...core.validators import format_fee, parse_fee
 from .. import icons, theme
@@ -147,6 +149,12 @@ class ReceivablesPage(BasePage):
         self.mode_seg.changed.connect(self._set_mode)
         top.addWidget(self.mode_seg, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addStretch(1)
+        self.excel_btn = QPushButton(" 엑셀로 저장")
+        self.excel_btn.setIcon(icons.icon("download", theme.TEXT_SUB))
+        self.excel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.excel_btn.setToolTip("지금 보고 있는 화면(월별 또는 연간)을 보고용 엑셀 파일로 저장합니다.")
+        self.excel_btn.clicked.connect(lambda: self.export_excel())
+        top.addWidget(self.excel_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(top)
         self.desc = label("", "sub")
         root.addWidget(self.desc)
@@ -629,6 +637,46 @@ class ReceivablesPage(BasePage):
     # ================= 동작 =================
     def _set_mode(self, _text: str) -> None:
         self.refresh()
+
+    # ---------- 보고용 엑셀 ----------
+    _last_dir = ""
+
+    def export_excel(self, path: Optional[str] = None, ask_open: bool = True) -> Optional[str]:
+        """월별 화면이면 그 달, 연간 화면이면 그 해(연간 미수 + 세금계산서 대조)를 엑셀로 저장."""
+        g = self.group
+        yearly = self.mode_seg.value() == "연간"
+        name = X.default_filename(g, year=self.year) if yearly else X.default_filename(g, month=self.month)
+        if path is None:
+            start = ReceivablesPage._last_dir or QStandardPaths.writableLocation(
+                QStandardPaths.StandardLocation.DocumentsLocation) or os.path.expanduser("~")
+            path, _ = QFileDialog.getSaveFileName(self, "미수관리 엑셀로 저장", os.path.join(start, name),
+                                                  "Excel 파일 (*.xlsx)")
+            if not path:
+                return None
+        if not path.lower().endswith(".xlsx"):
+            path += ".xlsx"
+        try:
+            if yearly:
+                n = X.export_year(path, self.ctx.db, self.year, g)
+            else:
+                view = self.view_seg.value()
+                if self.search.text().strip():
+                    view += f" · 검색 ‘{self.search.text().strip()}’"
+                n = X.export_month(path, self._visible_rows(), self.month, g, view)
+        except PermissionError:
+            QMessageBox.warning(self, "미수관리", "파일을 저장할 수 없습니다.\n"
+                                "같은 이름의 파일이 엑셀에서 열려 있으면 닫고 다시 저장하세요.")
+            return None
+        except OSError as e:
+            QMessageBox.warning(self, "미수관리", f"파일을 저장할 수 없습니다.\n{e}")
+            return None
+        ReceivablesPage._last_dir = os.path.dirname(path)
+        self.ctx.notify.emit(f"엑셀로 저장했습니다: {os.path.basename(path)} ({n}곳)")
+        if ask_open and QMessageBox.question(
+                self, "미수관리", f"엑셀로 저장했습니다. ({n}곳)\n{path}\n\n지금 파일을 열까요?"
+        ) == QMessageBox.StandardButton.Yes:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+        return path
 
     def _set_group(self, _i: int) -> None:
         self._checked.clear()

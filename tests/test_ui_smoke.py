@@ -456,6 +456,18 @@ class UiSmokeTest(unittest.TestCase):
               if with_text.pixel(x, y) != without_text.pixel(x, y)]
         self.assertTrue(xs)
         self.assertLess(abs((min(xs) + max(xs)) / 2 - with_text.width() / 2), 4)
+        # 보고용 엑셀 저장 (월별 → 한 시트, 연간 → 두 시트)
+        import openpyxl
+        xp = recv.export_excel(os.path.join(tmp, "월별.xlsx"), ask_open=False)
+        self.assertTrue(xp and os.path.exists(xp))
+        self.assertIn("미수관리", str(openpyxl.load_workbook(xp).active["A1"].value))
+        recv.mode_seg.set_value("연간")
+        recv.refresh()
+        yp = recv.export_excel(os.path.join(tmp, "연간"), ask_open=False)      # 확장자 자동
+        self.assertTrue(yp.endswith(".xlsx"))
+        self.assertEqual(openpyxl.load_workbook(yp).sheetnames, ["연간 미수", "세금계산서 대조"])
+        recv.mode_seg.set_value("월별")
+        recv.refresh()
         # 왼쪽 탭 바의 하위 항목
         subs = win.sub_buttons[4]
         self.assertEqual(list(subs), ["기장", "신고대리", "폐업/이관"])

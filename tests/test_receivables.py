@@ -69,6 +69,44 @@ class ReceivableTests(unittest.TestCase):
         # 전체(None)는 예전과 같음
         self.assertEqual(len(R.build_month(self.db, "2026-12")), 4)
 
+    def test_excel_report(self):
+        import openpyxl
+        from workdesk.core import receivables_excel as X
+        R.create_month(self.db, "2026-12")
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        rec.adjust_amount, rec.invoice_issued, rec.invoice_date = 50000, True, "2026-12-05"
+        rec.paid_amount, rec.paid_date = 150000, "2026-12-10"
+        self.db.save_receivable(rec)
+        p = os.path.join(self.tmp.name, X.default_filename("기장", month="2026-12"))
+        self.assertTrue(p.endswith("미수관리_기장_2026년12월.xlsx"))
+        n = X.export_month(p, R.build_month(self.db, "2026-12", "기장"), "2026-12", "기장")
+        self.assertEqual(n, 2)
+        ws = openpyxl.load_workbook(p).active
+        cells = [[c.value for c in r] for r in ws.iter_rows()]
+        flat = [v for r in cells for v in r if v is not None]
+        self.assertIn("2026년 12월 미수관리 (기장)", flat)
+        head = next(r for r in cells if r and r[0] == "No")
+        self.assertEqual(head[4], "기장료")
+        ga = next(r for r in cells if r[1] == "가나상사")
+        self.assertEqual((ga[4], ga[5], ga[9], ga[14]), (150000, "발급", 50000, 50000))
+        total = next(r for r in cells if r[1] == "합계")
+        self.assertEqual(total[14], 50000 + 220000)
+        self.assertFalse(any("9001" in str(v) for v in flat))       # 주민번호 같은 민감정보 없음
+        # 신고대리: 금액 없는 빈 행은 빼고, 칸 이름은 수수료
+        p2 = os.path.join(self.tmp.name, "s.xlsx")
+        self.assertEqual(X.export_month(p2, R.build_month(self.db, "2026-12", "신고대리"), "2026-12", "신고대리"), 0)
+        self.assertIn("수수료", [c.value for r in openpyxl.load_workbook(p2).active.iter_rows() for c in r])
+        # 연간: 두 시트
+        p3 = os.path.join(self.tmp.name, X.default_filename("폐업/이관", year=2026))
+        self.assertTrue(p3.endswith("미수관리_폐업-이관_2026년_연간.xlsx"))
+        X.export_year(p3, self.db, 2026, "기장")
+        wb = openpyxl.load_workbook(p3)
+        self.assertEqual(wb.sheetnames, ["연간 미수", "세금계산서 대조"])
+        inv = [[c.value for c in r] for r in wb["세금계산서 대조"].iter_rows()]
+        ga = next(r for r in inv if r[1] == "가나상사")
+        self.assertEqual(ga[2 + 11], "일부")                     # 12월: 기장료만 발급
+        self.assertEqual(ga[16], 50000)
+
     def test_adjustment_fee_and_separate_invoice(self):
         R.create_month(self.db, "2026-12")
         row = R.find_row(R.build_month(self.db, "2026-12"), self.a)
