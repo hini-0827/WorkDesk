@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtGui import QColor, QFont, QFontDatabase
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QCompleter, QDialog,
                                QFormLayout, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
@@ -72,7 +72,10 @@ class AppearanceDialog(QDialog):
         self.font_box = QComboBox()
         self.font_box.setEditable(True)
         self.font_box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        self.font_box.addItems(korean_font_families())
+        # 목록의 각 글꼴 이름을 그 글꼴 모양으로 보여줌 (고르기 전에 모양을 비교)
+        for fam in korean_font_families():
+            self.font_box.addItem(fam)
+            self._style_item(self.font_box.count() - 1, fam)
         comp = QCompleter(self.font_box.model(), self.font_box)
         comp.setFilterMode(Qt.MatchFlag.MatchContains)
         comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -164,16 +167,30 @@ class AppearanceDialog(QDialog):
         return {"font_family": self._family,
                 "font_size": float(self.size_box.value()), "bg": self._bg}
 
+    def _style_item(self, index: int, family: str) -> None:
+        f = QFont(family)
+        f.setPixelSize(theme.base_px(theme.DEFAULT_FONT_SIZE) + 2)
+        self.font_box.setItemData(index, f, Qt.ItemDataRole.FontRole)
+
+    def _show_family_in_box(self, family: str) -> None:
+        """선택 상자에 보이는 글자도 고른 글꼴 모양으로."""
+        f = QFont(family)
+        f.setPixelSize(theme.font_px(QApplication.font()))
+        self.font_box.lineEdit().setFont(f)
+
     def _set_family(self, family: str) -> None:
         if self.font_box.findText(family) < 0:
             self.font_box.insertItem(0, family)
+            self._style_item(0, family)
         self.font_box.setCurrentText(family)
+        self._show_family_in_box(family)
         self._family = family
 
     def _on_family_changed(self, text: str) -> None:
         # 목록에 있는 글꼴 이름을 고른 경우에만 반영 (입력 중인 글자는 무시)
         if self.font_box.findText(text, Qt.MatchFlag.MatchFixedString) >= 0 and text != self._family:
             self._family = self.font_box.itemText(self.font_box.findText(text, Qt.MatchFlag.MatchFixedString))
+            self._show_family_in_box(self._family)
             self._preview()
 
     def _sync_swatches(self) -> None:

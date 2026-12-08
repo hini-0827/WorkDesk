@@ -7,7 +7,7 @@ from datetime import date, timedelta
 
 from PySide6.QtCore import QEvent, QPoint, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
+from PySide6.QtWidgets import QApplication, QSizePolicy, QToolTip, QWidget
 
 from .. import theme
 
@@ -121,7 +121,7 @@ class CalendarView(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         self._hits.clear()
         self._more_hits.clear()
-        base = self.font()
+        base = QApplication.font()   # 화면 설정의 현재 글꼴
         pt = 0  # 크기는 base 글꼴 기준 정수 픽셀 차이로 지정 (theme.sized)
         today = date.today()
         week = self.mode == "week"

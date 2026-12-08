@@ -3,9 +3,9 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QLabel, QStyle, QStyledItemDelegate, QTreeWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFrame, QLabel, QStyle, QStyledItemDelegate, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
 from ...core import constants as C
@@ -39,8 +39,8 @@ class ClientDelegate(QStyledItemDelegate):
         if not index.parent().isValid():
             return QSize(option.rect.width(), self.HEADER_H)
         # 회사명 한 줄 + (대표자명 · 사업자번호) 한 줄, 글자 크기 설정에 맞춰 높이 계산
-        name_h = QFontMetrics(theme.sized(option.font, 2, bold=True)).height()
-        sub_h = QFontMetrics(theme.sized(option.font, -1)).height()
+        name_h = QFontMetrics(theme.sized(QApplication.font(), 2, bold=True)).height()
+        sub_h = QFontMetrics(theme.sized(QApplication.font(), -1)).height()
         return QSize(option.rect.width(), max(self.CHILD_H, 8 + name_h + 2 + sub_h + 10))
 
     def paint(self, p: QPainter, option, index):
@@ -57,7 +57,7 @@ class ClientDelegate(QStyledItemDelegate):
     def _paint_header(self, p, r, index, option, base_pt):
         title, count = index.data(INFO_ROLE) or ("", 0)
         expanded = bool(index.data(EXPANDED_ROLE))
-        f = theme.sized(option.font, 0, bold=True)
+        f = theme.sized(QApplication.font(), 0, bold=True)
         p.setFont(f)
         p.setPen(QColor(theme.TEXT_SUB))
         arrow = "▾" if expanded else "▸"
@@ -98,8 +98,8 @@ class ClientDelegate(QStyledItemDelegate):
 
         x = r.left() + 26
         w = r.width() - 26 - 16
-        name_font = theme.sized(option.font, 2, bold=True)
-        sub_font = theme.sized(option.font, -1)
+        name_font = theme.sized(QApplication.font(), 2, bold=True)
+        sub_font = theme.sized(QApplication.font(), -1)
 
         status = info.get("status", "")
         tags = []
@@ -108,7 +108,7 @@ class ClientDelegate(QStyledItemDelegate):
         if status in STATUS_TAG_COLORS:
             tags.append((status,) + STATUS_TAG_COLORS[status])
         tag_w = 0
-        tf = theme.sized(option.font, -2)
+        tf = theme.sized(QApplication.font(), -2)
         tfm = QFontMetrics(tf)
         for text, fg, bg in reversed(tags):
             tw = tfm.horizontalAdvance(text) + 12
@@ -187,8 +187,17 @@ class ClientSidebar(QFrame):
         self.tree.itemCollapsed.connect(lambda it: self._set_expanded_flag(it, False))
 
     # ---------- 데이터 ----------
+    def changeEvent(self, e):
+        """화면 설정에서 글꼴을 바꾸면 거래처 목록 칸 높이·글꼴을 다시 계산해 그린다."""
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.FontChange:
+            self.tree.setFont(QApplication.font())
+            self.tree.scheduleDelayedItemsLayout()
+            self.tree.viewport().update()
+
     def set_clients(self, clients: list[Client], total: int, selected_id: Optional[int]) -> None:
         self._updating = True
+        self.tree.setFont(QApplication.font())
         scroll = self.tree.verticalScrollBar().value()
         self.tree.clear()
         self._items.clear()

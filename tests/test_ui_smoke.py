@@ -454,11 +454,20 @@ class UiSmokeTest(unittest.TestCase):
         names = [dlg.font_box.itemText(i) for i in range(dlg.font_box.count())]
         self.assertTrue(names)
         self.assertFalse(any(n.startswith("@") for n in names))
+        # 목록의 각 글꼴 이름은 그 글꼴 모양으로 표시
+        i0 = 0
+        item_font = dlg.font_box.itemData(i0, Qt.ItemDataRole.FontRole)
+        self.assertEqual(item_font.family(), dlg.font_box.itemText(i0))
         if len(names) > 1:
             other = next(n for n in names if n != dlg.current()["font_family"])
             dlg.font_box.setCurrentText(other)
             self.assertEqual(dlg.current()["font_family"], other)
             self.assertEqual(self.app.font().family(), other)
+            self.assertEqual(dlg.font_box.lineEdit().font().family(), other)      # 상자 글자도 그 글꼴
+            # 거래처 사이드바·캘린더도 바뀐 글꼴을 씀
+            from workdesk.ui.clients.sidebar import ClientDelegate  # noqa: F401
+            clients.sidebar.set_clients(db.list_clients(), len(db.list_clients()), None)
+            self.assertEqual(clients.sidebar.tree.font().family(), other)
         dlg.size_box.setValue(12)
         dlg._set_bg("#FFFFFF")
         self.assertEqual(self.app.font().pixelSize(), 16)   # 12pt → 정수 16px
