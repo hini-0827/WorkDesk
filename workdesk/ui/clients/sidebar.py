@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QStyle, QStyledItemDelegate, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
@@ -37,7 +37,7 @@ class ClientDelegate(QStyledItemDelegate):
     def paint(self, p: QPainter, option, index):
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        base_pt = option.font.pointSizeF() if option.font.pointSizeF() > 0 else 10.0
+        base_pt = 0  # 크기는 theme.sized 로 정수 픽셀 지정
         r: QRect = option.rect
         if not index.parent().isValid():
             self._paint_header(p, r, index, option, base_pt)
@@ -48,9 +48,7 @@ class ClientDelegate(QStyledItemDelegate):
     def _paint_header(self, p, r, index, option, base_pt):
         title, count = index.data(INFO_ROLE) or ("", 0)
         expanded = bool(index.data(EXPANDED_ROLE))
-        f = QFont(option.font)
-        f.setPointSizeF(base_pt)
-        f.setBold(True)
+        f = theme.sized(option.font, 0, bold=True)
         p.setFont(f)
         p.setPen(QColor(theme.TEXT_SUB))
         arrow = "▾" if expanded else "▸"
@@ -87,11 +85,8 @@ class ClientDelegate(QStyledItemDelegate):
 
         x = r.left() + 26
         w = r.width() - 26 - 16
-        name_font = QFont(option.font)
-        name_font.setPointSizeF(base_pt + 1.5)
-        name_font.setBold(True)
-        sub_font = QFont(option.font)
-        sub_font.setPointSizeF(base_pt - 0.5)
+        name_font = theme.sized(option.font, 2, bold=True)
+        sub_font = theme.sized(option.font, -1)
 
         status = info.get("status", "")
         tags = []
@@ -100,8 +95,7 @@ class ClientDelegate(QStyledItemDelegate):
         if status in STATUS_TAG_COLORS:
             tags.append((status,) + STATUS_TAG_COLORS[status])
         tag_w = 0
-        tf = QFont(sub_font)
-        tf.setPointSizeF(base_pt - 1.5)
+        tf = theme.sized(option.font, -2)
         tfm = QFontMetrics(tf)
         for text, fg, bg in reversed(tags):
             tw = tfm.horizontalAdvance(text) + 12

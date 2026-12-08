@@ -122,13 +122,12 @@ class CalendarView(QWidget):
         self._hits.clear()
         self._more_hits.clear()
         base = self.font()
-        pt = base.pointSizeF() if base.pointSizeF() > 0 else 10.0
+        pt = 0  # 크기는 base 글꼴 기준 정수 픽셀 차이로 지정 (theme.sized)
         today = date.today()
         week = self.mode == "week"
 
         # 요일 머리글
-        hf = QFont(base)
-        hf.setPointSizeF(pt - 0.5)
+        hf = theme.sized(base, -1)
         p.setFont(hf)
         cw = (self.width() - 1) / 7
         for i, name in enumerate(WEEK_HEAD):
@@ -159,9 +158,7 @@ class CalendarView(QWidget):
         color = theme.SUNDAY if wd == 0 else theme.SATURDAY if wd == 6 else theme.TEXT
         if not in_month:
             color = "#C9CBD3"
-        nf = QFont(base)
-        nf.setPointSizeF(pt + (5 if week else 0.5))
-        nf.setBold(week or d == today)
+        nf = theme.sized(base, 7 if week else 1, bold=week or d == today)
         p.setFont(nf)
         fm = QFontMetrics(nf)
         if week:
@@ -176,9 +173,7 @@ class CalendarView(QWidget):
             p.drawText(circle, Qt.AlignmentFlag.AlignCenter, str(d.day))
             y = circle.bottom() + 4
             if d == today:
-                pf = QFont(base)
-                pf.setPointSizeF(pt - 2)
-                pf.setBold(True)
+                pf = theme.sized(base, -3, bold=True)
                 p.setFont(pf)
                 pfm = QFontMetrics(pf)
                 pw = pfm.horizontalAdvance("오늘") + 12
@@ -205,8 +200,7 @@ class CalendarView(QWidget):
         items = self.items.get(d, [])
         if not items:
             return
-        f = QFont(base)
-        f.setPointSizeF(pt - (0.5 if week else 1.5))
+        f = theme.sized(base, -1 if week else -2)
         p.setFont(f)
         fm = QFontMetrics(f)
         chip_h = fm.height() + (8 if week else 4)

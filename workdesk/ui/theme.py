@@ -61,8 +61,13 @@ def font_family() -> str:
 
 
 def build_stylesheet(bg: str, pt: float, check_path: str) -> str:
-    """배경색·기본 글자 크기를 반영한 스타일시트."""
+    """배경색·기본 글자 크기를 반영한 스타일시트.
+
+    글자 크기는 모두 정수 픽셀(px)로 지정한다. 10pt 같은 값은 13.33px처럼 소수 픽셀이 되어
+    Windows에서 글자가 뭉개지거나 이글거려 보이기 때문이다.
+    """
     BG = bg  # noqa: N806
+    px = base_px(pt)
     return f"""
 * {{ color: {TEXT}; }}
 QWidget#AppRoot, QWidget#PageRoot {{ background: {BG}; }}
@@ -70,10 +75,10 @@ QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; bo
 
 /* ---------- 왼쪽 탭 바 ---------- */
 QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
-QLabel#Logo {{ font-size: {pt + 8:.1f}pt; font-weight: 800; color: {TEXT}; }}
+QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
 QPushButton#NavButton {{
     text-align: left; padding: 10px 14px; border: 1px solid transparent; border-radius: 10px;
-    background: transparent; color: {TEXT_SUB}; font-size: {pt + 0.5:.1f}pt;
+    background: transparent; color: {TEXT_SUB}; font-size: {px + 1}px;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; }}
 QPushButton#NavButton:checked {{
@@ -83,12 +88,12 @@ QFrame#DataFileBox {{ background: {BG}; border: 1px solid {BORDER}; border-radiu
 
 /* ---------- 카드 ---------- */
 QFrame[card="true"] {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; }}
-QLabel[role="pageDate"] {{ color: {TEXT_SUB}; font-size: {pt - 1:.1f}pt; }}
-QLabel[role="pageTitle"] {{ font-size: {pt + 8:.1f}pt; font-weight: 800; }}
-QLabel[role="cardTitle"] {{ font-size: {pt + 2:.1f}pt; font-weight: 700; }}
-QLabel[role="sectionTitle"] {{ font-size: {pt + 1.5:.1f}pt; font-weight: 700; }}
+QLabel[role="pageDate"] {{ color: {TEXT_SUB}; font-size: {px - 1}px; }}
+QLabel[role="pageTitle"] {{ font-size: {px + 11}px; font-weight: 800; }}
+QLabel[role="cardTitle"] {{ font-size: {px + 3}px; font-weight: 700; }}
+QLabel[role="sectionTitle"] {{ font-size: {px + 2}px; font-weight: 700; }}
 QLabel[role="sub"] {{ color: {TEXT_SUB}; }}
-QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: {pt - 1:.1f}pt; }}
+QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: {px - 1}px; }}
 QLabel[role="count"] {{ color: {TEXT_MUTED}; font-weight: 600; }}
 QLabel[role="fieldLabel"] {{ color: {TEXT_SUB}; font-weight: 600; }}
 QLabel[role="empty"] {{ color: {TEXT_MUTED}; padding: 18px; }}
@@ -179,11 +184,11 @@ QFrame#TaskRow {{ background: transparent; border-radius: 10px; }}
 QFrame#TaskRow:hover {{ background: {HOVER}; }}
 QLabel[tag="true"] {{
     background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; padding: 1px 6px;
-    color: {TEXT_SUB}; font-size: {pt - 1.5:.1f}pt;
+    color: {TEXT_SUB}; font-size: {px - 2}px;
 }}
-QLabel[pill="today"] {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 6px; padding: 1px 6px; font-size: {pt - 1.5:.1f}pt; font-weight: 700; }}
-QLabel[pill="overdue"] {{ background: {DANGER_LIGHT}; color: {DANGER}; border-radius: 6px; padding: 1px 6px; font-size: {pt - 1.5:.1f}pt; font-weight: 700; }}
-QLabel[pill="date"] {{ color: {TEXT_SUB}; font-size: {pt - 1:.1f}pt; }}
+QLabel[pill="today"] {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 6px; padding: 1px 6px; font-size: {px - 2}px; font-weight: 700; }}
+QLabel[pill="overdue"] {{ background: {DANGER_LIGHT}; color: {DANGER}; border-radius: 6px; padding: 1px 6px; font-size: {px - 2}px; font-weight: 700; }}
+QLabel[pill="date"] {{ color: {TEXT_SUB}; font-size: {px - 1}px; }}
 QStatusBar {{ background: {SURFACE}; border-top: 1px solid {BORDER}; color: {TEXT_SUB}; }}
 QDialog {{ background: {BG}; }}
 QMenu {{ background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 8px; padding: 4px; }}
@@ -199,11 +204,43 @@ def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     a = normalize_appearance(appearance or {})
     BG = a["bg"]
     check_path = icons.register_resources()
-    f = QFont(a["font_family"])
-    f.setPointSizeF(a["font_size"])
-    app.setFont(f)
+    app.setFont(make_font(a["font_family"], base_px(a["font_size"])))
     app.setStyle("Fusion")
     app.setStyleSheet(build_stylesheet(a["bg"], a["font_size"], check_path))
+
+
+def base_px(pt: float) -> int:
+    """화면 설정의 pt 값을 정수 픽셀로 (9pt→12px, 10pt→13px, 11pt→15px …)."""
+    return int(round(float(pt) * 4 / 3))
+
+
+def make_font(family: str, pixel_size: int, bold: bool = False) -> QFont:
+    """선명하게 보이도록 정수 픽셀 크기와 글꼴 힌팅을 적용한 글꼴."""
+    f = QFont(family)
+    f.setPixelSize(max(8, int(pixel_size)))
+    f.setBold(bold)
+    # 글자 윤곽을 화면 픽셀 격자에 맞춰 또렷하게 (Windows 기본 프로그램과 같은 방식)
+    f.setHintingPreference(QFont.HintingPreference.PreferFullHinting if sys.platform.startswith("win")
+                           else QFont.HintingPreference.PreferDefaultHinting)
+    f.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    return f
+
+
+def font_px(font: QFont) -> int:
+    if font.pixelSize() > 0:
+        return font.pixelSize()
+    if font.pointSizeF() > 0:
+        return base_px(font.pointSizeF())
+    return 13
+
+
+def sized(font: QFont, delta_px: int = 0, bold=None) -> QFont:
+    """기준 글꼴에서 크기만 정수 픽셀로 바꾼 글꼴 (직접 그리는 화면용)."""
+    f = QFont(font)
+    f.setPixelSize(max(8, font_px(font) + int(delta_px)))
+    if bold is not None:
+        f.setBold(bold)
+    return f
 
 
 def normalize_appearance(a: dict) -> dict:

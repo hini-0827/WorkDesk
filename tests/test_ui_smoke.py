@@ -181,10 +181,17 @@ class UiSmokeTest(unittest.TestCase):
         dlg = AppearanceDialog(win)
         dlg.size_box.setValue(12)
         dlg._set_bg("#FFFFFF")
-        self.assertEqual(self.app.font().pointSizeF(), 12)
+        self.assertEqual(self.app.font().pixelSize(), 16)   # 12pt → 정수 16px
         self.assertEqual(theme.BG, "#FFFFFF")
         dlg.reject()                                      # 취소 → 원래대로
-        self.assertEqual(self.app.font().pointSizeF(), theme.DEFAULT_FONT_SIZE)
+        # 모든 글꼴은 정수 픽셀 + 힌팅 (Windows에서 글자가 이글거리지 않도록)
+        from PySide6.QtGui import QFont
+        self.assertGreater(self.app.font().pixelSize(), 0)
+        if sys.platform.startswith("win"):
+            self.assertEqual(self.app.font().hintingPreference(), QFont.HintingPreference.PreferFullHinting)
+        css = theme.build_stylesheet("#FFFFFF", 10, "x")
+        self.assertNotIn("pt;", css)
+        self.assertEqual(self.app.font().pixelSize(), theme.base_px(theme.DEFAULT_FONT_SIZE))
         self.assertEqual(theme.BG, theme.DEFAULT_BG)
         dlg = AppearanceDialog(win)
         dlg.size_box.setValue(11)
