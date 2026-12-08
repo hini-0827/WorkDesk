@@ -403,7 +403,7 @@ class Database:
         with self.conn:
             self.conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
 
-    # ---------------- 미수관리 ----------------
+    # ---------------- 미수 관리 ----------------
     @staticmethod
     def _row_to_recv(r) -> Receivable:
         return Receivable(id=r["id"], client_id=r["client_id"], month=r["month"], supply=r["supply"], vat=r["vat"],
