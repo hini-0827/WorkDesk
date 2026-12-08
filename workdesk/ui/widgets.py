@@ -58,6 +58,17 @@ class BasePage(QWidget):
         """다른 탭으로 이동하거나 종료해도 되는지(저장 안 한 변경 확인)."""
         return True
 
+    # ---- 하위 페이지 (왼쪽 탭 바에 들여 쓴 항목으로 보임) ----
+    def subpages(self) -> list[str]:
+        """하위 페이지 이름 목록. 없으면 빈 목록."""
+        return []
+
+    def current_subpage(self) -> str:
+        return ""
+
+    def set_subpage(self, name: str) -> None:
+        """하위 페이지로 이동."""
+
 
 # ---------------- 기본 위젯 ----------------
 def label(text: str = "", role: str = "", parent=None) -> QLabel:

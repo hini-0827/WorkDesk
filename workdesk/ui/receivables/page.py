@@ -8,7 +8,7 @@ import re
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, QEvent, Qt, QTimer
+from PySide6.QtCore import QDate, QEvent, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
@@ -120,6 +120,8 @@ def _table(cols: list[str]) -> QTableWidget:
 
 
 class ReceivablesPage(BasePage):
+    subpage_changed = Signal(str)       # 하위 페이지(기장/신고대리/폐업·이관)가 바뀜 → 왼쪽 탭 바 표시
+
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(ctx, parent)
         self.month = R.month_str(date.today())
@@ -342,6 +344,16 @@ class ReceivablesPage(BasePage):
     @property
     def group(self) -> str:
         return self.group_cb.currentText() or "기장"
+
+    def subpages(self) -> list[str]:
+        return list(R.GROUP_NAMES)
+
+    def current_subpage(self) -> str:
+        return self.group
+
+    def set_subpage(self, name: str) -> None:
+        if name in R.GROUP_NAMES and name != self.group:
+            self.group_cb.setCurrentText(name)      # → _set_group 에서 새로 고침
 
     def _edit_cols(self) -> set:
         """표에서 바로 입력하는 칸 (기장 외 페이지는 수수료도 바로 입력)."""
@@ -622,6 +634,7 @@ class ReceivablesPage(BasePage):
         self._checked.clear()
         self.search.clear()
         self.refresh()
+        self.subpage_changed.emit(self.group)
 
     def _shift_month(self, step: int) -> None:
         self._set_month(R.shift_month(self.month, step))

@@ -91,6 +91,12 @@ QPushButton#NavButton:hover {{ background: {HOVER}; }}
 QPushButton#NavButton:checked {{
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
+QPushButton#NavSubButton {{
+    text-align: left; padding: 6px 14px 6px 46px; border: none; border-radius: 8px;
+    background: transparent; color: {TEXT_SUB}; font-size: {px}px;
+}}
+QPushButton#NavSubButton:hover {{ background: {HOVER}; }}
+QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
 QFrame#DataFileBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 10px; }}
 
 /* ---------- 카드 ---------- */

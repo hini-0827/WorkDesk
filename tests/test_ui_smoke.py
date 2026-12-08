@@ -443,6 +443,20 @@ class UiSmokeTest(unittest.TestCase):
         recv.group_cb.setCurrentText("기장")
         self.app.processEvents()
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE).text(), "월 기장료")
+        # 왼쪽 탭 바의 하위 항목
+        subs = win.sub_buttons[4]
+        self.assertEqual(list(subs), ["기장", "신고대리", "폐업/이관"])
+        self.assertTrue(subs["기장"].isChecked())
+        win.switch_to(0)
+        self.assertFalse(any(b.isChecked() for b in subs.values()))
+        subs["신고대리"].click()
+        self.app.processEvents()
+        self.assertIs(win.stack.currentWidget(), recv)
+        self.assertEqual(recv.group, "신고대리")
+        self.assertTrue(subs["신고대리"].isChecked() and not subs["기장"].isChecked())
+        recv.group_cb.setCurrentText("기장")                                  # 드롭다운으로 바꾸면 탭 바도 따라감
+        self.app.processEvents()
+        self.assertTrue(subs["기장"].isChecked() and not subs["신고대리"].isChecked())
         recv.mode_seg.set_value("연간")
         recv.refresh()
         recv.year_view_seg.set_value("미수")

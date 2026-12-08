@@ -63,12 +63,12 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.pages: list[BasePage] = []
         self._current: int | None = None
-        h.addWidget(self._build_nav())
-        h.addWidget(self.stack, 1)
         for spec in PAGES:
             page = spec.factory(ctx)
             self.pages.append(page)
             self.stack.addWidget(page)
+        h.addWidget(self._build_nav())
+        h.addWidget(self.stack, 1)
 
         self.statusBar().setSizeGripEnabled(False)
         ctx.notify.connect(lambda m: self.statusBar().showMessage(m, 3000))
@@ -89,6 +89,7 @@ class MainWindow(QMainWindow):
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
+        self.sub_buttons: dict[int, dict[str, QPushButton]] = {}    # 탭 번호 → {하위 페이지 이름: 버튼}
         for i, spec in enumerate(PAGES):
             b = QPushButton(f"  {spec.title}")
             b.setObjectName("NavButton")
@@ -101,6 +102,21 @@ class MainWindow(QMainWindow):
             self.nav_group.addButton(b, i)
             self.nav_buttons.append(b)
             v.addWidget(b)
+            page = self.pages[i]
+            subs = page.subpages()
+            if subs:
+                self.sub_buttons[i] = {}
+                for name in subs:
+                    sb = QPushButton(name)
+                    sb.setObjectName("NavSubButton")
+                    sb.setCheckable(True)
+                    sb.setCursor(Qt.CursorShape.PointingHandCursor)
+                    sb.setToolTip(f"{spec.title} · {name}")
+                    sb.clicked.connect(lambda _c=False, i=i, name=name: self.open_subpage(i, name))
+                    self.sub_buttons[i][name] = sb
+                    v.addWidget(sb)
+                if hasattr(page, "subpage_changed"):
+                    page.subpage_changed.connect(lambda _n, i=i: self._sync_sub_buttons())
         v.addStretch(1)
 
         settings_b = QPushButton("  화면 설정")
@@ -144,6 +160,19 @@ class MainWindow(QMainWindow):
             p.on_activated()
             p.update()
 
+    def open_subpage(self, index: int, name: str) -> None:
+        """왼쪽 탭 바의 하위 항목: 그 탭으로 이동한 뒤 하위 페이지를 연다."""
+        self.switch_to(index)
+        if self._current == index:
+            self.pages[index].set_subpage(name)
+        self._sync_sub_buttons()
+
+    def _sync_sub_buttons(self) -> None:
+        for i, buttons in self.sub_buttons.items():
+            cur = self.pages[i].current_subpage() if self._current == i else ""
+            for name, b in buttons.items():
+                b.setChecked(name == cur)
+
     def switch_to(self, index: int) -> None:
         cur = self._current
         if cur is not None and cur != index and not self.pages[cur].can_leave():
@@ -153,6 +182,7 @@ class MainWindow(QMainWindow):
         self.nav_buttons[index].setChecked(True)
         self.stack.setCurrentIndex(index)
         self.pages[index].on_activated()
+        self._sync_sub_buttons()
 
     def closeEvent(self, e):
         for p in self.pages:
