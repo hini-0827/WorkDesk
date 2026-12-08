@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, QObject, QSize, Qt, Signal
+from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QFont, QFontMetrics
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
                                QPushButton, QSizePolicy, QVBoxLayout, QWidget)
@@ -84,6 +84,33 @@ class BoldSafeButton(QPushButton):
     def minimumSizeHint(self) -> QSize:
         s = super().minimumSizeHint()
         return QSize(max(s.width(), self._bold_width()), s.height())
+
+
+class CenterCombo(QComboBox):
+    """글자가 가운데 정렬되는 선택 상자 (표 안의 발급/미발급 등)."""
+
+    def __init__(self, items: list[str], parent=None):
+        super().__init__(parent)
+        self.setEditable(True)
+        le = self.lineEdit()
+        le.setReadOnly(True)
+        le.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        le.setCursor(Qt.CursorShape.PointingHandCursor)
+        le.installEventFilter(self)
+        self.addItems(items)
+        for i in range(self.count()):
+            self.setItemData(i, Qt.AlignmentFlag.AlignCenter, Qt.ItemDataRole.TextAlignmentRole)
+        self._color = ""
+
+    def set_text_color(self, color: str, bold: bool = True) -> None:
+        self.lineEdit().setStyleSheet(f"QLineEdit {{ color: {color}; background: transparent; border: none;"
+                                      f" font-weight: {700 if bold else 400}; }}")
+
+    def eventFilter(self, obj, e):
+        if obj is self.lineEdit() and e.type() == QEvent.Type.MouseButtonRelease and self.isEnabled():
+            self.showPopup()
+            return True
+        return super().eventFilter(obj, e)
 
 
 class Card(QFrame):

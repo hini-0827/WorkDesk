@@ -123,6 +123,20 @@ class UiSmokeTest(unittest.TestCase):
         inline._commit()
         self.app.processEvents()
         self.assertFalse(tasks._adding)
+        # '전체' 보기에서 추가해도 선택한 날짜가 마감일 → 그 날짜 보기에 나타남
+        tasks.scope_seg.set_value("전체")
+        tasks._set_scope("전체")
+        tasks._start_inline_add()
+        tasks.todo_list.itemAt(0).widget().edit.setText("전체에서 추가")
+        tasks.todo_list.itemAt(0).widget()._commit()
+        self.app.processEvents()
+        self.assertEqual(next(t for t in db.list_tasks() if t.title == "전체에서 추가").due_date,
+                         tasks.cal.selected.isoformat())
+        tasks.scope_seg.set_value("선택한 날짜")
+        tasks._set_scope("선택한 날짜")
+        lay = tasks.todo_list
+        self.assertIn("전체에서 추가", [lay.itemAt(i).widget().task.title for i in range(lay.count())
+                                    if hasattr(lay.itemAt(i).widget(), "task")])
         tasks._start_inline_add()                              # 빈 채로 끝내면 아무것도 저장 안 함
         before = len(db.list_tasks())
         tasks.todo_list.itemAt(0).widget()._cancel()
@@ -272,6 +286,8 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         recv.table.item(row_index(), RP.C_PAIDDATE).setText("12.5")        # 입금일 입력
         self.app.processEvents()
+        inv = recv.table.cellWidget(row_index(), RP.C_FEE_INV)
+        self.assertTrue(inv.lineEdit().alignment() & Qt.AlignmentFlag.AlignHCenter)   # 발급/미발급 가운데 정렬
         recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 세금계산서 발급
         self.app.processEvents()
         recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 세금계산서 발급

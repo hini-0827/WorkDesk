@@ -608,9 +608,9 @@ class HomePage(BasePage):
         self._refresh_todo()
 
     def _finish_inline_add(self, title: str) -> None:
-        """입력줄에서 Enter: 선택한 날짜(전체 보기면 마감일 없음)의 할 일로 저장."""
+        """입력줄에서 Enter: 선택한 날짜(기본은 오늘)를 마감일로 저장. '전체' 보기에서 추가해도 같다."""
         self._adding = False
-        due = self.cal.selected.isoformat() if self.scope == "date" else ""
+        due = self.cal.selected.isoformat()
         self.ctx.db.save_task(Task(title=title, due_date=due))
         self.refresh()
 

@@ -16,7 +16,7 @@ from ...core.models import Receivable
 from ...core.validators import format_fee, parse_fee
 from .. import icons, theme
 from ..home.page import _flat_icon_button
-from ..widgets import AppContext, BasePage, Card, Segment, from_qdate, label, parse_iso, to_qdate
+from ..widgets import AppContext, BasePage, Card, CenterCombo, Segment, from_qdate, label, parse_iso, to_qdate
 
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
@@ -294,12 +294,11 @@ class ReceivablesPage(BasePage):
         amount = rec.adjust_amount if adjust else rec.fee
         issued = rec.adjust_invoice_issued if adjust else rec.invoice_issued
         when = rec.adjust_invoice_date if adjust else rec.invoice_date
-        cb = QComboBox()
-        cb.addItems([NOT_ISSUED, ISSUED])
+        cb = CenterCombo([NOT_ISSUED, ISSUED])
         cb.setCurrentIndex(1 if issued else 0)
         cb.setEnabled(bool(amount))
         color = theme.SUCCESS if issued else theme.KIND_COLORS["deadline"][0]
-        cb.setStyleSheet(f"QComboBox {{ color: {color}; font-weight: 700; padding: 2px 8px; }}")
+        cb.set_text_color(color if amount else theme.TEXT_MUTED)
         cb.setToolTip((f"발급일 {when}" if issued and when else "발급/미발급 선택") if amount else "금액이 없습니다")
         cb.currentIndexChanged.connect(lambda i, cid=row.client.id, a=adjust: self._set_invoice(cid, a, i == 1))
         return cb
@@ -592,8 +591,8 @@ class ReceivableDialog(QDialog):
         return de
 
     def _inv_row(self, issued: bool, when: str):
-        cb = QComboBox()
-        cb.addItems([NOT_ISSUED, ISSUED])
+        cb = CenterCombo([NOT_ISSUED, ISSUED])
+        cb.setMinimumWidth(90)
         cb.setCurrentIndex(1 if issued else 0)
         de = self._date_edit(when)
         de.setEnabled(issued)
