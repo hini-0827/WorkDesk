@@ -179,6 +179,17 @@ class UiSmokeTest(unittest.TestCase):
         storage.config_dir = lambda: __import__("pathlib").Path(tmp)   # 실제 설정 파일을 건드리지 않음
         self.assertFalse(hasattr(win, "logo"))
         dlg = AppearanceDialog(win)
+        # 글꼴 목록은 이름만 표시 (예시 글자 없음)
+        from PySide6.QtWidgets import QFontComboBox
+        self.assertNotIsInstance(dlg.font_box, QFontComboBox)
+        names = [dlg.font_box.itemText(i) for i in range(dlg.font_box.count())]
+        self.assertTrue(names)
+        self.assertFalse(any(n.startswith("@") for n in names))
+        if len(names) > 1:
+            other = next(n for n in names if n != dlg.current()["font_family"])
+            dlg.font_box.setCurrentText(other)
+            self.assertEqual(dlg.current()["font_family"], other)
+            self.assertEqual(self.app.font().family(), other)
         dlg.size_box.setValue(12)
         dlg._set_bg("#FFFFFF")
         self.assertEqual(self.app.font().pixelSize(), 16)   # 12pt → 정수 16px

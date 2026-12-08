@@ -6,14 +6,21 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QDialog, QFontComboBox,
+from PySide6.QtGui import QColor, QFontDatabase
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QCompleter, QDialog,
                                QFormLayout, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from ..core.storage import load_config, save_config
 from . import theme
 from .widgets import Card, label
+
+
+def korean_font_families() -> list[str]:
+    """한글을 표시할 수 있는 글꼴 이름 목록 (세로쓰기용 '@' 글꼴·숨김 글꼴 제외)."""
+    names = [f for f in QFontDatabase.families(QFontDatabase.WritingSystem.Korean)
+             if not f.startswith("@") and not QFontDatabase.isPrivateFamily(f)]
+    return sorted(set(names), key=str.casefold)
 
 
 def load_appearance() -> dict:
@@ -46,11 +53,19 @@ class AppearanceDialog(QDialog):
         form.setVerticalSpacing(14)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        self.font_box = QFontComboBox()
-        self.font_box.setWritingSystem(QFontDatabase.WritingSystem.Korean)
-        self.font_box.setCurrentFont(QFont(self._original["font_family"]))
+        # 글꼴 이름만 보이는 목록 (Qt 기본 글꼴 선택 상자는 이름 옆에 '가각갂갃' 같은 예시 글자를 붙여 보여줌)
+        self.font_box = QComboBox()
+        self.font_box.setEditable(True)
+        self.font_box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.font_box.addItems(korean_font_families())
+        comp = QCompleter(self.font_box.model(), self.font_box)
+        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.font_box.setCompleter(comp)
+        self.font_box.setMaxVisibleItems(16)
         self.font_box.setMinimumWidth(260)
-        self.font_box.currentFontChanged.connect(lambda _f: self._preview())
+        self._set_family(self._original["font_family"])
+        self.font_box.currentTextChanged.connect(self._on_family_changed)
         form.addRow(label("글꼴", "fieldLabel"), self.font_box)
 
         self.size_box = QSpinBox()
@@ -131,8 +146,20 @@ class AppearanceDialog(QDialog):
         return b
 
     def current(self) -> dict:
-        return {"font_family": self.font_box.currentFont().family(),
+        return {"font_family": self._family,
                 "font_size": float(self.size_box.value()), "bg": self._bg}
+
+    def _set_family(self, family: str) -> None:
+        if self.font_box.findText(family) < 0:
+            self.font_box.insertItem(0, family)
+        self.font_box.setCurrentText(family)
+        self._family = family
+
+    def _on_family_changed(self, text: str) -> None:
+        # 목록에 있는 글꼴 이름을 고른 경우에만 반영 (입력 중인 글자는 무시)
+        if self.font_box.findText(text, Qt.MatchFlag.MatchFixedString) >= 0 and text != self._family:
+            self._family = self.font_box.itemText(self.font_box.findText(text, Qt.MatchFlag.MatchFixedString))
+            self._preview()
 
     def _sync_swatches(self) -> None:
         b = self.swatch_buttons.get(self._bg.upper())
@@ -169,7 +196,7 @@ class AppearanceDialog(QDialog):
         d = theme.normalize_appearance({})
         self.font_box.blockSignals(True)
         self.size_box.blockSignals(True)
-        self.font_box.setCurrentFont(QFont(d["font_family"]))
+        self._set_family(d["font_family"])
         self.size_box.setValue(int(round(d["font_size"])))
         self.font_box.blockSignals(False)
         self.size_box.blockSignals(False)
