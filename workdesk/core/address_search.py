@@ -17,21 +17,18 @@ POSTCODE_SCRIPT = "https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcod
 
 PAGE = """<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
-<title>업무데스크 - 주소 검색</title>
+<title>주소 검색</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   html, body {{ margin: 0; height: 100%; font-family: 'Malgun Gothic', sans-serif; background: #FFFFFF; color: #444447; }}
-  header {{ padding: 14px 18px; border-bottom: 1px solid #ECE7E5; }}
-  header b {{ font-size: 17px; }}  header span {{ color: #636464; font-size: 13px; margin-left: 8px; }}
-  #wrap {{ position: absolute; top: 56px; left: 0; right: 0; bottom: 0; }}
-  .done {{ padding: 60px 24px; text-align: center; }}
-  .done h2 {{ color: #8A5A58; }}
+  #wrap {{ position: absolute; top: 0; left: 0; right: 0; bottom: 0; }}
+  .msg {{ padding: 60px 24px; text-align: center; }}
 </style></head>
 <body>
-<header><b>주소 검색</b><span>도로명·건물명·지번으로 검색한 뒤 주소를 누르면 업무데스크에 우편번호와 주소가 입력됩니다.</span></header>
 <div id="wrap"></div>
 <script src="{script}"></script>
 <script>
+  var URL_RESULT = '/result?token={token}';
   function send(data) {{
     var addr = data.userSelectedType === 'R' ? data.roadAddress : data.jibunAddress;
     var extra = '';
@@ -40,23 +37,27 @@ PAGE = """<!DOCTYPE html>
       if (data.buildingName !== '' && data.apartment === 'Y') extra += (extra !== '' ? ', ' + data.buildingName : data.buildingName);
       if (extra !== '') addr += ' (' + extra + ')';
     }}
-    fetch('/result?token={token}', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
-      body: JSON.stringify({{zonecode: data.zonecode, address: addr, roadAddress: data.roadAddress,
-                            jibunAddress: data.jibunAddress, buildingName: data.buildingName}})}})
-      .then(function (r) {{
-        if (!r.ok) {{ throw new Error('bad'); }}
-        document.body.innerHTML = '<div class="done"><h2>주소가 입력되었습니다</h2>' +
-          '<p>[' + data.zonecode + '] ' + addr + '</p><p>이 창은 자동으로 닫힙니다. 업무데스크에서 동·호수를 이어서 입력하세요.</p></div>';
-        setTimeout(function () {{ window.close(); }}, 700);
-      }})
+    var payload = JSON.stringify({{zonecode: data.zonecode, address: addr, roadAddress: data.roadAddress,
+                                   jibunAddress: data.jibunAddress, buildingName: data.buildingName}});
+    // 창을 바로 닫아도 전달되도록 sendBeacon 사용 (안 되면 fetch 후 닫기)
+    var sent = false;
+    try {{
+      if (navigator.sendBeacon) {{
+        sent = navigator.sendBeacon(URL_RESULT, new Blob([payload], {{type: 'text/plain;charset=UTF-8'}}));
+      }}
+    }} catch (e) {{ sent = false; }}
+    if (sent) {{ window.close(); return; }}
+    fetch(URL_RESULT, {{method: 'POST', headers: {{'Content-Type': 'application/json'}}, body: payload,
+                        keepalive: true}})
+      .then(function (r) {{ if (!r.ok) {{ throw new Error('bad'); }} window.close(); }})
       .catch(function () {{
-        document.body.innerHTML = '<div class="done"><h2>업무데스크에 전달하지 못했습니다</h2>' +
-          '<p>이 창을 닫고 업무데스크에서 ‘주소 검색’을 다시 눌러 주세요.</p></div>';
+        document.body.innerHTML = '<div class="msg"><h3>업무데스크에 전달하지 못했습니다</h3>' +
+          '<p>이 창을 닫고 ‘주소 검색’을 다시 눌러 주세요.</p></div>';
       }});
   }}
   var Postcode = (window.kakao && window.kakao.Postcode) || (window.daum && window.daum.Postcode);
   if (!Postcode) {{
-    document.getElementById('wrap').innerHTML = '<div class="done"><h2>주소 검색을 불러오지 못했습니다</h2>' +
+    document.getElementById('wrap').innerHTML = '<div class="msg"><h3>주소 검색을 불러오지 못했습니다</h3>' +
       '<p>인터넷 연결을 확인한 뒤 다시 시도해 주세요.</p></div>';
   }} else {{
     new Postcode({{ oncomplete: send, width: '100%', height: '100%' }})

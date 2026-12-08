@@ -132,7 +132,7 @@ class ClientForm(QWidget):
         self._addr_server = None
         self._addr_proc = None
         self._addr_timer = QTimer(self)
-        self._addr_timer.setInterval(400)
+        self._addr_timer.setInterval(150)       # 주소를 누르면 지체 없이 반영
         self._addr_timer.timeout.connect(self._poll_address)
         self.rep_name = QLineEdit()
         self.vat_type = ChoiceButtons(C.VAT_TYPES)
@@ -342,11 +342,10 @@ class ClientForm(QWidget):
                 self._stop_address_search()
             return
         self.apply_address(res)
-        # '주소가 입력되었습니다' 안내가 잠깐 보인 뒤 검색 창을 닫는다
         proc = getattr(self, "_addr_proc", None)
         self._addr_proc = None
         from ..popup_browser import close_popup
-        QTimer.singleShot(900, lambda p=proc: close_popup(p))
+        close_popup(proc)                       # 주소를 누르면 바로 닫음
         self._stop_address_search(close_window=False)
 
     def apply_address(self, res: dict) -> None:
