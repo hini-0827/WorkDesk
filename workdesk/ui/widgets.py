@@ -143,8 +143,12 @@ class CenterCombo(QComboBox):
             p.setPen(QColor(self._color))
         arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
                                             QStyle.SubControl.SC_ComboBoxArrow, self)
-        right = max(arrow.width(), 0)          # 화살표를 숨긴 표 칸에서는 0 → 칸 전체 가운데
-        p.drawText(self.rect().adjusted(2, 0, -right - 2, 0), Qt.AlignmentFlag.AlignCenter, text)
+        right = max(arrow.width(), 0)          # 화살표를 숨긴 표 칸에서는 0
+        # 상자 전체의 가운데에 그림. 글자가 길어 화살표에 겹칠 때만 화살표를 뺀 칸의 가운데로.
+        if QFontMetrics(f).horizontalAdvance(text) + 2 * right + 8 <= self.width():
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, text)
+        else:
+            p.drawText(self.rect().adjusted(2, 0, -right - 2, 0), Qt.AlignmentFlag.AlignCenter, text)
 
 
 class Card(QFrame):

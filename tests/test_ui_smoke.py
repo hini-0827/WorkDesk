@@ -443,6 +443,19 @@ class UiSmokeTest(unittest.TestCase):
         recv.group_cb.setCurrentText("기장")
         self.app.processEvents()
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE).text(), "월 기장료")
+        # 하위 페이지 선택 상자: 글자가 상자 가운데에 (화살표 폭 때문에 왼쪽으로 쏠리지 않게)
+        gcb = recv.group_cb
+        gcb.resize(130, 32)
+        with_text = gcb.grab().toImage()
+        gcb.blockSignals(True)
+        gcb.setItemText(gcb.currentIndex(), "")
+        without_text = gcb.grab().toImage()
+        gcb.setItemText(gcb.currentIndex(), "기장")
+        gcb.blockSignals(False)
+        xs = [x for x in range(with_text.width()) for y in range(with_text.height())
+              if with_text.pixel(x, y) != without_text.pixel(x, y)]
+        self.assertTrue(xs)
+        self.assertLess(abs((min(xs) + max(xs)) / 2 - with_text.width() / 2), 4)
         # 왼쪽 탭 바의 하위 항목
         subs = win.sub_buttons[4]
         self.assertEqual(list(subs), ["기장", "신고대리", "폐업/이관"])
