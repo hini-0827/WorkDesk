@@ -11,7 +11,8 @@ from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLin
 from ...core import constants as C
 from ...core.models import Client
 from ...core.repository import DuplicateError
-from ...core.validators import digits, format_biz_no, format_corp_no, format_rrn, mask_rrn, validate_client
+from ...core.validators import (digits, format_biz_no, format_corp_no, format_fee, format_rrn, mask_rrn,
+                                parse_fee, validate_client)
 from .. import icons, theme
 from ..widgets import AppContext, Card, ChoiceButtons, label
 
@@ -109,6 +110,7 @@ class ClientForm(QWidget):
         self.rep_name = QLineEdit()
         self.vat_type = ChoiceButtons(C.VAT_TYPES)
         self.status = ChoiceButtons(C.STATUSES)
+        self.status.changed.connect(self._update_fee_field)
 
         self.rrn = QLineEdit()
         self.rrn.setPlaceholderText("000000-0000000")
@@ -141,6 +143,20 @@ class ClientForm(QWidget):
         for m in range(1, 13):
             self.fiscal_month.addItem(f"{m}월", m)
 
+        self.fee = QLineEdit()
+        self.fee.setPlaceholderText("예: 150,000")
+        self.fee.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.fee.setMaxLength(14)
+        self.fee.editingFinished.connect(self._reformat_fee)
+        fee_box = QWidget()
+        fl = QHBoxLayout(fee_box)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(6)
+        fl.addWidget(self.fee, 1)
+        fl.addWidget(label("원 / 월", "sub"))
+        self.fee_hint = label("상태가 ‘기장’일 때 입력합니다.", "muted")
+        fl.addWidget(self.fee_hint)
+
         rows = [
             [("거래처코드", True, self.code), ("사업자번호", True, self.biz_no)],
             [("상호명", True, self.name), ("구분", True, self.client_type)],
@@ -148,6 +164,7 @@ class ClientForm(QWidget):
             [("대표자명", True, self.rep_name), ("부가세 구분", False, self.vat_type)],
             [("상태", False, self.status), ("대표자 주민번호", False, rrn_box)],
             [("법인등록번호", False, self.corp_reg_no), ("결산월", False, self.fiscal_month)],
+            [("기장료", False, fee_box)],
         ]
         for r, pairs in enumerate(rows):
             if len(pairs) == 1:
@@ -159,14 +176,14 @@ class ClientForm(QWidget):
                     g.addWidget(_field_label(t, req), r, i * 2)
                     g.addWidget(w, r, i * 2 + 1)
         card.body.addLayout(g)
-        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’일 때 입력할 수 있습니다.", "muted")
+        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’ 또는 ‘공익법인’일 때 입력할 수 있습니다.", "muted")
         card.body.addWidget(self.corp_hint)
 
         self._fields = {
             "code": self.code, "biz_no": self.biz_no, "name": self.name, "client_type": self.client_type,
             "address": self.address, "rep_name": self.rep_name, "vat_type": self.vat_type,
             "status": self.status, "rrn": self.rrn, "corp_reg_no": self.corp_reg_no,
-            "fiscal_month": self.fiscal_month,
+            "fiscal_month": self.fiscal_month, "bookkeeping_fee": self.fee,
         }
         for key, w in self._fields.items():
             if isinstance(w, QLineEdit):
@@ -211,7 +228,7 @@ class ClientForm(QWidget):
         self.client_id = None
         self.title.setText("신규 거래처 등록")
         self.subtitle.setText("필수 항목(*)을 입력한 뒤 저장하세요.")
-        for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no):
+        for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no, self.fee):
             w.setText("")
         self.client_type.set_value("")
         self.vat_type.set_value(C.DEFAULT_VAT)
@@ -223,6 +240,7 @@ class ClientForm(QWidget):
         self._set_rrn_state(original="")
         self._clear_all_errors()
         self._update_corp_fields()
+        self._update_fee_field()
         self._snapshot = self._state()
         self.code.setFocus()
 
@@ -245,12 +263,14 @@ class ClientForm(QWidget):
         self.corp_reg_no.setText(format_corp_no(c.corp_reg_no))
         idx = self.fiscal_month.findData(c.fiscal_month) if c.fiscal_month else 0
         self.fiscal_month.setCurrentIndex(max(idx, 0))
+        self.fee.setText(format_fee(c.bookkeeping_fee))
         self.wht_type.set_value(c.wht_type)
         self.income_types.set_values(c.income_types)
         self.memo.setPlainText(c.memo)
         self._set_rrn_state(original=self.ctx.db.get_rrn(c.id) if c.has_rrn else "")
         self._clear_all_errors()
         self._update_corp_fields()
+        self._update_fee_field()
         self._snapshot = self._state()
         return True
 
@@ -305,8 +325,25 @@ class ClientForm(QWidget):
         return d if (d or self._rrn_original) else ""
 
     # ================= 상태 =================
+    def _update_fee_field(self) -> None:
+        on = self.status.value() == C.BOOKKEEPING_STATUS
+        self.fee.setEnabled(on)
+        self.fee_hint.setVisible(not on)
+
+    def _reformat_fee(self) -> None:
+        v, err = parse_fee(self.fee.text())
+        if not err and v is not None:
+            self.fee.setText(format_fee(v))
+
+    def _fee_value(self):
+        """정수(원) 또는 None. 숫자가 아니면 문자열 그대로 돌려 검사에서 오류가 나게 한다."""
+        if self.status.value() != C.BOOKKEEPING_STATUS:
+            return None
+        v, err = parse_fee(self.fee.text())
+        return self.fee.text() if err else v
+
     def _update_corp_fields(self) -> None:
-        is_corp = self.client_type.value() == "법인"
+        is_corp = self.client_type.value() in C.CORP_TYPES
         self.corp_reg_no.setEnabled(is_corp)
         self.fiscal_month.setEnabled(is_corp)
         self.corp_hint.setVisible(not is_corp)
@@ -314,13 +351,14 @@ class ClientForm(QWidget):
             self.fiscal_month.setCurrentIndex(C.DEFAULT_FISCAL_MONTH)
 
     def _collect(self) -> Client:
-        is_corp = self.client_type.value() == "법인"
+        is_corp = self.client_type.value() in C.CORP_TYPES
         return Client(
             id=self.client_id, code=self.code.text(), biz_no=self.biz_no.text(), name=self.name.text(),
             client_type=self.client_type.value(), address=self.address.text(),
             rep_name=self.rep_name.text(), vat_type=self.vat_type.value(), status=self.status.value(),
             rrn=self._rrn_value(), corp_reg_no=self.corp_reg_no.text() if is_corp else "",
             fiscal_month=self.fiscal_month.currentData() if is_corp else None,
+            bookkeeping_fee=self._fee_value(),
             wht_type=self.wht_type.value(), income_types=self.income_types.values(),
             memo=self.memo.toPlainText(),
         )
@@ -329,6 +367,7 @@ class ClientForm(QWidget):
         c = self._collect()
         return (c.code.strip(), digits(c.biz_no), c.name.strip(), c.client_type, c.address.strip(),
                 c.rep_name.strip(), c.vat_type, c.status, c.rrn, digits(c.corp_reg_no), c.fiscal_month,
+                str(c.bookkeeping_fee),
                 c.wht_type, tuple(c.income_types), c.memo)
 
     def is_dirty(self) -> bool:

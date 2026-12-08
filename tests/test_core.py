@@ -56,6 +56,25 @@ class ValidatorTests(unittest.TestCase):
         c = client(client_type="법인", vat_type="간이")
         self.assertIn("vat_type", [f for f, _ in V.validate_client(c)])
 
+    def test_bookkeeping_fee(self):
+        c = client(status="기장", bookkeeping_fee=150000)
+        self.assertEqual(V.validate_client(c), [])
+        self.assertEqual(c.bookkeeping_fee, 150000)
+        c = client(status="신고대리", bookkeeping_fee=150000)
+        self.assertEqual(V.validate_client(c), [])
+        self.assertIsNone(c.bookkeeping_fee)          # 기장이 아니면 저장 안 함
+        c = client(status="기장", bookkeeping_fee="15만")
+        self.assertIn("bookkeeping_fee", [f for f, _ in V.validate_client(c)])
+        self.assertEqual(V.parse_fee("150,000원"), (150000, None))
+        self.assertEqual(V.parse_fee(""), (None, None))
+        self.assertIsNotNone(V.parse_fee("abc")[1])
+        self.assertEqual(V.format_fee(1500000), "1,500,000")
+
+    def test_public_corp_uses_corp_fields(self):
+        c = client(client_type="공익법인", vat_type="면세", corp_reg_no="1101111234567", fiscal_month=12)
+        self.assertEqual(V.validate_client(c), [])
+        self.assertEqual((c.corp_reg_no, c.fiscal_month), ("1101111234567", 12))
+
     def test_required(self):
         errs = {f for f, _ in V.validate_client(Client())}
         self.assertTrue({"code", "biz_no", "name", "client_type", "rep_name"} <= errs)
@@ -120,6 +139,41 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(self.db.get_rrn(cid), "")
         self.assertFalse(self.db.get_client(cid).has_rrn)
 
+    def test_bookkeeping_fee_persisted(self):
+        cid = self.db.add_client(client(status="기장", bookkeeping_fee=200000))
+        self.assertEqual(self.db.get_client(cid).bookkeeping_fee, 200000)
+        c = self.db.get_client(cid)
+        c.bookkeeping_fee = 250000
+        self.db.update_client(c)
+        self.assertEqual(self.db.get_client(cid).bookkeeping_fee, 250000)
+
+    def test_upgrade_old_data_file(self):
+        """기장료 열이 없던 이전 버전 데이터 파일도 그대로 열리고 기존 데이터가 유지된다."""
+        old = os.path.join(self.tmp.name, "old.db")
+        conn = sqlite3.connect(old)
+        conn.executescript("""
+            CREATE TABLE clients (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE,
+              biz_no TEXT NOT NULL UNIQUE, name TEXT NOT NULL, client_type TEXT NOT NULL,
+              address TEXT NOT NULL DEFAULT '', rep_name TEXT NOT NULL, vat_type TEXT NOT NULL,
+              status TEXT NOT NULL, rrn_enc TEXT, corp_reg_no TEXT NOT NULL DEFAULT '', fiscal_month INTEGER,
+              wht_type TEXT NOT NULL, income_types TEXT NOT NULL DEFAULT '[]', memo TEXT NOT NULL DEFAULT '',
+              created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+            INSERT INTO clients(code, biz_no, name, client_type, rep_name, vat_type, status, wht_type,
+              created_at, updated_at) VALUES('X','1248100998','옛거래처','개인','김','일반','기장','미설정','t','t');
+        """)
+        conn.commit()
+        conn.close()
+        db = Database(old)
+        try:
+            got = db.list_clients()
+            self.assertEqual([(c.name, c.bookkeeping_fee) for c in got], [("옛거래처", None)])
+            c = got[0]
+            c.bookkeeping_fee = 100000
+            db.update_client(c)
+            self.assertEqual(db.get_client(c.id).bookkeeping_fee, 100000)
+        finally:
+            db.close()
+
     def test_update_duplicate(self):
         self.db.add_client(client())
         cid = self.db.add_client(client(code="B", biz_no=make_biz("222222222")))
@@ -166,6 +220,9 @@ class QueryTests(unittest.TestCase):
         # 가나상사(이영희) → 나무식당(박민수) → [다라상회, 하늘마트](김철수) 순
         self.assertEqual(names, [["가나상사"], ["나무식당"], ["다라상회", "하늘마트"]])
         self.assertEqual([c.name for c in query.flat_sidebar_order(self.cs)][:1], ["가람(주)"])
+        # 공익법인은 따로 분류하지 않고 법인 그룹에 들어간다
+        self.assertEqual(set(order), {"법인", "개인"})
+        self.assertEqual([[c.name for c in cl] for cl in order["법인"]], [["가람(주)"], ["바다재단"]])
 
     def test_search(self):
         f = query.ClientFilter()
@@ -202,7 +259,7 @@ class ExcelTests(unittest.TestCase):
         ws = load_workbook(self.p("t.xlsx"))["거래처"]
         headers = [c.value for c in ws[1]]
         self.assertEqual(headers[:4], ["거래처코드*", "사업자번호*", "상호명*", "구분*"])
-        for h in ["원천세신고유형", "소득_근로(상용)", "소득_이자배당", "대표자주민번호", "결산월", "메모"]:
+        for h in ["기장료", "원천세신고유형", "소득_근로(상용)", "소득_이자배당", "대표자주민번호", "결산월", "메모"]:
             self.assertIn(h, headers)
 
     def _write(self, rows, header=None):
@@ -234,10 +291,18 @@ class ExcelTests(unittest.TestCase):
             self.row(),  # 빈 행 무시
             self.row(code="X6", biz_no=int(make_biz("555555555")), name="숫자셀", client_type="개인",
                      rep_name="d", corp_reg_no="1101111234567"),
+            self.row(code="X7", biz_no=make_biz("666666660"), name="기장료", client_type="개인", rep_name="e",
+                     status="기장", bookkeeping_fee="150,000"),
+            self.row(code="X8", biz_no=make_biz("666666661"), name="기장아님", client_type="개인", rep_name="f",
+                     status="신고대리", bookkeeping_fee=100000),
         ])
         res = excel_io.parse_upload(path, existing_biz={dup_existing}, existing_codes=set())
         by = {r.row_no: r for r in res.rows}
-        self.assertEqual(len(res.rows), 6)
+        self.assertEqual(len(res.rows), 8)
+        self.assertTrue(by[9].ok, by[9].errors)
+        self.assertEqual(by[9].client.bookkeeping_fee, 150000)
+        self.assertEqual(by[9].display("bookkeeping_fee"), "150,000")
+        self.assertIn("기장’일 때만".replace("’", "'"), " ".join(by[10].errors))
         self.assertTrue(by[2].ok, by[2].errors)
         c = by[2].client
         self.assertEqual((c.fiscal_month, c.wht_type, c.income_types), (12, "반기", ["근로(상용)", "사업"]))

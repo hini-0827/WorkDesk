@@ -85,6 +85,28 @@ def check_corp_no(value) -> tuple[str, str | None]:
     return d, None
 
 
+def parse_fee(value) -> tuple[int | None, str | None]:
+    """'150,000원' 같은 입력을 정수로. (값, 오류메시지)"""
+    if value is None:
+        return None, None
+    if isinstance(value, bool):
+        return None, "기장료는 숫자로 입력하세요."
+    if isinstance(value, int):
+        return value, None
+    if isinstance(value, float):
+        return (int(value), None) if value.is_integer() else (None, "기장료는 원 단위 정수로 입력하세요.")
+    s = str(value).replace(",", "").replace("원", "").replace(" ", "").strip()
+    if not s:
+        return None, None
+    if not s.isdigit():
+        return None, "기장료는 숫자로 입력하세요. (예: 150000)"
+    return int(s), None
+
+
+def format_fee(fee) -> str:
+    return f"{fee:,}" if isinstance(fee, int) else ""
+
+
 def format_corp_no(d: str) -> str:
     d = digits(d)
     return f"{d[:6]}-{d[6:]}" if len(d) == 13 else d
@@ -132,7 +154,7 @@ def validate_client(c) -> list[tuple[str, str]]:
         if err:
             errors.append(("rrn", err))
 
-    if c.client_type == "법인":
+    if c.client_type in C.CORP_TYPES:
         c.corp_reg_no, err = check_corp_no(c.corp_reg_no)
         if err:
             errors.append(("corp_reg_no", err))
@@ -142,6 +164,16 @@ def validate_client(c) -> list[tuple[str, str]]:
         # 법인 전용 항목은 법인이 아닐 때 저장하지 않는다
         c.corp_reg_no = ""
         c.fiscal_month = None
+
+    if c.status == C.BOOKKEEPING_STATUS:
+        fee = c.bookkeeping_fee
+        if fee is not None:
+            if not isinstance(fee, int) or fee < 0:
+                errors.append(("bookkeeping_fee", "기장료는 0 이상의 숫자(원)로 입력하세요."))
+            elif fee > C.MAX_BOOKKEEPING_FEE:
+                errors.append(("bookkeeping_fee", "기장료 금액이 너무 큽니다. 월 기장료(원)를 확인하세요."))
+    else:
+        c.bookkeeping_fee = None  # 기장이 아닐 때는 저장하지 않는다
 
     if c.wht_type not in C.WHT_TYPES:
         errors.append(("wht_type", "원천세 신고유형이 올바르지 않습니다."))

@@ -339,7 +339,7 @@ class HomePage(BasePage):
 
     def _section(self, lay: QVBoxLayout, text: str, color: str = theme.TEXT_SUB) -> None:
         lb = QLabel(text)
-        lb.setStyleSheet(f"color: {color}; font-weight: 700; font-size: 12px; padding: 8px 4px 2px 4px;")
+        lb.setStyleSheet(f"color: {color}; font-weight: 700; padding: 8px 4px 2px 4px;")
         lay.addWidget(lb)
 
     def _refresh_todo(self) -> None:
@@ -426,7 +426,7 @@ class HomePage(BasePage):
         w.setFixedWidth(58)
         w.setAlignment(Qt.AlignmentFlag.AlignCenter)
         w.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 6px; padding: 2px 4px;"
-                        f" font-size: 11px; font-weight: 700;")
+                        f" font-weight: 700;")
         h.addWidget(w)
         t = QLabel(_esc(title))
         h.addWidget(t, 1)

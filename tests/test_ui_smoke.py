@@ -93,11 +93,18 @@ class UiSmokeTest(unittest.TestCase):
         f.wht_type.set_value("반기")
         f.income_types.set_values(["근로(상용)", "사업"])
         f.memo.setPlainText("메모")
+        f.status.set_value("기장")
+        f._update_fee_field()
+        self.assertTrue(f.fee.isEnabled())
+        f.fee.setText("150,000")
         self.assertTrue(f.save())
+        self.assertEqual(f.fee.text(), "150,000")
         saved = [c for c in db.list_clients() if c.code == "A100"][0]
         self.assertEqual((saved.client_type, saved.wht_type, saved.fiscal_month), ("법인", "반기", 12))
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")
+        self.assertEqual(saved.bookkeeping_fee, 150000)
         self.assertIn(saved.id, clients.sidebar._items)
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "거래처"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -147,6 +154,28 @@ class UiSmokeTest(unittest.TestCase):
         TaskDialog(ctx, db.list_tasks()[0], parent=win)
         win.switch_to(0)
         self.app.processEvents()
+
+        # 화면 설정: 글꼴·크기·배경색 미리보기, 저장, 취소 시 되돌림
+        from workdesk.ui import theme
+        from workdesk.ui.appearance import AppearanceDialog, load_appearance
+        from workdesk.core import storage
+        storage.config_dir = lambda: __import__("pathlib").Path(tmp)   # 실제 설정 파일을 건드리지 않음
+        self.assertFalse(hasattr(win, "logo"))
+        dlg = AppearanceDialog(win)
+        dlg.size_box.setValue(12)
+        dlg._set_bg("#FFFFFF")
+        self.assertEqual(self.app.font().pointSizeF(), 12)
+        self.assertEqual(theme.BG, "#FFFFFF")
+        dlg.reject()                                      # 취소 → 원래대로
+        self.assertEqual(self.app.font().pointSizeF(), theme.DEFAULT_FONT_SIZE)
+        self.assertEqual(theme.BG, theme.DEFAULT_BG)
+        dlg = AppearanceDialog(win)
+        dlg.size_box.setValue(11)
+        dlg._set_bg("#F7F4EE")
+        dlg._save()
+        self.assertEqual(load_appearance()["bg"], "#F7F4EE")
+        self.assertEqual(load_appearance()["font_size"], 11)
+        self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부
         win.close()
 
 

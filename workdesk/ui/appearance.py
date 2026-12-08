@@ -1,0 +1,190 @@
+"""화면 설정: 글꼴, 글자 크기, 배경색.
+
+설정은 이 컴퓨터의 설정 파일(config.json)에 저장된다. 컴퓨터마다 설치된 글꼴이 다를 수 있어서
+데이터 파일(.db)에는 넣지 않는다.
+"""
+from __future__ import annotations
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QFont, QFontDatabase
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QDialog, QFontComboBox,
+                               QFormLayout, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+                               QSpinBox, QVBoxLayout, QWidget)
+
+from ..core.storage import load_config, save_config
+from . import theme
+from .widgets import Card, label
+
+
+def load_appearance() -> dict:
+    return theme.normalize_appearance(load_config().get("appearance") or {})
+
+
+def save_appearance(a: dict) -> None:
+    cfg = load_config()
+    cfg["appearance"] = theme.normalize_appearance(a)
+    save_config(cfg)
+
+
+class AppearanceDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("화면 설정")
+        self.setMinimumWidth(520)
+        self._original = load_appearance()
+        self._bg = self._original["bg"]
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(14)
+        lay.addWidget(label("화면 설정", "pageTitle"))
+        card = Card()
+        lay.addWidget(card)
+
+        form = QFormLayout()
+        form.setHorizontalSpacing(16)
+        form.setVerticalSpacing(14)
+        form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+
+        self.font_box = QFontComboBox()
+        self.font_box.setWritingSystem(QFontDatabase.WritingSystem.Korean)
+        self.font_box.setCurrentFont(QFont(self._original["font_family"]))
+        self.font_box.setMinimumWidth(260)
+        self.font_box.currentFontChanged.connect(lambda _f: self._preview())
+        form.addRow(label("글꼴", "fieldLabel"), self.font_box)
+
+        self.size_box = QSpinBox()
+        self.size_box.setRange(*theme.FONT_SIZE_RANGE)
+        self.size_box.setSuffix(" pt")
+        self.size_box.setValue(int(round(self._original["font_size"])))
+        self.size_box.valueChanged.connect(lambda _v: self._preview())
+        form.addRow(label("글자 크기", "fieldLabel"), self.size_box)
+
+        swatches = QWidget()
+        grid = QGridLayout(swatches)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(6)
+        self.bg_group = QButtonGroup(self)
+        self.bg_group.setExclusive(True)
+        self.swatch_buttons: dict[str, QPushButton] = {}
+        for i, (name, color) in enumerate(theme.BG_PRESETS):
+            b = self._swatch(color, name)
+            self.bg_group.addButton(b)
+            self.swatch_buttons[color.upper()] = b
+            b.clicked.connect(lambda _c=False, col=color: self._set_bg(col))
+            cap = label(name, "muted")
+            cap.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            grid.addWidget(b, 0, i, Qt.AlignmentFlag.AlignHCenter)
+            grid.addWidget(cap, 1, i)
+        custom_row = QHBoxLayout()
+        self.custom_btn = QPushButton("직접 선택…")
+        self.custom_btn.clicked.connect(self._pick_custom)
+        self.custom_lb = label("", "muted")
+        custom_row.addWidget(self.custom_btn)
+        custom_row.addWidget(self.custom_lb)
+        custom_row.addStretch(1)
+        bg_box = QVBoxLayout()
+        bg_box.setSpacing(10)
+        bg_box.addWidget(swatches)
+        bg_box.addLayout(custom_row)
+        form.addRow(label("배경색", "fieldLabel"), bg_box)
+        card.body.addLayout(form)
+
+        self.sample = QLabel("가나다라 ABC 123  ·  한빛산업(주)  124-81-00998")
+        self.sample.setStyleSheet(f"border: 1px dashed {theme.BORDER_STRONG}; border-radius: 8px; padding: 12px;")
+        card.body.addWidget(label("미리보기", "fieldLabel"))
+        card.body.addWidget(self.sample)
+        note = label("바꾸는 즉시 화면에 반영됩니다. 설정은 이 컴퓨터에만 저장됩니다"
+                     "(컴퓨터마다 설치된 글꼴이 다를 수 있어서).", "muted")
+        note.setWordWrap(True)
+        card.body.addWidget(note)
+
+        btns = QHBoxLayout()
+        reset = QPushButton("기본값으로")
+        reset.clicked.connect(self._reset)
+        cancel = QPushButton("취소")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("저장")
+        save.setProperty("primary", True)
+        save.setDefault(True)
+        save.clicked.connect(self._save)
+        btns.addWidget(reset)
+        btns.addStretch(1)
+        btns.addWidget(cancel)
+        btns.addWidget(save)
+        lay.addLayout(btns)
+        self._sync_swatches()
+
+    # ---------- 구성 ----------
+    @staticmethod
+    def _swatch(color: str, tip: str) -> QPushButton:
+        b = QPushButton()
+        b.setCheckable(True)
+        b.setFixedSize(40, 40)
+        b.setToolTip(f"{tip} ({color})")
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setStyleSheet(
+            f"QPushButton {{ background: {color}; border: 1px solid {theme.BORDER_STRONG}; border-radius: 10px; }}"
+            f"QPushButton:hover {{ border: 1px solid {theme.PRIMARY}; }}"
+            f"QPushButton:checked {{ border: 3px solid {theme.PRIMARY}; }}")
+        return b
+
+    def current(self) -> dict:
+        return {"font_family": self.font_box.currentFont().family(),
+                "font_size": float(self.size_box.value()), "bg": self._bg}
+
+    def _sync_swatches(self) -> None:
+        b = self.swatch_buttons.get(self._bg.upper())
+        if b is not None:
+            b.setChecked(True)
+            self.custom_lb.setText("")
+        else:
+            self.bg_group.setExclusive(False)
+            for x in self.swatch_buttons.values():
+                x.setChecked(False)
+            self.bg_group.setExclusive(True)
+            self.custom_lb.setText(f"직접 선택한 색: {self._bg}")
+
+    # ---------- 동작 ----------
+    def _preview(self) -> None:
+        theme.apply_theme(QApplication.instance(), self.current())
+
+    def _set_bg(self, color: str) -> None:
+        self._bg = QColor(color).name().upper()
+        self._sync_swatches()
+        self._preview()
+
+    def _pick_custom(self) -> None:
+        c = QColorDialog.getColor(QColor(self._bg), self, "배경색 선택")
+        if not c.isValid():
+            return
+        if not theme.is_light(c):
+            QMessageBox.information(self, "배경색", "글자가 잘 보이도록 밝은 색만 선택할 수 있습니다.\n"
+                                                    "조금 더 밝은 색을 골라 주세요.")
+            return
+        self._set_bg(c.name())
+
+    def _reset(self) -> None:
+        d = theme.normalize_appearance({})
+        self.font_box.blockSignals(True)
+        self.size_box.blockSignals(True)
+        self.font_box.setCurrentFont(QFont(d["font_family"]))
+        self.size_box.setValue(int(round(d["font_size"])))
+        self.font_box.blockSignals(False)
+        self.size_box.blockSignals(False)
+        self._set_bg(d["bg"])
+
+    def _save(self) -> None:
+        a = self.current()
+        try:
+            save_appearance(a)
+        except OSError as e:
+            QMessageBox.warning(self, "저장 실패", f"설정을 저장하지 못했습니다.\n{e}")
+            return
+        theme.apply_theme(QApplication.instance(), a)
+        self.accept()
+
+    def reject(self) -> None:
+        theme.apply_theme(QApplication.instance(), self._original)  # 미리보기 되돌리기
+        super().reject()

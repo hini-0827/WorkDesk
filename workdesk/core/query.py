@@ -62,28 +62,28 @@ def _name_key(s: str):
 
 
 def sidebar_order(clients: list[Client]) -> dict[str, list[list[Client]]]:
-    """구분별로 묶고, 그 안에서 '대표자 묶음' 목록을 돌려준다.
+    """사이드바 분류(법인[공익법인 포함]/개인)로 묶고, 그 안에서 '대표자 묶음' 목록을 돌려준다.
 
     - 묶음 안: 상호명 가나다순
     - 묶음끼리: 각 묶음의 가장 앞선 상호명 기준 가나다순
     → 업체명 가나다순을 유지하면서 동일 대표자의 거래처가 흩어지지 않는다.
     """
     result: dict[str, list[list[Client]]] = {}
-    for t in C.CLIENT_TYPES:
-        same_type = [c for c in clients if c.client_type == t]
+    for group, types in C.SIDEBAR_GROUPS:
+        same_type = [c for c in clients if c.client_type in types]
         groups: dict[str, list[Client]] = {}
         for c in same_type:
             groups.setdefault(_norm(c.rep_name), []).append(c)
         clusters = [sorted(g, key=lambda c: (_name_key(c.name), c.biz_no)) for g in groups.values()]
         clusters.sort(key=lambda g: (_name_key(g[0].name), _norm(g[0].rep_name)))
-        result[t] = clusters
+        result[group] = clusters
     return result
 
 
 def flat_sidebar_order(clients: list[Client]) -> list[Client]:
     out: list[Client] = []
     ordered = sidebar_order(clients)
-    for t in C.CLIENT_TYPES:
-        for cluster in ordered[t]:
+    for group, _types in C.SIDEBAR_GROUPS:
+        for cluster in ordered[group]:
             out.extend(cluster)
     return out

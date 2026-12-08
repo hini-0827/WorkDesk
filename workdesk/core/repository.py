@@ -15,7 +15,7 @@ from typing import Iterable, Optional
 from . import crypto
 from .models import Client, Event, Task
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS clients (
     rrn_enc       TEXT,
     corp_reg_no   TEXT NOT NULL DEFAULT '',
     fiscal_month  INTEGER,
+    bookkeeping_fee INTEGER,
     wht_type      TEXT NOT NULL,
     income_types  TEXT NOT NULL DEFAULT '[]',
     memo          TEXT NOT NULL DEFAULT '',
@@ -71,7 +72,7 @@ CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
 """
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, rep_name, vat_type, status, "
-                "rrn_enc IS NOT NULL AND rrn_enc != '' AS has_rrn, corp_reg_no, fiscal_month, "
+                "rrn_enc IS NOT NULL AND rrn_enc != '' AS has_rrn, corp_reg_no, fiscal_month, bookkeeping_fee, "
                 "wht_type, income_types, memo, created_at, updated_at")
 
 
@@ -97,9 +98,16 @@ class Database:
         self.conn.execute("PRAGMA foreign_keys = ON")
         self.conn.execute("PRAGMA journal_mode = DELETE")
         self.conn.executescript(_SCHEMA)
-        self._set_meta_default("schema_version", str(SCHEMA_VERSION))
+        self._migrate()
         self.conn.commit()
         self._cipher: Optional[crypto.FieldCipher] = None
+
+    def _migrate(self) -> None:
+        """이전 버전에서 만든 데이터 파일에 새 열을 추가한다(기존 데이터는 그대로)."""
+        cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(clients)")}
+        if "bookkeeping_fee" not in cols:
+            self.conn.execute("ALTER TABLE clients ADD COLUMN bookkeeping_fee INTEGER")
+        self._set_meta("schema_version", str(SCHEMA_VERSION))
 
     # ---------------- meta / 비밀번호 ----------------
     def _get_meta(self, key: str) -> Optional[str]:
@@ -170,7 +178,8 @@ class Database:
             id=r["id"], code=r["code"], biz_no=r["biz_no"], name=r["name"],
             client_type=r["client_type"], address=r["address"], rep_name=r["rep_name"],
             vat_type=r["vat_type"], status=r["status"], rrn=None, has_rrn=bool(r["has_rrn"]),
-            corp_reg_no=r["corp_reg_no"], fiscal_month=r["fiscal_month"], wht_type=r["wht_type"],
+            corp_reg_no=r["corp_reg_no"], fiscal_month=r["fiscal_month"],
+            bookkeeping_fee=r["bookkeeping_fee"], wht_type=r["wht_type"],
             income_types=json.loads(r["income_types"] or "[]"), memo=r["memo"],
             created_at=r["created_at"], updated_at=r["updated_at"],
         )
@@ -224,10 +233,11 @@ class Database:
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO clients(code, biz_no, name, client_type, address, rep_name, vat_type, status,"
-            " rrn_enc, corp_reg_no, fiscal_month, wht_type, income_types, memo, created_at, updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " rrn_enc, corp_reg_no, fiscal_month, bookkeeping_fee, wht_type, income_types, memo,"
+            " created_at, updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (c.code, c.biz_no, c.name, c.client_type, c.address, c.rep_name, c.vat_type, c.status,
-             self._encrypt_rrn(c.rrn or ""), c.corp_reg_no, c.fiscal_month, c.wht_type,
+             self._encrypt_rrn(c.rrn or ""), c.corp_reg_no, c.fiscal_month, c.bookkeeping_fee, c.wht_type,
              json.dumps(c.income_types, ensure_ascii=False), c.memo, now, now))
         return int(cur.lastrowid)
 
@@ -243,9 +253,9 @@ class Database:
         if c.id is None:
             raise ValueError("id가 없는 거래처는 수정할 수 없습니다.")
         sets = ("code=?, biz_no=?, name=?, client_type=?, address=?, rep_name=?, vat_type=?, status=?,"
-                " corp_reg_no=?, fiscal_month=?, wht_type=?, income_types=?, memo=?, updated_at=?")
+                " corp_reg_no=?, fiscal_month=?, bookkeeping_fee=?, wht_type=?, income_types=?, memo=?, updated_at=?")
         params: list = [c.code, c.biz_no, c.name, c.client_type, c.address, c.rep_name, c.vat_type,
-                        c.status, c.corp_reg_no, c.fiscal_month, c.wht_type,
+                        c.status, c.corp_reg_no, c.fiscal_month, c.bookkeeping_fee, c.wht_type,
                         json.dumps(c.income_types, ensure_ascii=False), c.memo, _now()]
         if c.rrn is not None:  # None 이면 기존 주민번호 유지
             sets += ", rrn_enc=?"

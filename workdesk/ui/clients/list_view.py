@@ -9,11 +9,21 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout
 from ...core import constants as C
 from ...core.models import Client
 from ...core.query import ClientFilter
-from ...core.validators import format_biz_no
+from ...core.validators import format_biz_no, format_fee
 from .. import theme
 from ..widgets import Card, label
 
-COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "부가세", "원천세 신고유형"]
+COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천세 신고유형"]
+FEE_COL = 6
+
+
+class _NumberItem(QTableWidgetItem):
+    """금액 열을 숫자 크기로 정렬."""
+
+    def __lt__(self, other):
+        a = self.data(Qt.ItemDataRole.UserRole)
+        b = other.data(Qt.ItemDataRole.UserRole)
+        return (a if a is not None else -1) < (b if b is not None else -1)
 
 
 class ClientTable(Card):
@@ -49,7 +59,7 @@ class ClientTable(Card):
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         hh.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        for i, w in enumerate([100, 0, 100, 130, 80, 80, 70, 130]):
+        for i, w in enumerate([100, 0, 100, 130, 80, 80, 100, 70, 130]):
             if w:
                 self.table.setColumnWidth(i, w)
         self.table.cellClicked.connect(self._clicked)
@@ -60,9 +70,14 @@ class ClientTable(Card):
         self.table.setRowCount(len(clients))
         for r, c in enumerate(clients):
             vals = [c.code, c.name, c.rep_name, format_biz_no(c.biz_no), c.client_type, c.status,
-                    c.vat_type, c.wht_type]
+                    format_fee(c.bookkeeping_fee), c.vat_type, c.wht_type]
             for col, v in enumerate(vals):
-                it = QTableWidgetItem(v)
+                if col == FEE_COL:
+                    it = _NumberItem(v)
+                    it.setData(Qt.ItemDataRole.UserRole, c.bookkeeping_fee)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    it = QTableWidgetItem(v)
                 if col == 0:
                     it.setData(Qt.ItemDataRole.UserRole, c.id)
                 if col == 1:

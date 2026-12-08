@@ -23,6 +23,7 @@ class Client:
     has_rrn: bool = False
     corp_reg_no: str = ""
     fiscal_month: Optional[int] = None
+    bookkeeping_fee: Optional[int] = None   # 월 기장료(원), 상태가 기장일 때만
     wht_type: str = C.DEFAULT_WHT
     income_types: list = field(default_factory=list)
     memo: str = ""

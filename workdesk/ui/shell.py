@@ -31,8 +31,8 @@ class PageSpec:
 
 # ── 탭 목록 (위에서부터 표시 순서) ──────────────────────────────
 PAGES: list[PageSpec] = [
-    PageSpec("home", "홈", "home", HomePage),
-    PageSpec("clients", "거래처 관리", "building", ClientsPage),
+    PageSpec("home", "HOME", "home", HomePage),
+    PageSpec("clients", "거래처", "building", ClientsPage),
     # PageSpec("filing", "신고 관리", "file", FilingPage),   ← 추후 탭 추가 예시
 ]
 
@@ -77,19 +77,8 @@ class MainWindow(QMainWindow):
         nav.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         nav.setFixedWidth(212)
         v = QVBoxLayout(nav)
-        v.setContentsMargins(14, 24, 14, 14)
+        v.setContentsMargins(14, 20, 14, 14)
         v.setSpacing(4)
-
-        logo = QLabel(f'업무데스크<span style="color:{theme.PRIMARY}">.</span>')
-        logo.setObjectName("Logo")
-        logo.setTextFormat(Qt.TextFormat.RichText)
-        logo.setContentsMargins(6, 0, 0, 0)
-        sub = QLabel("세무회계 사무소 업무 데스크")
-        sub.setObjectName("LogoSub")
-        sub.setContentsMargins(7, 0, 0, 0)
-        v.addWidget(logo)
-        v.addWidget(sub)
-        v.addSpacing(22)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
@@ -108,6 +97,16 @@ class MainWindow(QMainWindow):
             v.addWidget(b)
         v.addStretch(1)
 
+        settings_b = QPushButton("  화면 설정")
+        settings_b.setObjectName("NavButton")
+        settings_b.setIcon(icons.icon("sliders", theme.TEXT_SUB, 18))
+        settings_b.setIconSize(QSize(18, 18))
+        settings_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        settings_b.setToolTip("글꼴·글자 크기·배경색 바꾸기")
+        settings_b.clicked.connect(self.open_appearance)
+        v.addWidget(settings_b)
+        v.addSpacing(8)
+
         box = QFrame()
         box.setObjectName("DataFileBox")
         box.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -123,7 +122,7 @@ class MainWindow(QMainWindow):
         bl.addLayout(top)
         name = QLabel(os.path.basename(self.ctx.db.path))
         name.setWordWrap(True)
-        name.setStyleSheet("font-size: 12px; font-weight: 600;")
+        name.setStyleSheet("font-weight: 600;")
         name.setToolTip(self.ctx.db.path)
         bl.addWidget(name)
         v.addWidget(box)
@@ -131,6 +130,12 @@ class MainWindow(QMainWindow):
         ver.setContentsMargins(6, 6, 0, 0)
         v.addWidget(ver)
         return nav
+
+    def open_appearance(self) -> None:
+        from .appearance import AppearanceDialog
+        AppearanceDialog(self).exec()
+        for p in self.pages:
+            p.update()
 
     def switch_to(self, index: int) -> None:
         cur = self._current

@@ -41,7 +41,9 @@ def main() -> int:
     QLocale.setDefault(QLocale(QLocale.Language.Korean, QLocale.Country.SouthKorea))
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
-    apply_theme(app)
+    from workdesk.ui.appearance import load_appearance
+
+    apply_theme(app, load_appearance())  # 이 컴퓨터에 저장된 글꼴·배경색
     _install_error_handler(app)
 
     cfg = load_config()

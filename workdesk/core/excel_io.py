@@ -11,7 +11,7 @@ from openpyxl.worksheet.datavalidation import DataValidation
 
 from . import constants as C
 from .models import Client
-from .validators import format_biz_no, format_corp_no, mask_rrn, validate_client
+from .validators import format_biz_no, format_corp_no, format_fee, mask_rrn, parse_fee, validate_client
 
 SHEET_NAME = "거래처"
 INCOME_PREFIX = "소득_"
@@ -41,9 +41,11 @@ COLUMNS: list[Column] = [
            guide=" / ".join(C.VAT_TYPES) + f" (비우면 {C.DEFAULT_VAT})"),
     Column("status", "상태", False, 10, choices=C.STATUSES,
            guide=" / ".join(C.STATUSES) + f" (비우면 {C.DEFAULT_STATUS})"),
+    Column("bookkeeping_fee", "기장료", False, 12,
+           guide="상태가 '기장'일 때만 입력. 월 기장료(원), 숫자만 (예: 150000)"),
     Column("rrn", "대표자주민번호", False, 16, True, guide="13자리. 저장 시 암호화됨"),
-    Column("corp_reg_no", "법인등록번호", False, 16, True, guide="법인만 입력. 13자리"),
-    Column("fiscal_month", "결산월", False, 8, guide="법인만 입력. 1~12 (비우면 12)"),
+    Column("corp_reg_no", "법인등록번호", False, 16, True, guide="법인·공익법인만 입력. 13자리"),
+    Column("fiscal_month", "결산월", False, 8, guide="법인·공익법인만 입력. 1~12 (비우면 12)"),
     Column("wht_type", "원천세신고유형", False, 14, choices=C.WHT_TYPES,
            guide=" / ".join(C.WHT_TYPES) + f" (비우면 {C.DEFAULT_WHT})"),
 ] + [
@@ -68,6 +70,7 @@ _HEADER_TO_COL.update({
     "부가세": _HEADER_TO_COL["부가세구분"], "주민번호": _HEADER_TO_COL["대표자주민번호"],
     "주민등록번호": _HEADER_TO_COL["대표자주민번호"], "원천세": _HEADER_TO_COL["원천세신고유형"],
     "신고유형": _HEADER_TO_COL["원천세신고유형"],
+    "기장료(월)": _HEADER_TO_COL["기장료"], "월기장료": _HEADER_TO_COL["기장료"],
 })
 for _t in C.INCOME_TYPES:
     _HEADER_TO_COL[_norm_header(_t)] = _HEADER_TO_COL[_norm_header(INCOME_PREFIX + _t)]
@@ -99,6 +102,8 @@ class RowResult:
             return format_corp_no(c.corp_reg_no)
         if key.startswith("income:"):
             return "O" if key[7:] in c.income_types else ""
+        if key == "bookkeeping_fee":
+            return format_fee(c.bookkeeping_fee) if c.bookkeeping_fee is not None else self.raw.get(key, "")
         if key == "fiscal_month":
             return str(c.fiscal_month) if c.fiscal_month else self.raw.get(key, "")
         return self.raw.get(key, "")
@@ -239,20 +244,26 @@ def _build_row(row_no, raw, existing_biz, existing_codes, seen_biz, seen_code) -
         except ValueError:
             errors.append("결산월은 1~12 숫자로 입력하세요.")
     ctype = raw.get("client_type", "").replace(" ", "")
-    if ctype == "법인" and fiscal_month is None and not fm_raw:
+    if ctype in C.CORP_TYPES and fiscal_month is None and not fm_raw:
         fiscal_month = C.DEFAULT_FISCAL_MONTH
+    status = raw.get("status", "").replace(" ", "") or C.DEFAULT_STATUS
+    fee, fee_err = parse_fee(raw.get("bookkeeping_fee", ""))
+    if fee_err:
+        errors.append(fee_err)
+    if fee is not None and status != C.BOOKKEEPING_STATUS:
+        errors.append("기장료는 상태가 '기장'일 때만 입력할 수 있습니다.")
     c = Client(
         code=raw.get("code", ""), biz_no=raw.get("biz_no", ""), name=raw.get("name", ""),
         client_type=ctype, address=raw.get("address", ""), rep_name=raw.get("rep_name", ""),
         vat_type=raw.get("vat_type", "").replace(" ", "") or C.DEFAULT_VAT,
-        status=raw.get("status", "").replace(" ", "") or C.DEFAULT_STATUS,
+        status=status, bookkeeping_fee=fee,
         rrn=raw.get("rrn", ""), corp_reg_no=raw.get("corp_reg_no", ""), fiscal_month=fiscal_month,
         wht_type=raw.get("wht_type", "").replace(" ", "") or C.DEFAULT_WHT,
         income_types=[t for t in C.INCOME_TYPES if raw.get("income:" + t, "").strip().casefold() in _TRUE_MARKS],
         memo=raw.get("memo", ""),
     )
-    if ctype != "법인" and (raw.get("corp_reg_no") or fm_raw):
-        errors.append("법인등록번호·결산월은 구분이 '법인'일 때만 입력할 수 있습니다.")
+    if ctype not in C.CORP_TYPES and (raw.get("corp_reg_no") or fm_raw):
+        errors.append("법인등록번호·결산월은 구분이 '법인' 또는 '공익법인'일 때만 입력할 수 있습니다.")
     for t in C.INCOME_TYPES:
         v = raw.get("income:" + t, "").strip()
         if v and v.casefold() not in _TRUE_MARKS:

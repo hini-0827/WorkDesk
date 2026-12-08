@@ -6,7 +6,8 @@ import sys
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import QApplication, QWidget
 
-BG = "#F6F6F8"            # 작업 영역 배경
+DEFAULT_BG = "#F6F6F8"
+BG = DEFAULT_BG           # 작업 영역 배경 (화면 설정에서 변경 가능)
 SURFACE = "#FFFFFF"       # 카드·사이드바
 BORDER = "#E8E8EC"
 BORDER_STRONG = "#D9D9E0"
@@ -33,6 +34,24 @@ KIND_COLORS = {
 }
 
 
+DEFAULT_FONT_SIZE = 10.0
+FONT_SIZE_RANGE = (9, 14)
+
+# 배경색 기본 제공 목록 (이름, 색)
+BG_PRESETS = [
+    ("연회색 (기본)", DEFAULT_BG),
+    ("흰색", "#FFFFFF"),
+    ("따뜻한 베이지", "#F7F4EE"),
+    ("연한 파랑", "#F1F5FA"),
+    ("연한 초록", "#F1F6F2"),
+    ("연한 분홍", "#FAF3F5"),
+]
+
+
+def default_font_family() -> str:
+    return font_family()
+
+
 def font_family() -> str:
     if sys.platform.startswith("win"):
         return "Malgun Gothic"
@@ -41,18 +60,20 @@ def font_family() -> str:
     return "Noto Sans CJK KR"
 
 
-STYLESHEET = f"""
+def build_stylesheet(bg: str, pt: float, check_path: str) -> str:
+    """배경색·기본 글자 크기를 반영한 스타일시트."""
+    BG = bg  # noqa: N806
+    return f"""
 * {{ color: {TEXT}; }}
 QWidget#AppRoot, QWidget#PageRoot {{ background: {BG}; }}
 QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; border-radius: 6px; }}
 
 /* ---------- 왼쪽 탭 바 ---------- */
 QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
-QLabel#Logo {{ font-size: 22px; font-weight: 800; color: {TEXT}; }}
-QLabel#LogoSub {{ font-size: 11px; color: {TEXT_MUTED}; }}
+QLabel#Logo {{ font-size: {pt + 8:.1f}pt; font-weight: 800; color: {TEXT}; }}
 QPushButton#NavButton {{
     text-align: left; padding: 10px 14px; border: 1px solid transparent; border-radius: 10px;
-    background: transparent; color: {TEXT_SUB}; font-size: 14px;
+    background: transparent; color: {TEXT_SUB}; font-size: {pt + 0.5:.1f}pt;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; }}
 QPushButton#NavButton:checked {{
@@ -62,12 +83,12 @@ QFrame#DataFileBox {{ background: {BG}; border: 1px solid {BORDER}; border-radiu
 
 /* ---------- 카드 ---------- */
 QFrame[card="true"] {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 16px; }}
-QLabel[role="pageDate"] {{ color: {TEXT_SUB}; font-size: 12px; }}
-QLabel[role="pageTitle"] {{ font-size: 24px; font-weight: 800; }}
-QLabel[role="cardTitle"] {{ font-size: 16px; font-weight: 700; }}
-QLabel[role="sectionTitle"] {{ font-size: 15px; font-weight: 700; }}
+QLabel[role="pageDate"] {{ color: {TEXT_SUB}; font-size: {pt - 1:.1f}pt; }}
+QLabel[role="pageTitle"] {{ font-size: {pt + 8:.1f}pt; font-weight: 800; }}
+QLabel[role="cardTitle"] {{ font-size: {pt + 2:.1f}pt; font-weight: 700; }}
+QLabel[role="sectionTitle"] {{ font-size: {pt + 1.5:.1f}pt; font-weight: 700; }}
 QLabel[role="sub"] {{ color: {TEXT_SUB}; }}
-QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: 12px; }}
+QLabel[role="muted"] {{ color: {TEXT_MUTED}; font-size: {pt - 1:.1f}pt; }}
 QLabel[role="count"] {{ color: {TEXT_MUTED}; font-weight: 600; }}
 QLabel[role="fieldLabel"] {{ color: {TEXT_SUB}; font-weight: 600; }}
 QLabel[role="empty"] {{ color: {TEXT_MUTED}; padding: 18px; }}
@@ -125,7 +146,7 @@ QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox QAbstractItemView {{ border: 1px solid {BORDER_STRONG}; selection-background-color: {PRIMARY_LIGHT}; selection-color: {TEXT}; }}
 QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 5px; border: 1px solid {BORDER_STRONG}; background: white; }}
-QCheckBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url(:/check-white); }}
+QCheckBox::indicator:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; image: url("{check_path}"); }}
 QProgressBar {{ background: {HOVER}; border: none; border-radius: 3px; height: 6px; }}
 QProgressBar::chunk {{ background: {PRIMARY}; border-radius: 3px; }}
 
@@ -158,11 +179,11 @@ QFrame#TaskRow {{ background: transparent; border-radius: 10px; }}
 QFrame#TaskRow:hover {{ background: {HOVER}; }}
 QLabel[tag="true"] {{
     background: {BG}; border: 1px solid {BORDER}; border-radius: 6px; padding: 1px 6px;
-    color: {TEXT_SUB}; font-size: 11px;
+    color: {TEXT_SUB}; font-size: {pt - 1.5:.1f}pt;
 }}
-QLabel[pill="today"] {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }}
-QLabel[pill="overdue"] {{ background: {DANGER_LIGHT}; color: {DANGER}; border-radius: 6px; padding: 1px 6px; font-size: 11px; font-weight: 700; }}
-QLabel[pill="date"] {{ color: {TEXT_SUB}; font-size: 12px; }}
+QLabel[pill="today"] {{ background: {PRIMARY_LIGHT}; color: {PRIMARY}; border-radius: 6px; padding: 1px 6px; font-size: {pt - 1.5:.1f}pt; font-weight: 700; }}
+QLabel[pill="overdue"] {{ background: {DANGER_LIGHT}; color: {DANGER}; border-radius: 6px; padding: 1px 6px; font-size: {pt - 1.5:.1f}pt; font-weight: 700; }}
+QLabel[pill="date"] {{ color: {TEXT_SUB}; font-size: {pt - 1:.1f}pt; }}
 QStatusBar {{ background: {SURFACE}; border-top: 1px solid {BORDER}; color: {TEXT_SUB}; }}
 QDialog {{ background: {BG}; }}
 QMenu {{ background: {SURFACE}; border: 1px solid {BORDER_STRONG}; border-radius: 8px; padding: 4px; }}
@@ -171,14 +192,39 @@ QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {TEXT}; }}
 """
 
 
-def apply_theme(app: QApplication) -> None:
+def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
+    """글꼴·글자 크기·배경색을 적용한다. 실행 중에 다시 불러도 즉시 반영된다."""
+    global BG
     from . import icons
+    a = normalize_appearance(appearance or {})
+    BG = a["bg"]
     check_path = icons.register_resources()
-    f = QFont(font_family())
-    f.setPointSizeF(10)
+    f = QFont(a["font_family"])
+    f.setPointSizeF(a["font_size"])
     app.setFont(f)
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET.replace("url(:/check-white)", f'url("{check_path}")'))
+    app.setStyleSheet(build_stylesheet(a["bg"], a["font_size"], check_path))
+
+
+def normalize_appearance(a: dict) -> dict:
+    """저장된 화면 설정을 검사해 안전한 값으로 바꾼다."""
+    from PySide6.QtGui import QColor
+    family = str(a.get("font_family") or default_font_family())
+    try:
+        size = float(a.get("font_size", DEFAULT_FONT_SIZE))
+    except (TypeError, ValueError):
+        size = DEFAULT_FONT_SIZE
+    size = min(max(size, FONT_SIZE_RANGE[0]), FONT_SIZE_RANGE[1])
+    c = QColor(str(a.get("bg") or DEFAULT_BG))
+    if not c.isValid() or not is_light(c):
+        c = QColor(DEFAULT_BG)
+    return {"font_family": family, "font_size": size, "bg": c.name().upper()}
+
+
+def is_light(c) -> bool:
+    """진한 글자가 잘 보이는 밝은 배경인지."""
+    lum = 0.2126 * c.redF() + 0.7152 * c.greenF() + 0.0722 * c.blueF()
+    return lum >= 0.82
 
 
 def repolish(w: QWidget) -> None:

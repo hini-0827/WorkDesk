@@ -19,6 +19,7 @@ ID_ROLE = Qt.ItemDataRole.UserRole
 INFO_ROLE = Qt.ItemDataRole.UserRole + 1
 EXPANDED_ROLE = Qt.ItemDataRole.UserRole + 2
 
+PUBLIC_TAG_COLORS = ("#6B4FA0", "#F1ECF8")
 STATUS_TAG_COLORS = {
     "신고대리": ("#2F5E9E", "#EAF1FB"),
     "폐업": ("#7A7C88", "#EFEFF3"),
@@ -93,20 +94,25 @@ class ClientDelegate(QStyledItemDelegate):
         sub_font.setPointSizeF(base_pt - 0.5)
 
         status = info.get("status", "")
-        tag_w = 0
+        tags = []
+        if info.get("public"):
+            tags.append(("공익",) + PUBLIC_TAG_COLORS)   # 공익법인은 법인 그룹 안에서 표시로 구분
         if status in STATUS_TAG_COLORS:
-            fg, bg = STATUS_TAG_COLORS[status]
-            tf = QFont(sub_font)
-            tf.setPointSizeF(base_pt - 1.5)
-            fm = QFontMetrics(tf)
-            tag_w = fm.horizontalAdvance(status) + 12
-            tag = QRect(x + w - tag_w, r.top() + 11, tag_w, fm.height() + 4)
+            tags.append((status,) + STATUS_TAG_COLORS[status])
+        tag_w = 0
+        tf = QFont(sub_font)
+        tf.setPointSizeF(base_pt - 1.5)
+        tfm = QFontMetrics(tf)
+        for text, fg, bg in reversed(tags):
+            tw = tfm.horizontalAdvance(text) + 12
+            tag = QRect(x + w - tag_w - tw, r.top() + 11, tw, tfm.height() + 4)
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(bg))
             p.drawRoundedRect(tag, 5, 5)
             p.setFont(tf)
             p.setPen(QColor(fg))
-            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, status)
+            p.drawText(tag, Qt.AlignmentFlag.AlignCenter, text)
+            tag_w += tw + 4
 
         fm = QFontMetrics(name_font)
         p.setFont(name_font)
@@ -171,7 +177,7 @@ class ClientSidebar(QFrame):
         self.tree.clear()
         self._items.clear()
         ordered = query.sidebar_order(clients)
-        for t in C.CLIENT_TYPES:
+        for t, _types in C.SIDEBAR_GROUPS:
             clusters = ordered[t]
             n = sum(len(cl) for cl in clusters)
             head = QTreeWidgetItem([t])
@@ -192,7 +198,7 @@ class ClientSidebar(QFrame):
                     it.setData(0, ID_ROLE, c.id)
                     it.setData(0, INFO_ROLE, {"name": c.name, "rep": c.rep_name,
                                               "biz": format_biz_no(c.biz_no), "status": c.status,
-                                              "cluster": pos})
+                                              "public": c.client_type == "공익법인", "cluster": pos})
                     it.setToolTip(0, f"{c.name}\n대표자 {c.rep_name}\n{format_biz_no(c.biz_no)}\n코드 {c.code}")
                     head.addChild(it)
                     self._items[c.id] = it
