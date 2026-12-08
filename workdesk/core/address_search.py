@@ -1,4 +1,4 @@
-"""주소 검색 (카카오/다음 우편번호 서비스).
+"""주소 검색 (카카오 우편번호 서비스, t1.kakaocdn.net).
 
 프로그램 안에 웹 브라우저를 넣으면 실행 파일이 매우 커지므로, 이 컴퓨터 안에서만 열리는 작은 웹 서버
 (127.0.0.1, 임의 포트)를 잠시 띄우고 기본 브라우저로 검색 화면을 연다. 사용자가 주소를 고르면 그 결과
@@ -13,7 +13,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Optional
 
-POSTCODE_SCRIPT = "https://t1.daumcdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"
+POSTCODE_SCRIPT = "https://t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js"
 
 PAGE = """<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8">
@@ -49,11 +49,12 @@ PAGE = """<!DOCTYPE html>
         setTimeout(function () {{ window.close(); }}, 1200);
       }});
   }}
-  if (typeof daum === 'undefined') {{
+  var Postcode = (window.kakao && window.kakao.Postcode) || (window.daum && window.daum.Postcode);
+  if (!Postcode) {{
     document.getElementById('wrap').innerHTML = '<div class="done"><h2>주소 검색을 불러오지 못했습니다</h2>' +
       '<p>인터넷 연결을 확인한 뒤 다시 시도해 주세요.</p></div>';
   }} else {{
-    new daum.Postcode({{ oncomplete: send, width: '100%', height: '100%' }})
+    new Postcode({{ oncomplete: send, width: '100%', height: '100%' }})
       .embed(document.getElementById('wrap'), {{ autoClose: false }});
   }}
 </script></body></html>

@@ -14,7 +14,8 @@ class AddressSearchTests(unittest.TestCase):
         srv = AddressSearchServer().start()
         try:
             html = urllib.request.urlopen(srv.url, timeout=5).read().decode("utf-8")
-            self.assertIn("postcode.v2.js", html)
+            self.assertIn("t1.kakaocdn.net/mapjsapi/bundle/postcode/prod/postcode.v2.js", html)
+            self.assertIn("kakao.Postcode", html)
             self.assertIn(srv.token, html)
             body = json.dumps({"zonecode": "06236", "address": "서울 강남구 테헤란로 1 (역삼동)",
                                "roadAddress": "서울 강남구 테헤란로 1"}).encode()
