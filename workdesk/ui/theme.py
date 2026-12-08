@@ -29,17 +29,21 @@ PRIMARY_TINT = "#FCF6F6"
 HOVER = "#F7F3F2"
 DANGER = "#C8685E"                # 미수 (DB7E6A 계열을 글자로 읽히게 조금 진하게)
 DANGER_LIGHT = "#FBEDEA"
-SUCCESS = "#6A756A"               # 발급·입금 (차분한 올리브 그레이)
+SUCCESS = "#6A756A"
+WARN = "#A8726E"                  # 미발급 등 주의 표시 (더스티 로즈를 글자로 읽히게)               # 발급·입금 (차분한 올리브 그레이)
 SUNDAY = "#DB7E6A"
 SATURDAY = "#7774B6"
 
-# 캘린더 항목 종류별 색 (글자색, 배경색)
+# 캘린더 항목 종류별 색 (글자색, 배경색) — 'Cotton Candy' 팔레트(파란색 제외)
+#   회청색 C8CED6 · 연회색 E7E4E2 · 연핑크 F0CFCC · 더스티 로즈 BA8C8A
 KIND_COLORS = {
-    "event": ("#5C6E56", "#D6E1D6"),     # 일정: 세이지
-    "deadline": ("#8F5E53", "#F0D8B8"),  # 신고기한: 살구
-    "task": ("#565D83", "#DBE6EB"),      # 할 일: 라벤더 그레이
-    "task_done": ("#B1A995", "#F5ECDA"), # 완료한 할 일: 크림
+    "event": ("#8A5A58", "#F0CFCC"),     # 일정: 연핑크
+    "deadline": ("#FFFFFF", "#BA8C8A"),  # 신고기한: 더스티 로즈 (가장 눈에 띄게)
+    "task": ("#4D5562", "#C8CED6"),      # 할 일: 회청색
+    "task_done": ("#9A9592", "#E7E4E2"), # 완료한 할 일: 연회색
 }
+# 범례 점 색 (글자색이 흰색인 종류도 보이도록 바탕색 기준)
+KIND_DOT = {"event": "#E3B2AE", "deadline": "#BA8C8A", "task": "#AEB6C2", "task_done": "#D3CFCC"}
 
 
 DEFAULT_FONT_SIZE = 10.0

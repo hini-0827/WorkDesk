@@ -250,7 +250,7 @@ class HomePage(BasePage):
             legend = QHBoxLayout()
             legend.setSpacing(6)
         for text, kind in (("일정", "event"), ("신고기한", "deadline"), ("할 일", "task")):
-            legend.addWidget(_dot(theme.KIND_COLORS[kind][0]))
+            legend.addWidget(_dot(theme.KIND_DOT[kind]))
             legend.addWidget(label(text, "muted"))
             legend.addSpacing(6)
         legend.addSpacing(2)

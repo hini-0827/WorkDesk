@@ -157,7 +157,7 @@ class ReceivablesPage(BasePage):
         self.st_billed = _StatCard("이 달 청구액")
         self.st_paid = _StatCard("입금액", theme.SUCCESS)
         self.st_unpaid = _StatCard("이 달 미수", theme.DANGER)
-        self.st_inv = _StatCard("세금계산서 미발급", theme.KIND_COLORS["deadline"][0])
+        self.st_inv = _StatCard("세금계산서 미발급", theme.WARN)
         for c in (self.st_billed, self.st_paid, self.st_unpaid, self.st_inv):
             stats.addWidget(c, 1)
         lay.addLayout(stats)
@@ -321,7 +321,7 @@ class ReceivablesPage(BasePage):
         cb = CenterCombo([NOT_ISSUED, ISSUED])
         cb.setCurrentIndex(1 if issued else 0)
         cb.setEnabled(bool(amount))
-        color = theme.SUCCESS if issued else theme.KIND_COLORS["deadline"][0]
+        color = theme.SUCCESS if issued else theme.WARN
         cb.set_text_color(color if amount else theme.TEXT_MUTED)
         # 표 칸: 화살표를 숨기고 칸 전체의 가운데에 글자 (누르면 목록이 열림)
         cb.setStyleSheet("QComboBox { padding: 1px 4px; min-height: 0px; }"
