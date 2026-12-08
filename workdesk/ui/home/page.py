@@ -5,7 +5,9 @@ from datetime import date, timedelta
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+from PySide6.QtGui import QFontMetrics
+from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+                               QSizePolicy,
                                QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from ...core import recurrence
@@ -82,6 +84,9 @@ class TaskRow(QFrame):
         if task.done:
             title.setStyleSheet(f"color: {theme.TEXT_MUTED};")
         title.setToolTip(task.memo or "")
+        title.setWordWrap(True)
+        title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        title.setMinimumWidth(80)
         lay.addWidget(title, 1)
         if client_name:
             tag = QLabel(client_name)
@@ -238,7 +243,13 @@ class HomePage(BasePage):
         add_ev.setCursor(Qt.CursorShape.PointingHandCursor)
         add_ev.clicked.connect(lambda: self._add_event(self.cal.selected))
         head.addWidget(add_ev)
+        self.cal_filter = "all"
         if with_task_button:
+            self.cal_filter_seg = Segment(["모두", "일정", "할 일"], "모두")
+            self.cal_filter_seg.setToolTip("캘린더에 표시할 항목: 모두 / 일정만(신고기한 포함) / 할 일만")
+            self.cal_filter_seg.changed.connect(self._set_cal_filter)
+            head.insertWidget(head.indexOf(self.mode_seg), self.cal_filter_seg)
+            head.insertSpacing(head.indexOf(self.mode_seg), 8)
             add_task = QPushButton(" 할 일")
             add_task.setIcon(icons.icon("plus"))
             add_task.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -266,15 +277,7 @@ class HomePage(BasePage):
         head.addWidget(self.todo_title)
         self.todo_count = label("", "count")
         head.addWidget(self.todo_count)
-        head.addSpacing(10)
-        self.scope_seg = Segment(["선택한 날짜", "전체"], "선택한 날짜")
-        self.scope_seg.changed.connect(self._set_scope)
-        head.addWidget(self.scope_seg)
         head.addStretch(1)
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedSize(120, 6)
-        head.addWidget(self.progress)
         self.progress_lb = QLabel("0%")
         self.progress_lb.setStyleSheet(f"color: {theme.PRIMARY}; font-weight: 700;")
         head.addWidget(self.progress_lb)
@@ -282,6 +285,17 @@ class HomePage(BasePage):
         add_b.clicked.connect(self._start_inline_add)
         head.addWidget(add_b)
         card.body.addLayout(head)
+        sub = QHBoxLayout()
+        sub.setSpacing(12)
+        self.scope_seg = Segment(["선택한 날짜", "전체"], "선택한 날짜")
+        self.scope_seg.changed.connect(self._set_scope)
+        sub.addWidget(self.scope_seg)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(6)
+        self.progress.setMinimumWidth(60)
+        sub.addWidget(self.progress, 1, Qt.AlignmentFlag.AlignVCenter)
+        card.body.addLayout(sub)
 
         self.todo_area = QScrollArea()
         self.todo_area.setWidgetResizable(True)
@@ -366,7 +380,8 @@ class HomePage(BasePage):
         s, e = self.cal.range()
         self.period_lb.setText(self._period_text())
         items: dict[date, list[CalItem]] = {}
-        for o in self.ctx.db.event_occurrences(s, e):
+        flt = getattr(self, "cal_filter", "all")
+        for o in (self.ctx.db.event_occurrences(s, e) if flt != "task" else []):
             ev = o.event
             tip = self._event_tooltip(o)
             d = max(o.start, s)
@@ -375,7 +390,7 @@ class HomePage(BasePage):
                 time = ev.time if d == o.start else ""
                 items.setdefault(d, []).append(CalItem(ev.kind or "event", ev.id, text, time, tooltip=tip))
                 d += timedelta(days=1)
-        for t in sorted(self._tasks, key=lambda t: t.done):
+        for t in (sorted(self._tasks, key=lambda t: t.done) if flt != "event" else []):
             d = parse_iso(t.due_date)
             if d and s <= d <= e:
                 cname = self.ctx.client_name(t.client_id)
@@ -501,12 +516,16 @@ class HomePage(BasePage):
         h.setContentsMargins(10, 8, 10, 8)
         h.setSpacing(10)
         w = QLabel(when)
-        w.setFixedWidth(58)
+        bf = theme.sized(QApplication.font(), 0, bold=True)
+        w.setFixedWidth(max(QFontMetrics(bf).horizontalAdvance(x) for x in ("신고기한", "00:00", "종일", when)) + 18)
         w.setAlignment(Qt.AlignmentFlag.AlignCenter)
         w.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 6px; padding: 2px 4px;"
                         f" font-weight: 700;")
         h.addWidget(w)
         t = QLabel(_esc(title))
+        t.setWordWrap(True)
+        t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        t.setMinimumWidth(60)
         h.addWidget(t, 1)
         if sub:
             tag = QLabel(sub)
@@ -525,6 +544,10 @@ class HomePage(BasePage):
 
     def _set_mode(self, text: str) -> None:
         self.cal.set_mode("week" if text == "주" else "month")
+        self._refresh_calendar()
+
+    def _set_cal_filter(self, text: str) -> None:
+        self.cal_filter = {"모두": "all", "일정": "event", "할 일": "task"}[text]
         self._refresh_calendar()
 
     def _set_scope(self, text: str) -> None:

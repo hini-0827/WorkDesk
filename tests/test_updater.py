@@ -70,6 +70,12 @@ class UpdaterTests(unittest.TestCase):
             self.assertEqual(cur.read_bytes(), b"new")
             self.assertIsNone(updater.running_exe())                # 소스 실행 시
 
+    def test_restart_env_reset_flag_in_source(self):
+        # 재시작 시 PyInstaller 임시 폴더를 공유하지 않도록 환경을 초기화하는지 (경고 창 방지)
+        src = (Path(__file__).parent.parent / "workdesk" / "ui" / "update.py").read_text(encoding="utf-8")
+        self.assertIn("PYINSTALLER_RESET_ENVIRONMENT", src)
+        self.assertNotIn("QProcess.startDetached(str(installed)", src)
+
 
 if __name__ == "__main__":
     unittest.main()

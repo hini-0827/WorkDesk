@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from typing import Optional
 
-from PySide6.QtCore import QObject, QProcess, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
                                QPushButton, QVBoxLayout)
@@ -13,6 +13,26 @@ from .. import APP_VERSION
 from ..core import updater
 from ..core.storage import load_config, save_config
 from .widgets import Card, label
+
+
+# PyInstaller 단일 실행 파일이 자기 자신을 다시 실행할 때 부모의 임시 폴더(_MEI…)를 함께 쓰지 않도록,
+# 내부 환경 변수를 지우고 새 프로그램으로 독립 실행한다. (그대로 두면 종료 시
+# "Failed to remove temporary directory" 경고가 뜬다)
+_PYI_ENV_VARS = ("_PYI_APPLICATION_HOME_DIR", "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL",
+                 "_PYI_SPLASH_IPC", "_MEIPASS2", "_PYI_LINUX_PROCESS_NAME")
+
+
+def launch_independent(program: str, args: Optional[list] = None) -> bool:
+    env = QProcessEnvironment.systemEnvironment()
+    for k in _PYI_ENV_VARS:
+        env.remove(k)
+    env.insert("PYINSTALLER_RESET_ENVIRONMENT", "1")
+    p = QProcess()
+    p.setProgram(program)
+    p.setArguments(args or [])
+    p.setProcessEnvironment(env)
+    r = p.startDetached()
+    return bool(r[0] if isinstance(r, tuple) else r)
 
 
 class _CheckWorker(QThread):
@@ -156,7 +176,7 @@ class UpdateDialog(QDialog):
                 "‘아니요’를 누르면 다음에 실행할 때부터 새 버전이 열립니다.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if r == QMessageBox.StandardButton.Yes and win is not None and win.close():
-                QProcess.startDetached(str(installed), [])
+                launch_independent(str(installed))
             return
         QMessageBox.information(win, "다운로드 완료", f"새 버전을 내려받았습니다.\n{path}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
@@ -170,6 +190,8 @@ class UpdateNotifier(QObject):
         self.win = window
         self._worker = _CheckWorker(self)
         self._worker.found.connect(self._on_found)
+        # 종료할 때 확인 작업이 아직 돌고 있으면 끝날 때까지 잠시 기다린다 (임시 폴더 정리 오류 방지)
+        QCoreApplication.instance().aboutToQuit.connect(lambda: self._worker.wait(8000))
 
     def start(self, delay_ms: int = 1500):
         QTimer.singleShot(delay_ms, self._worker.start)

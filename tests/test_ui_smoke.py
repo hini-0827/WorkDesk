@@ -93,6 +93,17 @@ class UiSmokeTest(unittest.TestCase):
         db.save_event(Event(date=today, title="일정관리 일정"))
         schedule.refresh()
         self.assertGreaterEqual(int(schedule.day_count.text().rstrip("건")), 2)   # 미팅 + 일정관리 일정
+        # 캘린더 표시 항목 고르기: 할 일만 / 일정만 / 모두
+        kinds = lambda: {it.kind for lst in schedule.cal.items.values() for it in lst}  # noqa: E731
+        schedule._set_cal_filter("할 일")
+        self.assertEqual(kinds() - {"task"}, set())
+        self.assertIn("task", kinds())
+        schedule._set_cal_filter("일정")
+        self.assertNotIn("task", kinds())
+        self.assertIn("event", kinds())
+        schedule._set_cal_filter("모두")
+        self.assertTrue({"task", "event"} <= kinds())
+        self.assertFalse(hasattr(home, "cal_filter_seg"))            # HOME 캘린더는 그대로
         win.switch_to(0)
         lay = home.todo_list
         self.assertIn("일정관리 탭에서 추가", [lay.itemAt(i).widget().task.title for i in range(lay.count())
