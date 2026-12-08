@@ -80,7 +80,7 @@ class UiSmokeTest(unittest.TestCase):
         home.cal.repaint()
         self.app.processEvents()
 
-        # 일정 관리: 월별 기본, 주간 전환, 일정·할 일 등록이 HOME과 공유됨
+        # 일정관리: 월별 기본, 주간 전환, 일정·할 일 등록이 HOME과 공유됨
         win.switch_to(1)
         self.assertIs(win.stack.currentWidget(), schedule)
         self.assertEqual(schedule.cal.mode, "month")
@@ -258,7 +258,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처", "미수관리"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -289,7 +289,7 @@ class UiSmokeTest(unittest.TestCase):
         clients.apply_view()
         clients.show_list()
 
-        # 미수 관리: 기장료 = 총 청구액, 조정료·입금 표에서 바로 입력, 계산서 드롭다운, 연간 미수
+        # 미수관리: 기장료 = 총 청구액, 조정료·입금 표에서 바로 입력, 계산서 드롭다운, 연간 미수
         from workdesk.ui.receivables import page as RP
         win.switch_to(4)
         self.assertIs(win.stack.currentWidget(), recv)

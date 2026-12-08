@@ -35,10 +35,10 @@ class PageSpec:
 # ── 탭 목록 (위에서부터 표시 순서) ──────────────────────────────
 PAGES: list[PageSpec] = [
     PageSpec("home", "HOME", "home", HomePage),
-    PageSpec("schedule", "일정 관리", "calendar", SchedulePage),
+    PageSpec("schedule", "일정관리", "calendar", SchedulePage),
     PageSpec("tasks", "할 일", "checklist", TasksPage),
     PageSpec("clients", "거래처", "building", ClientsPage),
-    PageSpec("receivables", "미수 관리", "receipt", ReceivablesPage),
+    PageSpec("receivables", "미수관리", "receipt", ReceivablesPage),
     # PageSpec("filing", "신고 관리", "file", FilingPage),   ← 추후 탭 추가 예시
 ]
 

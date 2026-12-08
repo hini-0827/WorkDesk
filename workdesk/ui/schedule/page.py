@@ -1,4 +1,4 @@
-"""일정 관리 탭: 큰 캘린더(월별/주간) + 선택한 날의 일정·할 일.
+"""일정관리 탭: 큰 캘린더(월별/주간) + 선택한 날의 일정·할 일.
 
 HOME 탭과 같은 데이터(일정·할 일)를 쓰므로 어느 탭에서 등록해도 양쪽에 함께 보인다.
 """
@@ -18,7 +18,7 @@ class SchedulePage(HomePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(16)
 
-        root.addWidget(label("일정 관리", "pageTitle"))
+        root.addWidget(label("일정관리", "pageTitle"))
         root.addWidget(label("월별·주간 캘린더에서 날짜를 고르고 일정과 할 일을 등록하세요. "
                              "날짜를 더블클릭하면 바로 일정을 추가합니다.", "sub"))
 
@@ -39,4 +39,4 @@ class SchedulePage(HomePage):
         self.refresh()
 
     def _refresh_header(self) -> None:
-        """일정 관리 탭은 고정 제목만 쓴다."""
+        """일정관리 탭은 고정 제목만 쓴다."""
