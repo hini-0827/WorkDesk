@@ -278,7 +278,7 @@ class UiSmokeTest(unittest.TestCase):
 
         def row_index():
             return next(i for i in range(recv.table.rowCount())
-                        if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id)
+                        if recv.table.item(i, RP.C_NAME).data(Qt.ItemDataRole.UserRole) == saved.id)
 
         recv.table.item(row_index(), RP.C_ADJ).setText("300,000")          # 조정료 입력
         self.app.processEvents()
@@ -297,6 +297,25 @@ class UiSmokeTest(unittest.TestCase):
                          (150000, 300000, 450000, 200000, 250000))
         self.assertEqual(rec.paid_date, f"{recv.month[:4]}-12-05")
         self.assertTrue(rec.invoice_issued and rec.adjust_invoice_issued)
+        # 도구: 체크한 거래처 일괄 처리 (세금계산서 발급 해제 후 다시 일괄 발급, 전액 입금)
+        recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(0)
+        self.app.processEvents()
+        self.assertFalse(next(r for r in recv.rows if r.client.id == saved.id).record.invoice_issued)
+        recv.table.item(row_index(), RP.C_CHECK).setCheckState(Qt.CheckState.Checked)
+        self.assertIn(saved.id, recv._checked)
+        self.assertIn("1곳 체크", recv.tools_btn.text())
+        self.assertEqual(recv._bulk_issue(adjust=False, confirm=False), 1)
+        self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).record.invoice_issued)
+        self.assertEqual(recv._bulk_pay_full(confirm=False), 1)
+        rec = next(r for r in recv.rows if r.client.id == saved.id).record
+        self.assertEqual((rec.paid_amount, rec.unpaid), (450000, 0))
+        rec.paid_amount = 200000
+        db.save_receivable(rec)
+        recv.refresh()
+        self.assertTrue(recv.table.item(row_index(), RP.C_CHECK).checkState() == Qt.CheckState.Checked)  # 체크 유지
+        recv._check_all(False)
+        self.assertEqual(recv._checked, set())
+        self.assertEqual(recv.tools_btn.text().strip(), "도구")
         self.assertEqual(RP.parse_date_input("2026-12-08", 2026), ("2026-12-08", None))
         self.assertEqual(RP.parse_date_input("1208", 2026), ("2026-12-08", None))
         self.assertIsNotNone(RP.parse_date_input("13.40", 2026)[1])

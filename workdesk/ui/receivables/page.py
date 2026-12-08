@@ -6,10 +6,11 @@ from datetime import date
 from typing import Optional
 
 from PySide6.QtCore import QDate, Qt, QTimer
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QAction, QColor
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
+                               QMenu, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ...core import receivables as R
 from ...core.models import Receivable
@@ -21,10 +22,10 @@ from ..widgets import AppContext, BasePage, Card, CenterCombo, Segment, from_qda
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
 # ---- 월별 표 열 ----
-COLS = ["상호명", "대표자", "기장료", "기장료 세금계산서", "조정료", "조정료 세금계산서", "청구 합계", "입금액", "입금일",
+COLS = ["", "상호명", "대표자", "기장료", "기장료 세금계산서", "조정료", "조정료 세금계산서", "청구 합계", "입금액", "입금일",
         "미수액", "누적 미수", "메모"]
-(C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
- C_MEMO) = range(12)
+(C_CHECK, C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
+ C_MEMO) = range(13)
 MONEY_COLS = {C_FEE, C_ADJ, C_TOTAL, C_PAID, C_UNPAID, C_CUM}
 EDITABLE_COLS = {C_ADJ, C_PAID, C_PAIDDATE, C_MEMO}      # 표에서 바로 입력하는 칸
 
@@ -97,6 +98,7 @@ class ReceivablesPage(BasePage):
         self.year = date.today().year
         self.rows: list[R.Row] = []
         self._filling = False
+        self._checked: set[int] = set()     # 체크한 거래처 id
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
@@ -176,15 +178,36 @@ class ReceivablesPage(BasePage):
         self.search.setMaximumWidth(220)
         self.search.textChanged.connect(lambda _t: self._fill())
         head.addWidget(self.search)
-        self.full_btn = QPushButton("선택 행 전액 입금")
-        self.full_btn.clicked.connect(self._pay_full_selected)
-        head.addWidget(self.full_btn)
+        # 도구: 체크한 거래처 일괄 처리
+        self.tools_btn = QToolButton()
+        self.tools_btn.setText("도구 ")
+        self.tools_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.tools_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        tools = QMenu(self.tools_btn)
+        for text, fn in (("체크한 거래처 기장료 세금계산서 발급", lambda: self._bulk_issue(adjust=False)),
+                         ("체크한 거래처 조정료 세금계산서 발급", lambda: self._bulk_issue(adjust=True)),
+                         (None, None),
+                         ("체크한 거래처 전액 입금", lambda: self._bulk_pay_full()),
+                         (None, None),
+                         ("목록 모두 체크", lambda: self._check_all(True)),
+                         ("체크 모두 해제", lambda: self._check_all(False))):
+            if text is None:
+                tools.addSeparator()
+                continue
+            act = QAction(text, tools)
+            act.triggered.connect(fn)
+            tools.addAction(act)
+        self.tools_btn.setMenu(tools)
+        head.addWidget(self.tools_btn)
         card.body.addLayout(head)
         card.body.addWidget(label("  조정료·입금액·입금일·메모 칸은 더블클릭해 바로 입력합니다. 세금계산서는 칸의 목록에서 "
-                                  "발급/미발급을 고릅니다. 다른 칸을 더블클릭하면 상세 입력 창이 열립니다.", "muted"))
+                                  "발급/미발급을 고릅니다. 맨 앞 체크박스로 여러 곳을 체크한 뒤 ‘도구’에서 한 번에 처리합니다.",
+                                  "muted"))
 
         self.table = _table(COLS)
         self.table.horizontalHeader().setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(C_CHECK, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(C_CHECK, 40)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                    | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.table.cellDoubleClicked.connect(self._on_double_click)
@@ -319,9 +342,17 @@ class ReceivablesPage(BasePage):
                 C_FEE: rec.fee, C_ADJ: rec.adjust_amount, C_TOTAL: rec.total, C_PAID: rec.paid_amount,
                 C_UNPAID: rec.unpaid, C_CUM: row.cumulative_unpaid,
                 C_FEE_INV: "", C_ADJ_INV: "", C_PAIDDATE: _short_date(rec.paid_date), C_MEMO: rec.memo,
+                C_CHECK: "",
             }
             for col in range(len(COLS)):
                 v = vals[col]
+                if col == C_CHECK:
+                    ck = QTableWidgetItem()
+                    ck.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable | Qt.ItemFlag.ItemIsSelectable)
+                    ck.setCheckState(Qt.CheckState.Checked if row.client.id in self._checked
+                                     else Qt.CheckState.Unchecked)
+                    t.setItem(i, col, ck)
+                    continue
                 if col in MONEY_COLS:
                     it = _Num(_money(v))
                     it.setData(Qt.ItemDataRole.UserRole, v)
@@ -348,6 +379,7 @@ class ReceivablesPage(BasePage):
         t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
         self._filling = False
         self.count_lb.setText(f"{len(rows)}곳")
+        self._update_tools_label()
         self.empty.setVisible(not rows)
         t.setVisible(bool(rows))
 
@@ -414,6 +446,7 @@ class ReceivablesPage(BasePage):
 
     def _set_month(self, month: str) -> None:
         self.month = month
+        self._checked.clear()
         self.refresh()
 
     def _set_year(self, year: int) -> None:
@@ -455,7 +488,18 @@ class ReceivablesPage(BasePage):
         self._save_later(rec)
 
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
-        if self._filling or it.column() not in EDITABLE_COLS:
+        if self._filling:
+            return
+        if it.column() == C_CHECK:
+            row = self._row_at(it.row())
+            if row is not None:
+                if it.checkState() == Qt.CheckState.Checked:
+                    self._checked.add(row.client.id)
+                else:
+                    self._checked.discard(row.client.id)
+                self._update_tools_label()
+            return
+        if it.column() not in EDITABLE_COLS:
             return
         row = self._row_at(it.row())
         if row is None:
@@ -489,22 +533,75 @@ class ReceivablesPage(BasePage):
         self._save_later(rec)
 
     def _on_double_click(self, table_row: int, col: int) -> None:
-        if col in EDITABLE_COLS or col in (C_FEE_INV, C_ADJ_INV):
+        if col in EDITABLE_COLS or col in (C_FEE_INV, C_ADJ_INV, C_CHECK):
             return
         self._open_row(table_row)
 
-    def _pay_full_selected(self) -> None:
-        sel = self.table.selectionModel().selectedRows()
-        if not sel:
-            QMessageBox.information(self, "미수관리", "전액 입금 처리할 거래처 행을 먼저 선택하세요.")
-            return
-        row = self._row_at(sel[0].row())
-        if row is None or not row.record.total:
-            return
-        row.record.paid_amount = row.record.total
-        row.record.paid_date = date.today().isoformat()
-        self.ctx.db.save_receivable(row.record)
+    # ---------- 도구: 체크한 거래처 일괄 처리 ----------
+    def _update_tools_label(self) -> None:
+        n = len(self._checked & {r.client.id for r in self.rows})
+        self.tools_btn.setText(f"도구 ({n}곳 체크) " if n else "도구 ")
+
+    def _checked_rows(self) -> list:
+        rows = [r for r in self.rows if r.client.id in self._checked]
+        if not rows:
+            QMessageBox.information(self, "미수관리", "먼저 목록 맨 앞 체크박스로 거래처를 체크하세요.")
+        return rows
+
+    def _confirm(self, text: str) -> bool:
+        return QMessageBox.question(self, "미수관리", text) == QMessageBox.StandardButton.Yes
+
+    def _check_all(self, on: bool) -> None:
+        ids = {r.client.id for r in self._visible_rows()}
+        self._checked = (self._checked | ids) if on else (self._checked - ids)
+        self._fill()
+        self._update_tools_label()
+
+    def _bulk_issue(self, adjust: bool, confirm: bool = True) -> int:
+        """체크한 거래처의 기장료(또는 조정료) 세금계산서를 발급으로. 처리 건수."""
+        rows = self._checked_rows()
+        if not rows:
+            return 0
+        what = "조정료" if adjust else "기장료"
+        targets = [r for r in rows if (r.record.adjust_amount if adjust else r.record.fee)
+                   and not (r.record.adjust_invoice_issued if adjust else r.record.invoice_issued)]
+        if not targets:
+            QMessageBox.information(self, "미수관리", f"체크한 거래처 중 {what} 세금계산서를 발급할 곳이 없습니다.\n"
+                                                    f"(이미 발급했거나 {what} 금액이 없음)")
+            return 0
+        if confirm and not self._confirm(f"체크한 {len(targets)}곳의 {what} 세금계산서를 ‘발급’으로 바꿀까요?\n"
+                                         f"발급일은 오늘로 기록됩니다."):
+            return 0
+        today = date.today().isoformat()
+        for r in targets:
+            if adjust:
+                r.record.adjust_invoice_issued, r.record.adjust_invoice_date = True, today
+            else:
+                r.record.invoice_issued, r.record.invoice_date = True, today
+            self.ctx.db.save_receivable(r.record)
+        self.ctx.notify.emit(f"{what} 세금계산서 {len(targets)}건을 발급으로 바꿨습니다.")
         self.refresh()
+        return len(targets)
+
+    def _bulk_pay_full(self, confirm: bool = True) -> int:
+        rows = self._checked_rows()
+        if not rows:
+            return 0
+        targets = [r for r in rows if r.record.unpaid > 0]
+        if not targets:
+            QMessageBox.information(self, "미수관리", "체크한 거래처는 이 달 미수가 없습니다.")
+            return 0
+        total = sum(r.record.unpaid for r in targets)
+        if confirm and not self._confirm(f"체크한 {len(targets)}곳을 전액 입금 처리할까요? (합계 {total:,}원)\n"
+                                         "입금일은 오늘로 기록됩니다."):
+            return 0
+        today = date.today().isoformat()
+        for r in targets:
+            r.record.paid_amount, r.record.paid_date = r.record.total, today
+            self.ctx.db.save_receivable(r.record)
+        self.ctx.notify.emit(f"{len(targets)}곳 전액 입금 처리했습니다.")
+        self.refresh()
+        return len(targets)
 
     def _open_row(self, table_row: int) -> None:
         row = self._row_at(table_row)
