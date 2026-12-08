@@ -168,7 +168,7 @@ class ReceivablesPage(BasePage):
         self.count_lb = label("", "count")
         head.addWidget(self.count_lb)
         head.addSpacing(10)
-        self.view_seg = Segment(["전체", "미수만", "세금계산서 미발급"], "전체")
+        self.view_seg = Segment(["전체", "미수", "세금계산서 미발급"], "전체")
         self.view_seg.changed.connect(lambda _v: self._fill())
         head.addWidget(self.view_seg)
         head.addStretch(1)
@@ -303,7 +303,7 @@ class ReceivablesPage(BasePage):
         q = "".join(self.search.text().split()).casefold()
         out = []
         for r in self.rows:
-            if mode == "미수만" and r.cumulative_unpaid <= 0:
+            if mode == "미수" and r.cumulative_unpaid <= 0:
                 continue
             if mode == "세금계산서 미발급" and not R.not_issued_count(r.record):
                 continue
