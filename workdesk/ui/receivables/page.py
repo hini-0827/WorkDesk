@@ -22,7 +22,7 @@ from ..widgets import AppContext, BasePage, Card, CenterCombo, Segment, from_qda
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
 # ---- 월별 표 열 ----
-COLS = ["", "상호명", "대표자", "기장료", "기장료 세금계산서", "조정료", "조정료 세금계산서", "청구 합계", "입금액", "입금일",
+COLS = ["", "상호명", "대표자", "기장료", "세금계산서", "조정료", "세금계산서", "청구 합계", "입금액", "입금일",
         "미수액", "누적 미수", "메모"]
 (C_CHECK, C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
  C_MEMO) = range(13)
@@ -322,6 +322,8 @@ class ReceivablesPage(BasePage):
         cb.setEnabled(bool(amount))
         color = theme.SUCCESS if issued else theme.KIND_COLORS["deadline"][0]
         cb.set_text_color(color if amount else theme.TEXT_MUTED)
+        cb.setStyleSheet("QComboBox { padding: 1px 6px; min-height: 0px; }")   # 표 칸 높이에 맞게
+        cb.setToolTip(cb.toolTip() + ("  (기장료)" if not adjust else "  (조정료)"))
         cb.setToolTip((f"발급일 {when}" if issued and when else "발급/미발급 선택") if amount else "금액이 없습니다")
         cb.currentIndexChanged.connect(lambda i, cid=row.client.id, a=adjust: self._set_invoice(cid, a, i == 1))
         return cb
@@ -649,9 +651,9 @@ class ReceivableDialog(QDialog):
         self.memo = QPlainTextEdit(r.memo)
         self.memo.setFixedHeight(70)
         form.addRow("기장료(원)", self.fee)
-        form.addRow("기장료 세금계산서", fee_row)
+        form.addRow("세금계산서", fee_row)
         form.addRow("조정료(원)", self.adj)
-        form.addRow("조정료 세금계산서", adj_row)
+        form.addRow("세금계산서", adj_row)
         form.addRow("입금액(원)", prow)
         form.addRow("입금일", self.paid_date)
         form.addRow("메모", self.memo)

@@ -4,10 +4,11 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QFont, QFontMetrics
+from PySide6.QtCore import QDate, QObject, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSizePolicy, QVBoxLayout, QWidget)
+                               QPushButton, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
+                               QVBoxLayout, QWidget)
 
 from ..core.repository import Database
 from . import theme
@@ -87,30 +88,42 @@ class BoldSafeButton(QPushButton):
 
 
 class CenterCombo(QComboBox):
-    """글자가 가운데 정렬되는 선택 상자 (표 안의 발급/미발급 등)."""
+    """글자가 가운데 정렬되는 선택 상자 (표 안의 발급/미발급 등).
+
+    편집칸을 쓰지 않고 현재 값을 직접 가운데에 그린다. (표의 좁은 칸에서도 글자가 사라지지 않게)
+    """
 
     def __init__(self, items: list[str], parent=None):
         super().__init__(parent)
-        self.setEditable(True)
-        le = self.lineEdit()
-        le.setReadOnly(True)
-        le.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        le.setCursor(Qt.CursorShape.PointingHandCursor)
-        le.installEventFilter(self)
         self.addItems(items)
         for i in range(self.count()):
             self.setItemData(i, Qt.AlignmentFlag.AlignCenter, Qt.ItemDataRole.TextAlignmentRole)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self._color = ""
+        self._bold = True
 
     def set_text_color(self, color: str, bold: bool = True) -> None:
-        self.lineEdit().setStyleSheet(f"QLineEdit {{ color: {color}; background: transparent; border: none;"
-                                      f" font-weight: {700 if bold else 400}; }}")
+        self._color, self._bold = color, bold
+        self.update()
 
-    def eventFilter(self, obj, e):
-        if obj is self.lineEdit() and e.type() == QEvent.Type.MouseButtonRelease and self.isEnabled():
-            self.showPopup()
-            return True
-        return super().eventFilter(obj, e)
+    def paintEvent(self, _e):
+        p = QStylePainter(self)
+        opt = QStyleOptionComboBox()
+        self.initStyleOption(opt)
+        text = opt.currentText
+        opt.currentText = ""                      # 기본 글자는 그리지 않고 아래에서 가운데에 직접 그림
+        p.drawComplexControl(QStyle.ComplexControl.CC_ComboBox, opt)
+        f = QFont(self.font())
+        f.setBold(self._bold)
+        p.setFont(f)
+        if not self.isEnabled():
+            p.setPen(QColor("#B7B9C2"))
+        elif self._color:
+            p.setPen(QColor(self._color))
+        arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
+                                            QStyle.SubControl.SC_ComboBoxArrow, self)
+        right = arrow.width() if arrow.width() > 0 else 20
+        p.drawText(self.rect().adjusted(4, 0, -right, 0), Qt.AlignmentFlag.AlignCenter, text)
 
 
 class Card(QFrame):

@@ -287,7 +287,19 @@ class UiSmokeTest(unittest.TestCase):
         recv.table.item(row_index(), RP.C_PAIDDATE).setText("12.5")        # 입금일 입력
         self.app.processEvents()
         inv = recv.table.cellWidget(row_index(), RP.C_FEE_INV)
-        self.assertTrue(inv.lineEdit().alignment() & Qt.AlignmentFlag.AlignHCenter)   # 발급/미발급 가운데 정렬
+        # 발급/미발급 글자가 실제로 그려지는지 (글자를 지웠을 때와 화면이 달라야 함)
+        self.assertFalse(inv.isEditable())
+        inv.resize(110, 30)
+        with_text = inv.grab().toImage()
+        cur = inv.currentIndex()
+        inv.blockSignals(True)
+        saved_text = inv.itemText(cur)
+        inv.setItemText(cur, "")
+        without_text = inv.grab().toImage()
+        inv.setItemText(cur, saved_text)
+        inv.blockSignals(False)
+        self.assertNotEqual(with_text, without_text)
+        self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE_INV).text(), "세금계산서")
         recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 세금계산서 발급
         self.app.processEvents()
         recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 세금계산서 발급
