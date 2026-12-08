@@ -122,6 +122,32 @@ class UiSmokeTest(unittest.TestCase):
         ev_dlg._save()
         self.app.processEvents()
         self.assertFalse(ev_dlg.isVisible())
+
+        # 신고기한 반복 등록: 기간·반복 저장, 주말이면 다음 평일로 표시
+        from datetime import timedelta
+        from PySide6.QtCore import QDate
+        dl = EventDialog(ctx, None, on_date=date(2027, 1, 10), parent=win)
+        dl.show()
+        dl.kind_seg.set_value("신고기한")
+        dl.title.setText("원천세 신고")
+        dl.repeat_cb.setChecked(True)
+        dl.repeat_combo.setCurrentIndex(dl.repeat_combo.findData("monthly"))
+        self.assertIn("다음 평일", dl.hint.text())
+        dl.start_de.setDate(QDate(2027, 1, 10))
+        dl._save()
+        self.app.processEvents()
+        self.assertFalse(dl.isVisible())
+        saved_ev = db.get_event(dl.ev.id)
+        self.assertEqual((saved_ev.kind, saved_ev.repeat, saved_ev.date), ("deadline", "monthly", "2027-01-10"))
+        occ = db.event_occurrences(date(2027, 1, 1), date(2027, 1, 31))
+        self.assertIn(date(2027, 1, 11), [o.start for o in occ if o.event.id == dl.ev.id])
+        period = EventDialog(ctx, None, on_date=date.today(), parent=win)
+        period.title.setText("3일 일정")
+        period.end_de.setDate(QDate(date.today().year, date.today().month, date.today().day).addDays(2))
+        period._save()
+        self.assertEqual(db.get_event(period.ev.id).end_date, (date.today() + timedelta(days=2)).isoformat())
+        schedule.refresh()
+        home.refresh()
         tasks._shift(1)
         tasks._shift(-1)
         win.switch_to(0)                                       # HOME에도 반영

@@ -16,8 +16,8 @@ WEEK_HEAD = ["일", "월", "화", "수", "목", "금", "토"]
 
 @dataclass
 class CalItem:
-    kind: str          # event | task | deadline
-    item_id: int       # deadline 은 0
+    kind: str          # event(일정) | deadline(신고기한) | task(할 일)
+    item_id: int
     text: str
     time: str = ""
     done: bool = False
@@ -264,7 +264,7 @@ class CalendarView(QWidget):
         self.update()
         self.date_selected.emit(d)
         it = self._item_at(pos)
-        if it is not None and it.kind in ("event", "task"):
+        if it is not None and it.kind in ("event", "deadline", "task"):
             self.item_activated.emit(it.kind, it.item_id)
 
     def mouseDoubleClickEvent(self, e):
@@ -275,7 +275,7 @@ class CalendarView(QWidget):
 
     def mouseMoveEvent(self, e):
         it = self._item_at(e.position().toPoint())
-        clickable = it is not None and it.kind in ("event", "task")
+        clickable = it is not None and it.kind in ("event", "deadline", "task")
         self.setCursor(Qt.CursorShape.PointingHandCursor if clickable else Qt.CursorShape.ArrowCursor)
 
     def event(self, e):

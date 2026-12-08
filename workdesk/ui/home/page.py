@@ -1,14 +1,14 @@
 """홈 탭: 상단 캘린더(주/월) + 하단 할 일 카드·선택한 날 일정 카드."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
-from ...core import tax_calendar
+from ...core import recurrence
 from ...core.models import Task
 from .. import icons, theme
 from ..widgets import AppContext, BasePage, Card, ClientPicker, Segment, kr_date, label, parse_iso
@@ -119,7 +119,6 @@ def _esc(s: str) -> str:
 class HomePage(BasePage):
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(ctx, parent)
-        self.show_deadlines = ctx.db.get_setting("show_deadlines", "1") == "1"
         self.scope = "date"
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
@@ -164,20 +163,14 @@ class HomePage(BasePage):
         head.addWidget(today_b)
         head.addStretch(1)
         legend = head
-        if two_rows:   # 좁은 화면: 범례·신고기한은 둘째 줄로
+        if two_rows:   # 좁은 화면: 범례는 둘째 줄로
             legend = QHBoxLayout()
             legend.setSpacing(6)
-        for text, kind in (("일정", "event"), ("할 일", "task"), ("신고기한", "deadline")):
+        for text, kind in (("일정", "event"), ("신고기한", "deadline"), ("할 일", "task")):
             legend.addWidget(_dot(theme.KIND_COLORS[kind][0]))
             legend.addWidget(label(text, "muted"))
             legend.addSpacing(6)
-        self.deadline_cb = QCheckBox("신고기한 표시")
-        self.deadline_cb.setChecked(self.show_deadlines)
-        self.deadline_cb.setToolTip("주요 세무 신고·납부 기본 기한을 표시합니다.\n"
-                                    "주말은 다음 월요일로 반영하며, 공휴일·대체공휴일 및 개별 연장은 반영하지 않습니다.")
-        self.deadline_cb.toggled.connect(self._toggle_deadlines)
-        legend.addWidget(self.deadline_cb)
-        legend.addSpacing(8)
+        legend.addSpacing(2)
         self.range_lb = label("", "count")
         legend.addWidget(self.range_lb)
         legend.addSpacing(8)
@@ -305,7 +298,7 @@ class HomePage(BasePage):
         self.date_lb.setText(f"{today.year}년 {today.month}월 {today.day}일 {WEEKDAY_FULL[today.weekday()]}"
                              f" · {today.isocalendar()[1]}주차")
         db = self.ctx.db
-        today_events = db.list_events(today.isoformat(), today.isoformat())
+        today_events = db.event_occurrences(today, today)
         today_tasks = [t for t in self._tasks if t.due_date == today.isoformat() and not t.done]
         overdue = [t for t in self._tasks if t.due_date and t.due_date < today.isoformat() and not t.done]
         if not today_events and not today_tasks:
@@ -338,19 +331,15 @@ class HomePage(BasePage):
         s, e = self.cal.range()
         self.period_lb.setText(self._period_text())
         items: dict[date, list[CalItem]] = {}
-        if self.show_deadlines:
-            for d, titles in tax_calendar.deadlines_between(s, e).items():
-                for t in titles:
-                    items.setdefault(d, []).append(
-                        CalItem("deadline", 0, t, tooltip=f"{t}\n(기본 기한 · 공휴일 미반영)"))
-        for ev in self.ctx.db.list_events(s.isoformat(), e.isoformat()):
-            d = parse_iso(ev.date)
-            if d:
-                cname = self.ctx.client_name(ev.client_id)
-                tip = (f"{ev.time} " if ev.time else "[종일] ") + ev.title + (f"\n거래처: {cname}" if cname else "")
-                if ev.memo:
-                    tip += "\n" + ev.memo
-                items.setdefault(d, []).append(CalItem("event", ev.id, ev.title, ev.time, tooltip=tip))
+        for o in self.ctx.db.event_occurrences(s, e):
+            ev = o.event
+            tip = self._event_tooltip(o)
+            d = max(o.start, s)
+            while d <= min(o.end, e):
+                text = ev.title if d == o.start else f"↳ {ev.title}"
+                time = ev.time if d == o.start else ""
+                items.setdefault(d, []).append(CalItem(ev.kind or "event", ev.id, text, time, tooltip=tip))
+                d += timedelta(days=1)
         for t in sorted(self._tasks, key=lambda t: t.done):
             d = parse_iso(t.due_date)
             if d and s <= d <= e:
@@ -419,19 +408,44 @@ class HomePage(BasePage):
         return TaskRow(t, self.ctx.client_name(t.client_id), show_due,
                        self._toggle_task, self._edit_task, self._delete_task)
 
+    def _event_tooltip(self, o) -> str:
+        ev = o.event
+        lines = [f"[{recurrence.KINDS.get(ev.kind, '일정')}] {ev.title}"]
+        span = (f"{o.start.month}.{o.start.day} ~ {o.end.month}.{o.end.day}" if o.multi_day
+                else f"{o.start.month}.{o.start.day}")
+        lines.append(span + (f" {ev.time}" if ev.time else " 종일"))
+        if ev.repeat:
+            lines.append(recurrence.REPEATS.get(ev.repeat, "") + " 반복"
+                         + (f" (~{ev.repeat_until})" if ev.repeat_until else ""))
+        if o.shifted:
+            lines.append("기한이 주말이라 다음 평일로 옮겨 표시")
+        cname = self.ctx.client_name(ev.client_id)
+        if cname:
+            lines.append(f"거래처: {cname}")
+        if ev.memo:
+            lines.append(ev.memo)
+        return "\n".join(lines)
+
     def _refresh_day(self) -> None:
         sel = self.cal.selected
         self.day_title.setText(f"{kr_date(sel)} 일정")
         lay = self.day_list
         self._clear(lay)
         n = 0
-        if self.show_deadlines:
-            for t in tax_calendar.deadlines_between(sel, sel).get(sel, []):
-                lay.addWidget(self._day_row("deadline", "신고기한", t, "기본 기한 · 공휴일 미반영", None))
-                n += 1
-        for ev in self.ctx.db.list_events(sel.isoformat(), sel.isoformat()):
-            row = self._day_row("event", ev.time or "종일", ev.title, self.ctx.client_name(ev.client_id),
+        for o in recurrence.on_day(self.ctx.db.event_occurrences(sel, sel), sel):
+            ev = o.event
+            when = ("신고기한" if ev.kind == recurrence.KIND_DEADLINE else (ev.time or "종일"))
+            subs = []
+            if o.multi_day:
+                subs.append(f"{o.start.month}.{o.start.day}~{o.end.month}.{o.end.day}")
+            if ev.repeat:
+                subs.append(recurrence.REPEATS.get(ev.repeat, "") + (" · 주말→평일" if o.shifted else ""))
+            cname = self.ctx.client_name(ev.client_id)
+            if cname:
+                subs.append(cname)
+            row = self._day_row(ev.kind or "event", when, ev.title, "  ·  ".join(subs),
                                 lambda e=ev: self._open_event(e.id))
+            row.setToolTip(self._event_tooltip(o))
             lay.addWidget(row)
             n += 1
         self.day_count.setText(f"{n}건")
@@ -482,12 +496,6 @@ class HomePage(BasePage):
         self.scope = "date" if text == "선택한 날짜" else "all"
         self._refresh_todo()
 
-    def _toggle_deadlines(self, on: bool) -> None:
-        self.show_deadlines = on
-        self.ctx.db.set_setting("show_deadlines", "1" if on else "0")
-        self._refresh_calendar()
-        self._refresh_day()
-
     def _on_date_selected(self, _d) -> None:
         self._refresh_todo()
         self._refresh_day()
@@ -498,7 +506,7 @@ class HomePage(BasePage):
         self._refresh_day()
 
     def _on_item_activated(self, kind: str, item_id: int) -> None:
-        if kind == "event":
+        if kind in ("event", "deadline"):
             self._open_event(item_id)
         elif kind == "task":
             t = next((t for t in self._tasks if t.id == item_id), None)
@@ -506,10 +514,7 @@ class HomePage(BasePage):
                 self._edit_task(t)
 
     def _open_event(self, event_id: int) -> None:
-        s, e = self.cal.range()
-        sel = self.cal.selected
-        lo, hi = min(s, sel).isoformat(), max(e, sel).isoformat()
-        ev = next((x for x in self.ctx.db.list_events(lo, hi) if x.id == event_id), None)
+        ev = self.ctx.db.get_event(event_id)
         if ev is None:
             return
         dlg = EventDialog(self.ctx, ev, parent=self)

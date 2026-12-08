@@ -13,7 +13,6 @@ from ..widgets import AppContext, BasePage, label
 class SchedulePage(HomePage):
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
-        self.show_deadlines = ctx.db.get_setting("show_deadlines", "1") == "1"
         self.scope = "date"
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)

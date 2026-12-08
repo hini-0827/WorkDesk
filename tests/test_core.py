@@ -9,7 +9,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from openpyxl import Workbook, load_workbook  # noqa: E402
 
-from workdesk.core import excel_io, query, tax_calendar, validators as V  # noqa: E402
+from workdesk.core import excel_io, query, recurrence, validators as V  # noqa: E402
 from workdesk.core.models import Client, Event, Task  # noqa: E402
 from workdesk.core.repository import Database, DuplicateError, LockedError  # noqa: E402
 
@@ -348,12 +348,70 @@ class ExcelTests(unittest.TestCase):
         db.close()
 
 
-class TaxCalendarTests(unittest.TestCase):
-    def test_weekend_shift(self):
-        d = tax_calendar.deadlines_between(date(2026, 1, 1), date(2026, 1, 31))
-        # 2026-01-10 은 토요일 → 01-12(월)
-        self.assertIn("원천세 신고·납부", d[date(2026, 1, 12)])
-        self.assertIn("부가세 2기 확정신고", d[date(2026, 1, 26)])  # 1/25 일요일
+class RecurrenceTests(unittest.TestCase):
+    """일정 기간·반복·신고기한 주말 이월."""
+
+    def occ(self, ev, a, b):
+        return [(o.start, o.end, o.shifted) for o in recurrence.occurrences(ev, a, b)]
+
+    def test_multi_day_event(self):
+        ev = Event(id=1, date="2026-12-08", end_date="2026-12-10", title="출장")
+        self.assertEqual(self.occ(ev, date(2026, 12, 9), date(2026, 12, 9)),
+                         [(date(2026, 12, 8), date(2026, 12, 10), False)])
+        self.assertEqual(self.occ(ev, date(2026, 12, 11), date(2026, 12, 31)), [])
+        self.assertEqual(len(recurrence.on_day(recurrence.expand([ev], date(2026, 12, 1), date(2026, 12, 31)),
+                                               date(2026, 12, 10))), 1)
+
+    def test_monthly_deadline_moves_to_next_weekday(self):
+        # 2027-01-10(일), 2027-04-10(토) → 다음 평일 월요일
+        ev = Event(id=1, date="2026-12-10", title="원천세", kind="deadline", repeat="monthly")
+        got = self.occ(ev, date(2026, 12, 1), date(2027, 4, 30))
+        self.assertEqual([g[0] for g in got], [date(2026, 12, 10), date(2027, 1, 11), date(2027, 2, 10),
+                                               date(2027, 3, 10), date(2027, 4, 12)])
+        self.assertEqual([g[2] for g in got], [False, True, False, False, True])
+
+    def test_deadline_period_shifts_only_end(self):
+        # 기간형 신고기한(1~10일): 종료일만 다음 평일로
+        ev = Event(id=1, date="2027-04-01", end_date="2027-04-10", title="신고기간", kind="deadline",
+                   repeat="yearly")
+        self.assertEqual(self.occ(ev, date(2027, 1, 1), date(2027, 12, 31)),
+                         [(date(2027, 4, 1), date(2027, 4, 12), True)])
+
+    def test_plain_event_repeat_is_not_shifted(self):
+        ev = Event(id=1, date="2027-01-10", title="정기 미팅", kind="event", repeat="monthly")
+        self.assertEqual(self.occ(ev, date(2027, 1, 1), date(2027, 1, 31)),
+                         [(date(2027, 1, 10), date(2027, 1, 10), False)])
+
+    def test_repeat_until_and_month_end(self):
+        ev = Event(id=1, date="2027-01-31", title="말일", repeat="monthly", repeat_until="2027-04-15")
+        got = [g[0] for g in self.occ(ev, date(2027, 1, 1), date(2027, 12, 31))]
+        self.assertEqual(got, [date(2027, 1, 31), date(2027, 2, 28), date(2027, 3, 31)])
+        wk = Event(id=2, date="2027-01-04", title="주간회의", repeat="weekly", repeat_until="2027-01-25")
+        self.assertEqual(len(self.occ(wk, date(2027, 1, 1), date(2027, 12, 31))), 4)
+
+    def test_repository_expands_and_migrates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "old.db")
+            conn = sqlite3.connect(path)
+            conn.executescript("""
+                CREATE TABLE events (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL,
+                  time TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, client_id INTEGER,
+                  memo TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+                INSERT INTO events(date, title, created_at, updated_at) VALUES('2026-12-08','예전 일정','t','t');
+            """)
+            conn.commit()
+            conn.close()
+            db = Database(path)   # 이전 버전 데이터 파일: 새 열 추가, 기존 일정 유지
+            try:
+                old = db.event_occurrences(date(2026, 12, 1), date(2026, 12, 31))
+                self.assertEqual([(o.event.title, o.event.kind) for o in old], [("예전 일정", "event")])
+                db.save_event(Event(date="2026-11-10", title="원천세", kind="deadline", repeat="monthly"))
+                occ = db.event_occurrences(date(2027, 1, 1), date(2027, 1, 31))
+                self.assertEqual([(o.event.title, o.start) for o in occ], [("원천세", date(2027, 1, 11))])
+                e = db.get_event(occ[0].event.id)
+                self.assertEqual((e.kind, e.repeat), ("deadline", "monthly"))
+            finally:
+                db.close()
 
 
 if __name__ == "__main__":

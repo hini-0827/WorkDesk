@@ -34,11 +34,15 @@ class Client:
 @dataclass
 class Event:
     id: Optional[int] = None
-    date: str = ""              # YYYY-MM-DD
+    date: str = ""              # 시작일 YYYY-MM-DD
     time: str = ""              # HH:MM 또는 "" (종일)
     title: str = ""
     client_id: Optional[int] = None
     memo: str = ""
+    end_date: str = ""          # 종료일 ("" 이면 시작일과 같음)
+    kind: str = "event"         # event(일정) | deadline(신고기한)
+    repeat: str = ""            # "" | weekly | monthly | yearly
+    repeat_until: str = ""      # 반복 종료일 ("" 이면 계속)
 
 
 @dataclass

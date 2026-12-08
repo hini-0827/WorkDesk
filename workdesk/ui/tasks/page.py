@@ -17,7 +17,6 @@ from ..widgets import AppContext, BasePage, Card, from_qdate, kr_date, label, to
 class TasksPage(HomePage):
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
-        self.show_deadlines = False
         self.scope = "date"
         # 날짜 선택 상태만 쓰는 보이지 않는 캘린더 (HOME과 같은 할 일 로직 재사용)
         self.cal = CalendarView(self)

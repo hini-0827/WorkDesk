@@ -9,13 +9,13 @@ from __future__ import annotations
 import base64
 import json
 import sqlite3
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
-from . import crypto
+from . import crypto, recurrence
 from .models import Client, Event, Task
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -53,7 +53,11 @@ CREATE TABLE IF NOT EXISTS events (
     client_id  INTEGER REFERENCES clients(id) ON DELETE SET NULL,
     memo       TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    end_date   TEXT NOT NULL DEFAULT '',
+    kind       TEXT NOT NULL DEFAULT 'event',
+    repeat     TEXT NOT NULL DEFAULT '',
+    repeat_until TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_events_date ON events(date);
 
@@ -107,6 +111,11 @@ class Database:
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(clients)")}
         if "bookkeeping_fee" not in cols:
             self.conn.execute("ALTER TABLE clients ADD COLUMN bookkeeping_fee INTEGER")
+        ecols = {r["name"] for r in self.conn.execute("PRAGMA table_info(events)")}
+        for col, ddl in (("end_date", "TEXT NOT NULL DEFAULT ''"), ("kind", "TEXT NOT NULL DEFAULT 'event'"),
+                         ("repeat", "TEXT NOT NULL DEFAULT ''"), ("repeat_until", "TEXT NOT NULL DEFAULT ''")):
+            if col not in ecols:
+                self.conn.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
         self._set_meta("schema_version", str(SCHEMA_VERSION))
 
     # ---------------- meta / 비밀번호 ----------------
@@ -284,27 +293,43 @@ class Database:
     @staticmethod
     def _row_to_event(r) -> Event:
         return Event(id=r["id"], date=r["date"], time=r["time"], title=r["title"],
-                     client_id=r["client_id"], memo=r["memo"])
+                     client_id=r["client_id"], memo=r["memo"], end_date=r["end_date"], kind=r["kind"],
+                     repeat=r["repeat"], repeat_until=r["repeat_until"])
 
     def list_events(self, start: str, end: str) -> list[Event]:
-        """start <= date <= end (YYYY-MM-DD)"""
+        """기간(start~end, YYYY-MM-DD)과 겹칠 수 있는 일정 원본 목록 (반복 일정 포함, 펼치지 않음)."""
+        margin = (date.fromisoformat(start) - timedelta(days=7)).isoformat()  # 주말 이월 여유
         rows = self.conn.execute(
-            "SELECT * FROM events WHERE date BETWEEN ? AND ? ORDER BY date, time = '' DESC, time, id",
-            (start, end)).fetchall()
+            "SELECT * FROM events WHERE date <= ? AND ("
+            " (repeat = '' AND (CASE WHEN end_date = '' THEN date ELSE end_date END) >= ?)"
+            " OR (repeat != '' AND (repeat_until = '' OR repeat_until >= ?)))"
+            " ORDER BY date, time = '' DESC, time, id", (end, margin, margin)).fetchall()
         return [self._row_to_event(r) for r in rows]
+
+    def event_occurrences(self, start: date, end: date) -> list:
+        """기간 안의 일정 발생(반복 펼침, 신고기한 주말 이월 적용) 목록."""
+        return recurrence.expand(self.list_events(start.isoformat(), end.isoformat()), start, end)
+
+    def get_event(self, event_id: int) -> Optional[Event]:
+        r = self.conn.execute("SELECT * FROM events WHERE id=?", (event_id,)).fetchone()
+        return self._row_to_event(r) if r else None
 
     def save_event(self, e: Event) -> int:
         now = _now()
         with self.conn:
             if e.id is None:
                 cur = self.conn.execute(
-                    "INSERT INTO events(date, time, title, client_id, memo, created_at, updated_at)"
-                    " VALUES(?,?,?,?,?,?,?)", (e.date, e.time, e.title, e.client_id, e.memo, now, now))
+                    "INSERT INTO events(date, time, title, client_id, memo, created_at, updated_at,"
+                    " end_date, kind, repeat, repeat_until) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (e.date, e.time, e.title, e.client_id, e.memo, now, now,
+                     e.end_date, e.kind, e.repeat, e.repeat_until))
                 e.id = int(cur.lastrowid)
             else:
                 self.conn.execute(
-                    "UPDATE events SET date=?, time=?, title=?, client_id=?, memo=?, updated_at=? WHERE id=?",
-                    (e.date, e.time, e.title, e.client_id, e.memo, now, e.id))
+                    "UPDATE events SET date=?, time=?, title=?, client_id=?, memo=?, updated_at=?,"
+                    " end_date=?, kind=?, repeat=?, repeat_until=? WHERE id=?",
+                    (e.date, e.time, e.title, e.client_id, e.memo, now,
+                     e.end_date, e.kind, e.repeat, e.repeat_until, e.id))
         return e.id
 
     def delete_event(self, event_id: int) -> None:
