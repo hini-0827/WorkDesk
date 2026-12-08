@@ -64,7 +64,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db.path))
         win.show()
         self.app.processEvents()
-        home, schedule, clients = win.pages
+        home, schedule, tasks, clients = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -96,8 +96,40 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn("일정관리 탭에서 추가", [w.task.title for w in home.todo_wrap.findChildren(
             __import__("workdesk.ui.home.page", fromlist=["TaskRow"]).TaskRow)])
 
-        # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
+        # 할 일 탭: 추가 → HOME에 반영, 수정 창 저장 시 창이 닫혀야 함 (v1.1.2 오류 재현)
+        from PySide6.QtWidgets import QDialog
         win.switch_to(2)
+        self.assertIs(win.stack.currentWidget(), tasks)
+        tasks._go_today()
+        tasks.quick.setText("할일탭에서 추가")
+        tasks._quick_add()
+        added = next(t for t in db.list_tasks() if t.title == "할일탭에서 추가")
+        self.assertEqual(added.due_date, today)
+        edit = TaskDialog(ctx, added, parent=win)
+        edit.show()
+        edit.title.setText("할일탭에서 추가(수정)")
+        edit.done_cb.setChecked(True)
+        edit._save()
+        self.app.processEvents()
+        self.assertEqual(edit.result(), QDialog.DialogCode.Accepted)
+        self.assertFalse(edit.isVisible())                     # 창이 닫힘
+        got = next(t for t in db.list_tasks() if t.id == added.id)
+        self.assertEqual((got.title, got.done), ("할일탭에서 추가(수정)", True))
+        ev_dlg = EventDialog(ctx, None, on_date=date.today(), parent=win)
+        ev_dlg.show()
+        ev_dlg.title.setText("새 일정")
+        ev_dlg._save()
+        self.app.processEvents()
+        self.assertFalse(ev_dlg.isVisible())
+        tasks._shift(1)
+        tasks._shift(-1)
+        win.switch_to(0)                                       # HOME에도 반영
+        titles = [w.task.title for w in home.todo_wrap.findChildren(
+            __import__("workdesk.ui.home.page", fromlist=["TaskRow"]).TaskRow) if not w.isHidden()]
+        self.assertIn("할일탭에서 추가(수정)", titles)
+
+        # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
+        win.switch_to(3)
         clients.new_client()
         f = clients.form
         f.code.setText("A100")
@@ -121,7 +153,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")
         self.assertEqual(saved.bookkeeping_fee, 150000)
         self.assertIn(saved.id, clients.sidebar._items)
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "거래처"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림

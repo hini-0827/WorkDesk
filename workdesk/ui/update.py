@@ -159,7 +159,7 @@ class UpdateNotifier(QObject):
 
     def __init__(self, window):
         super().__init__(window)
-        self.window = window
+        self.win = window
         self._worker = _CheckWorker(self)
         self._worker.found.connect(self._on_found)
 
@@ -169,4 +169,4 @@ class UpdateNotifier(QObject):
     def _on_found(self, info: updater.ReleaseInfo):
         if load_config().get("skip_version") == info.version:
             return
-        UpdateDialog(info, self.window).exec()
+        UpdateDialog(info, self.win).exec()

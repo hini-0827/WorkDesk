@@ -52,7 +52,7 @@ class ExcelUploadDialog(QDialog):
     def __init__(self, db: Database, result: excel_io.UploadResult, parent=None):
         super().__init__(parent)
         self.db = db
-        self.result = result
+        self.upload = result
         self.registered = False
         self.setWindowTitle("엑셀 일괄 업로드")
         self.resize(1180, 680)
@@ -108,7 +108,7 @@ class ExcelUploadDialog(QDialog):
         self._fill()
 
     def _fill(self) -> None:
-        res = self.result
+        res = self.upload
         self.file_lb.setText(os.path.basename(res.file_path))
         n_ok, n_err = len(res.ok_rows), len(res.error_rows)
         self.summary.setText(f"총 {len(res.rows)}행 &nbsp; <span style='color:{theme.SUCCESS}'>정상 {n_ok}</span>"
@@ -141,47 +141,47 @@ class ExcelUploadDialog(QDialog):
 
     def _apply_visibility(self) -> None:
         only = self.only_err.isChecked()
-        for r, row in enumerate(self.result.rows):
+        for r, row in enumerate(self.upload.rows):
             self.table.setRowHidden(r, only and row.ok)
 
     def _export_errors(self) -> None:
-        base = os.path.splitext(self.result.file_path)[0] + "_오류행.xlsx"
+        base = os.path.splitext(self.upload.file_path)[0] + "_오류행.xlsx"
         path, _ = QFileDialog.getSaveFileName(self, "오류 행 저장", base, "Excel 파일 (*.xlsx)")
         if not path:
             return
         try:
-            excel_io.write_error_rows(path, self.result.error_rows)
+            excel_io.write_error_rows(path, self.upload.error_rows)
         except OSError as e:
             QMessageBox.warning(self, "저장 실패", str(e))
             return
-        QMessageBox.information(self, "저장 완료", f"오류 행 {len(self.result.error_rows)}건을 저장했습니다.\n{path}\n\n"
+        QMessageBox.information(self, "저장 완료", f"오류 행 {len(self.upload.error_rows)}건을 저장했습니다.\n{path}\n\n"
                                                    "마지막 ‘오류사유’ 열을 참고해 고친 뒤 다시 업로드하세요.")
 
     def _reload(self) -> None:
         res = pick_and_parse(self, self.db)
         if res is not None:
-            self.result = res
+            self.upload = res
             self.only_err.setChecked(False)
             self._fill()
 
     def _register(self) -> None:
-        ok_rows = self.result.ok_rows
+        ok_rows = self.upload.ok_rows
         if QMessageBox.question(self, "등록 확인", f"정상 {len(ok_rows)}건을 등록할까요?\n"
-                                                  f"(오류 {len(self.result.error_rows)}건은 등록되지 않습니다)"
+                                                  f"(오류 {len(self.upload.error_rows)}건은 등록되지 않습니다)"
                                 ) != QMessageBox.StandardButton.Yes:
             return
         success, failed = self.db.add_clients_bulk((r.row_no, r.client) for r in ok_rows)
-        fail_total = len(self.result.error_rows) + len(failed)
+        fail_total = len(self.upload.error_rows) + len(failed)
         self.registered = success > 0
         msg = f"업로드를 마쳤습니다.\n\n성공 {success}건   ·   실패 {fail_total}건"
         if failed:
             msg += "\n\n등록 중 실패한 행:\n" + "\n".join(f"  {n}행: {why}" for n, why in failed[:20])
-        if self.result.error_rows:
-            msg += f"\n\n검증 오류로 제외된 행 {len(self.result.error_rows)}건은 ‘오류 행 엑셀로 저장’ 후 수정해 다시 올릴 수 있습니다."
+        if self.upload.error_rows:
+            msg += f"\n\n검증 오류로 제외된 행 {len(self.upload.error_rows)}건은 ‘오류 행 엑셀로 저장’ 후 수정해 다시 올릴 수 있습니다."
         QMessageBox.information(self, "업로드 결과", msg)
-        if self.result.error_rows:
+        if self.upload.error_rows:
             # 오류 행 내보내기를 할 수 있도록 창을 유지하고, 등록한 행은 목록에서 뺀다
-            self.result = excel_io.UploadResult(rows=self.result.error_rows, file_path=self.result.file_path)
+            self.upload = excel_io.UploadResult(rows=self.upload.error_rows, file_path=self.upload.file_path)
             self._fill()
         else:
             self.accept()
