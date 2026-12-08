@@ -5,7 +5,7 @@ from typing import Optional
 
 from PySide6.QtCore import QRect, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QStyle, QStyledItemDelegate, QTreeWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QLabel, QStyle, QStyledItemDelegate, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
 from ...core import constants as C
@@ -20,6 +20,10 @@ INFO_ROLE = Qt.ItemDataRole.UserRole + 1
 EXPANDED_ROLE = Qt.ItemDataRole.UserRole + 2
 
 PUBLIC_TAG_COLORS = ("#6B4FA0", "#F1ECF8")
+# 원천세 신고유형이 '미설정'인 거래처 배경색 (바로 구분되도록)
+WHT_UNSET_BG = "#FFF1DC"
+WHT_UNSET_HOVER = "#FCE5C2"
+WHT_UNSET_MARK = "#E39B2F"
 STATUS_TAG_COLORS = {
     "신고대리": ("#2F5E9E", "#EAF1FB"),
     "폐업": ("#7A7C88", "#EFEFF3"),
@@ -70,6 +74,10 @@ class ClientDelegate(QStyledItemDelegate):
             p.drawRoundedRect(box, 10, 10)
             p.setBrush(QColor(theme.PRIMARY))
             p.drawRoundedRect(QRect(box.left(), box.top() + 10, 3, box.height() - 20), 1.5, 1.5)
+        elif info.get("wht_unset"):
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(WHT_UNSET_HOVER if hover else WHT_UNSET_BG))
+            p.drawRoundedRect(box, 10, 10)
         elif hover:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(theme.HOVER))
@@ -142,6 +150,11 @@ class ClientSidebar(QFrame):
         self.sub.setContentsMargins(20, 0, 20, 4)
         lay.addWidget(self.title)
         lay.addWidget(self.sub)
+        self.legend = QLabel()
+        self.legend.setTextFormat(Qt.TextFormat.RichText)
+        self.legend.setContentsMargins(20, 0, 20, 4)
+        self.legend.setProperty("role", "muted")
+        lay.addWidget(self.legend)
 
         self.tree = QTreeWidget()
         self.tree.setObjectName("ClientTree")
@@ -192,8 +205,12 @@ class ClientSidebar(QFrame):
                     it.setData(0, ID_ROLE, c.id)
                     it.setData(0, INFO_ROLE, {"name": c.name, "rep": c.rep_name,
                                               "biz": format_biz_no(c.biz_no), "status": c.status,
-                                              "public": c.client_type == "공익법인", "cluster": pos})
-                    it.setToolTip(0, f"{c.name}\n대표자 {c.rep_name}\n{format_biz_no(c.biz_no)}\n코드 {c.code}")
+                                              "public": c.client_type == "공익법인", "cluster": pos,
+                                              "wht_unset": c.wht_type == C.DEFAULT_WHT})
+                    tip = f"{c.name}\n대표자 {c.rep_name}\n{format_biz_no(c.biz_no)}\n코드 {c.code}"
+                    if c.wht_type == C.DEFAULT_WHT:
+                        tip += "\n원천세 신고유형: 미설정"
+                    it.setToolTip(0, tip)
                     head.addChild(it)
                     self._items[c.id] = it
             expanded = t not in self._collapsed
@@ -201,6 +218,10 @@ class ClientSidebar(QFrame):
             head.setData(0, EXPANDED_ROLE, expanded)
         shown = len(clients)
         self.sub.setText(f"전체 {total}곳" if shown == total else f"검색·필터 결과 {shown}곳 / 전체 {total}곳")
+        unset = sum(1 for c in clients if c.wht_type == C.DEFAULT_WHT)
+        self.legend.setText(f'<span style="background:{WHT_UNSET_BG}; color:{WHT_UNSET_MARK}">&nbsp;■&nbsp;</span>'
+                            f' 원천세 미설정 {unset}곳')
+        self.legend.setVisible(unset > 0)
         self.tree.verticalScrollBar().setValue(scroll)
         self._select(selected_id)
         self._updating = False

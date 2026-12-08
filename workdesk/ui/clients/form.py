@@ -226,7 +226,7 @@ class ClientForm(QWidget):
     # ================= 불러오기 =================
     def load_new(self) -> None:
         self.client_id = None
-        self.title.setText("신규 거래처 등록")
+        self.title.setText("거래처 등록")
         self.subtitle.setText("필수 항목(*)을 입력한 뒤 저장하세요.")
         for w in (self.code, self.biz_no, self.name, self.address, self.rep_name, self.corp_reg_no, self.fee):
             w.setText("")

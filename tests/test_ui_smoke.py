@@ -163,6 +163,7 @@ class UiSmokeTest(unittest.TestCase):
         win.switch_to(3)
         clients.new_client()
         f = clients.form
+        self.assertEqual(f.title.text(), "거래처 등록")
         f.code.setText("A100")
         f.biz_no.setText(biz("123456789"))
         f.name.setText("테스트상사")
@@ -184,6 +185,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(db.get_rrn(saved.id), "9001011234567")
         self.assertEqual(saved.bookkeeping_fee, 150000)
         self.assertIn(saved.id, clients.sidebar._items)
+        from workdesk.ui.clients.sidebar import INFO_ROLE
+        self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
         self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
