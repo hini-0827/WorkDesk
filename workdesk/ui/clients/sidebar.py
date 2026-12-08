@@ -1,4 +1,4 @@
-"""거래처 사이드바: 법인/개인/공익법인 그룹, 회사명 강조 + 대표자명·사업자번호 보조 표시."""
+"""거래처 사이드바: 법인(공익법인 포함)/개인 그룹, 회사명 강조 + 아래 줄에 대표자명 · 사업자번호."""
 from __future__ import annotations
 
 from typing import Optional
@@ -32,11 +32,16 @@ STATUS_TAG_COLORS = {
 
 
 class ClientDelegate(QStyledItemDelegate):
-    CHILD_H = 68
+    CHILD_H = 50   # 최소 높이
     HEADER_H = 38
 
     def sizeHint(self, option, index):
-        return QSize(option.rect.width(), self.CHILD_H if index.parent().isValid() else self.HEADER_H)
+        if not index.parent().isValid():
+            return QSize(option.rect.width(), self.HEADER_H)
+        # 회사명 한 줄 + (대표자명 · 사업자번호) 한 줄, 글자 크기 설정에 맞춰 높이 계산
+        name_h = QFontMetrics(theme.sized(option.font, 2, bold=True)).height()
+        sub_h = QFontMetrics(theme.sized(option.font, -1)).height()
+        return QSize(option.rect.width(), max(self.CHILD_H, 8 + name_h + 2 + sub_h + 10))
 
     def paint(self, p: QPainter, option, index):
         p.save()
@@ -125,12 +130,16 @@ class ClientDelegate(QStyledItemDelegate):
         sfm = QFontMetrics(sub_font)
         p.setFont(sub_font)
         y2 = r.top() + 10 + fm.height()
+        # 둘째 줄: 대표자명 · 사업자번호 (사업자번호는 항상 다 보이게, 대표자명이 길면 줄임)
+        biz = info.get("biz", "")
+        biz_text = f"  ·  {biz}" if biz else ""
+        biz_w = sfm.horizontalAdvance(biz_text)
+        rep_text = sfm.elidedText(info.get("rep", ""), Qt.TextElideMode.ElideRight, max(w - biz_w, 20))
+        rep_w = sfm.horizontalAdvance(rep_text)
         p.setPen(QColor(theme.TEXT_SUB))
-        p.drawText(QRect(x, y2, w, sfm.height()), Qt.AlignmentFlag.AlignLeft,
-                   sfm.elidedText(info.get("rep", ""), Qt.TextElideMode.ElideRight, w))
+        p.drawText(QRect(x, y2, rep_w + 2, sfm.height()), Qt.AlignmentFlag.AlignLeft, rep_text)
         p.setPen(QColor(theme.TEXT_MUTED))
-        p.drawText(QRect(x, y2 + sfm.height() + 1, w, sfm.height()), Qt.AlignmentFlag.AlignLeft,
-                   info.get("biz", ""))
+        p.drawText(QRect(x + rep_w, y2, w - rep_w, sfm.height()), Qt.AlignmentFlag.AlignLeft, biz_text)
 
 
 class ClientSidebar(QFrame):
