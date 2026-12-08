@@ -77,7 +77,9 @@ class RepositoryTests(unittest.TestCase):
         V.validate_client(c)
         cid = self.db.add_client(c)
         self.db.close()
-        raw = sqlite3.connect(self.path).execute("SELECT rrn_enc FROM clients").fetchone()[0]
+        raw_conn = sqlite3.connect(self.path)
+        raw = raw_conn.execute("SELECT rrn_enc FROM clients").fetchone()[0]
+        raw_conn.close()  # Windows는 열린 파일을 지울 수 없으므로 반드시 닫는다
         self.assertNotIn("900101", raw)
         with open(self.path, "rb") as f:
             self.assertNotIn(b"9001011234567", f.read())
