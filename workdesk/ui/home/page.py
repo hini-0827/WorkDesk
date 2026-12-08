@@ -333,7 +333,7 @@ class HomePage(BasePage):
         card = Card(margins=(20, 16, 20, 12), spacing=10)
         head = QHBoxLayout()
         head.setSpacing(10)
-        head.addWidget(_icon_badge("calendar", "#2F5E9E", "#EAF1FB"))
+        head.addWidget(_icon_badge("calendar", *theme.KIND_COLORS["event"]))
         self.day_title = label("", "cardTitle")
         head.addWidget(self.day_title)
         self.day_count = label("", "count")

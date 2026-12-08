@@ -25,15 +25,15 @@ PRIMARY_TINT = "#FDF6F9"
 HOVER = "#F4F1F8"
 DANGER = "#D0707A"
 DANGER_LIGHT = "#FCEEF0"
-SUCCESS = "#4F9E7A"
+SUCCESS = "#857E93"               # 완료·발급·입금 표시 (차분한 회보라)
 SUNDAY = "#D77A84"
-SATURDAY = "#6C8FC4"
+SATURDAY = "#8E86B0"              # 토요일 (연보라)
 
-# 캘린더 항목 종류별 색 (글자색, 배경색) — 파스텔
+# 캘린더 항목 종류별 색 (글자색, 배경색) — 파랑·초록 대신 파스텔 라벤더·연회색
 KIND_COLORS = {
-    "event": ("#4A72A8", "#E6EFFB"),
-    "task": ("#3F8A64", "#E4F4EB"),
-    "task_done": ("#A49FB0", "#F2F0F5"),
+    "event": ("#6B5B95", "#EFEBF8"),     # 일정: 파스텔 라벤더
+    "task": ("#5E5A68", "#F0EFF3"),      # 할 일: 옅은 회색
+    "task_done": ("#ABA7B5", "#F6F5F8"),
     "deadline": ("#B0743A", "#FDEEDD"),
 }
 
