@@ -47,11 +47,11 @@ class ReceivableTests(unittest.TestCase):
         self.assertEqual(R.GROUP_NAMES, ["기장", "신고대리", "폐업/이관"])
         # 기장: 상태가 기장인 곳만 (기장료 없는 곳은 청구 기록이 없으면 안 보임)
         self.assertEqual([r.client.name for r in R.build_month(self.db, "2026-12", "기장")], ["가나상사", "다라상회"])
-        # 신고대리: 청구 기록이 없어도 상태가 신고대리면 모두 보임 (금액 0)
-        rows = R.build_month(self.db, "2026-12", "신고대리")
-        self.assertEqual([(r.client.name, r.record.total, r.saved) for r in rows], [("신고대리업체", 0, False)])
+        # 신고대리: 청구 기록이 없으면 월 청구 목록에는 안 나옴 (내역은 직접 추가)
+        self.assertEqual(R.build_month(self.db, "2026-12", "신고대리"), [])
         self.assertEqual(R.create_month(self.db, "2026-12", "신고대리"), 0)
-        rec = rows[0].record
+        from workdesk.core.models import Receivable as _Rv
+        rec = _Rv(client_id=self.c, month="2026-12")
         rec.supply = 330000
         self.db.save_receivable(rec)
         self.assertEqual(R.find_row(R.build_month(self.db, "2026-12", "신고대리"), self.c).record.unpaid, 330000)
@@ -106,6 +106,46 @@ class ReceivableTests(unittest.TestCase):
         ga = next(r for r in inv if r[1] == "가나상사")
         self.assertEqual(ga[2 + 11], "일부")                     # 12월: 기장료만 발급
         self.assertEqual(ga[16], 50000)
+
+    def test_agency_entries(self):
+        from workdesk.core.models import AgencyFee, Receivable
+        # 직접 추가: 거래처 목록에 없는 상호도 가능, 같은 거래처 같은 달 여러 건도 가능
+        a1 = AgencyFee(month="2026-11", client_id=self.c, name="신고대리업체", rep_name="대표", fee=300000)
+        a2 = AgencyFee(month="2026-12", name="목록에없는상회", rep_name="김", fee=100000, paid_amount=40000,
+                       paid_date="2026-12-10", invoice_issued=True, invoice_date="2026-12-01", memo="종소세")
+        a3 = AgencyFee(month="2026-12", client_id=self.c, name="신고대리업체", rep_name="대표", fee=50000)
+        for a in (a1, a2, a3):
+            self.db.save_agency_fee(a)
+        self.assertIsNotNone(a2.id)
+        rows, s = R.build_agency_month(self.db, "2026-12")
+        self.assertEqual([r.name for r in rows], ["목록에없는상회", "신고대리업체"])
+        self.assertEqual((rows[0].invoice, rows[0].unpaid, rows[1].invoice), ("발급", 60000, "미발급"))
+        self.assertEqual((s.billed, s.paid, s.unpaid, s.cumulative_unpaid, s.not_issued),
+                         (150000, 40000, 110000, 410000, 1))
+        # 수정·삭제
+        a2.paid_amount = 100000
+        self.db.save_agency_fee(a2)
+        self.assertEqual(R.build_agency_month(self.db, "2026-12")[1].unpaid, 50000)
+        # 상태가 신고대리인 거래처의 예전 방식 기록도 함께
+        self.db.save_receivable(Receivable(client_id=self.c, month="2026-12", supply=70000, adjust_amount=30000,
+                                           invoice_issued=True))
+        rows, s = R.build_agency_month(self.db, "2026-12")
+        self.assertEqual(rows[0].legacy.client.id, self.c)
+        self.assertEqual((rows[0].fee, rows[0].invoice, rows[0].unpaid), (100000, "일부", 100000))
+        # 기장 페이지에는 안 나옴
+        self.assertIsNone(R.find_row(R.build_month(self.db, "2026-12", "기장"), self.c))
+        # 연간: 거래처와 연결된 건은 한 줄로, 상호만 있는 건 상호별로
+        yrows, ys = R.build_year(self.db, 2026, "신고대리")
+        self.assertEqual(sorted(y.client.name for y in yrows), ["목록에없는상회", "신고대리업체"])
+        sd = next(y for y in yrows if y.client.name == "신고대리업체")
+        self.assertEqual((sd.monthly_unpaid[10], sd.monthly_unpaid[11], sd.billed), (300000, 150000, 450000))
+        irows, si = R.build_year_invoices(self.db, 2026, "신고대리")
+        self.assertEqual((si.billed, si.issued), (550000, 170000))
+        self.db.delete_agency_fee(a1.id)
+        self.assertEqual(len(self.db.list_agency_fees()), 2)
+        self.assertEqual(R.find_client_by_name(self.db.list_clients(), " 신고 대리업체").id, self.c)
+        # 기장 페이지 연간은 신고대리 내역을 포함하지 않음
+        self.assertEqual(R.build_year(self.db, 2026, "기장")[1].billed, 0)
 
     def test_adjustment_fee_and_separate_invoice(self):
         R.create_month(self.db, "2026-12")

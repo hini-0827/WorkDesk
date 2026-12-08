@@ -5,6 +5,8 @@
 - 조정료는 거래처·월별로 직접 입력하며, 기장료와 따로 세금계산서 발급 여부를 기록한다.
 - 청구 기록이 만들어지면 그때의 금액이 저장되어, 나중에 기장료를 바꿔도 지난 달 금액은 바뀌지 않는다.
 - 화면은 거래처의 현재 상태로 나눈다: 기장 / 신고대리 / 폐업·이관 (GROUPS).
+- 신고대리 페이지는 직접 추가한 '미수 내역'(AgencyFee)을 보여준다. 상태가 신고대리인 거래처에 예전 방식
+  (월 청구) 기록이 있으면 그것도 함께 보여준다.
 """
 from __future__ import annotations
 
@@ -13,7 +15,7 @@ from datetime import date
 from typing import Optional
 
 from . import constants as C
-from .models import Client, Receivable
+from .models import AgencyFee, Client, Receivable
 
 
 def month_str(d: date) -> str:
@@ -33,8 +35,9 @@ GROUPS: list[tuple[str, tuple[str, ...]]] = [
     ("폐업/이관", ("폐업", "이관")),
 ]
 GROUP_NAMES = [g for g, _ in GROUPS]
-# 청구 기록이 없어도 상태만 맞으면 목록에 보여 줄 페이지 (수수료를 바로 입력할 수 있게)
-LIST_ALL_GROUPS = ("신고대리",)
+AGENCY_GROUP = "신고대리"      # 미수 내역을 직접 추가하는 페이지
+# 청구 기록이 없어도 상태만 맞으면 목록에 보여 줄 페이지 (지금은 없음: 신고대리는 내역을 직접 추가)
+LIST_ALL_GROUPS: tuple[str, ...] = ()
 
 
 def group_statuses(group: Optional[str]) -> Optional[tuple[str, ...]]:
@@ -161,18 +164,28 @@ class YearSummary:
 def build_year(db, year: int, group: Optional[str] = None) -> tuple[list[YearRow], YearSummary]:
     """그 해 1~12월 청구 기록으로 거래처별·월별 미수와 연간 합계를 만든다."""
     statuses = group_statuses(group)
-    clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
-    rows: dict[int, YearRow] = {}
+    all_clients = {c.id: c for c in db.list_clients()}
+    clients = {cid: c for cid, c in all_clients.items() if _in(c, statuses)}
+    rows: dict[tuple, YearRow] = {}
     total = YearSummary()
     for r in db.list_receivables(until_month=f"{year:04d}-12"):
         if not r.month.startswith(f"{year:04d}-") or r.client_id not in clients:
             continue
         m = int(r.month[5:7]) - 1
-        yr = rows.setdefault(r.client_id, YearRow(clients[r.client_id]))
+        yr = rows.setdefault(("c", r.client_id), YearRow(clients[r.client_id]))
         yr.monthly_unpaid[m] = (yr.monthly_unpaid[m] or 0) + r.unpaid
         yr.billed += r.total
         yr.paid += r.paid_total
         total.monthly_unpaid[m] += r.unpaid
+    if group == AGENCY_GROUP:
+        for a in _agency_of_year(db, year):
+            m = int(a.month[5:7]) - 1
+            key, client = _agency_key(a, all_clients)
+            yr = rows.setdefault(key, YearRow(client))
+            yr.monthly_unpaid[m] = (yr.monthly_unpaid[m] or 0) + a.unpaid
+            yr.billed += a.fee
+            yr.paid += a.paid_amount
+            total.monthly_unpaid[m] += a.unpaid
     out = sorted(rows.values(), key=lambda y: ("".join(y.client.name.split()).casefold(), y.client.code))
     for y in out:
         total.billed += y.billed
@@ -232,14 +245,15 @@ def build_year_invoices(db, year: int, group: Optional[str] = None
                         ) -> tuple[list[InvoiceYearRow], InvoiceYearSummary]:
     """그 해 거래처별·월별 청구액과 세금계산서 발급 금액을 대조한다."""
     statuses = group_statuses(group)
-    clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
-    rows: dict[int, InvoiceYearRow] = {}
+    all_clients = {c.id: c for c in db.list_clients()}
+    clients = {cid: c for cid, c in all_clients.items() if _in(c, statuses)}
+    rows: dict[tuple, InvoiceYearRow] = {}
     s = InvoiceYearSummary()
     for r in db.list_receivables(until_month=f"{year:04d}-12"):
         if not r.month.startswith(f"{year:04d}-") or r.client_id not in clients or not r.total:
             continue
         m = int(r.month[5:7]) - 1
-        row = rows.setdefault(r.client_id, InvoiceYearRow(clients[r.client_id]))
+        row = rows.setdefault(("c", r.client_id), InvoiceYearRow(clients[r.client_id]))
         cell = row.months[m] or InvoiceCell()
         cell.billed += r.total
         cell.issued += issued_amount(r)
@@ -247,9 +261,134 @@ def build_year_invoices(db, year: int, group: Optional[str] = None
         s.monthly_billed[m] += r.total
         s.monthly_issued[m] += issued_amount(r)
         s.unissued_count += not_issued_count(r)
+    if group == AGENCY_GROUP:
+        for a in _agency_of_year(db, year):
+            if not a.fee:
+                continue
+            m = int(a.month[5:7]) - 1
+            key, client = _agency_key(a, all_clients)
+            row = rows.setdefault(key, InvoiceYearRow(client))
+            cell = row.months[m] or InvoiceCell()
+            iss = a.fee if a.invoice_issued else 0
+            cell.billed += a.fee
+            cell.issued += iss
+            row.months[m] = cell
+            s.monthly_billed[m] += a.fee
+            s.monthly_issued[m] += iss
+            s.unissued_count += 0 if a.invoice_issued else 1
     out = sorted(rows.values(), key=lambda y: ("".join(y.client.name.split()).casefold(), y.client.code))
     for y in out:
         s.billed += y.billed
         s.issued += y.issued
         s.unissued += y.unissued
     return out, s
+
+
+# ---------------- 신고대리 미수 내역 ----------------
+def _agency_of_year(db, year: int) -> list[AgencyFee]:
+    return [a for a in db.list_agency_fees(until_month=f"{year:04d}-12") if a.month.startswith(f"{year:04d}-")]
+
+
+def _agency_key(a: AgencyFee, clients: dict) -> tuple[tuple, Client]:
+    """연간 표에서 한 줄로 묶는 기준: 거래처와 연결돼 있으면 그 거래처, 아니면 상호명."""
+    if a.client_id in clients:
+        return ("c", a.client_id), clients[a.client_id]
+    name = a.name.strip() or "(상호 없음)"
+    return ("n", "".join(name.split()).casefold()), Client(name=name, rep_name=a.rep_name)
+
+
+def _invoice_state(items: list[tuple[int, bool]]) -> str:
+    """(금액, 발급 여부) 목록 → '발급' / '일부' / '미발급' / '' (금액 없음)."""
+    items = [(v, ok) for v, ok in items if v]
+    if not items:
+        return ""
+    n = sum(1 for _v, ok in items if ok)
+    return "발급" if n == len(items) else ("미발급" if n == 0 else "일부")
+
+
+@dataclass
+class AgencyRow:
+    """신고대리 페이지의 한 줄: 직접 추가한 내역(entry) 또는 예전 방식 월 청구 기록(legacy)."""
+    entry: Optional[AgencyFee] = None
+    legacy: Optional[Row] = None
+
+    @property
+    def key(self) -> tuple:
+        return ("e", self.entry.id) if self.entry else ("r", self.legacy.client.id)
+
+    @property
+    def name(self) -> str:
+        return self.entry.name if self.entry else self.legacy.client.name
+
+    @property
+    def rep_name(self) -> str:
+        return self.entry.rep_name if self.entry else self.legacy.client.rep_name
+
+    @property
+    def fee(self) -> int:
+        return self.entry.fee if self.entry else self.legacy.record.total
+
+    @property
+    def invoice(self) -> str:
+        if self.entry:
+            return _invoice_state([(self.entry.fee, self.entry.invoice_issued)])
+        r = self.legacy.record
+        return _invoice_state([(r.fee, r.invoice_issued), (r.adjust_amount, r.adjust_invoice_issued)])
+
+    @property
+    def not_issued(self) -> int:
+        if self.entry:
+            return 1 if self.entry.fee and not self.entry.invoice_issued else 0
+        return not_issued_count(self.legacy.record)
+
+    @property
+    def paid_date(self) -> str:
+        if self.entry:
+            return self.entry.paid_date
+        r = self.legacy.record
+        return max(r.paid_date, r.adjust_paid_date)
+
+    @property
+    def paid_amount(self) -> int:
+        return self.entry.paid_amount if self.entry else self.legacy.record.paid_total
+
+    @property
+    def unpaid(self) -> int:
+        return self.entry.unpaid if self.entry else self.legacy.record.unpaid
+
+    @property
+    def memo(self) -> str:
+        return self.entry.memo if self.entry else self.legacy.record.memo
+
+
+@dataclass
+class AgencySummary:
+    billed: int = 0
+    paid: int = 0
+    unpaid: int = 0
+    cumulative_unpaid: int = 0    # 지난 달까지 남은 미수 + 이 달 미수
+    not_issued: int = 0
+    rows: int = 0
+
+
+def build_agency_month(db, month: str) -> tuple[list[AgencyRow], AgencySummary]:
+    """신고대리 페이지: 그 달 직접 추가한 내역 + 상태가 신고대리인 거래처의 예전 방식 청구 기록."""
+    legacy = [r for r in build_month(db, month, AGENCY_GROUP) if r.saved or r.cumulative_unpaid]
+    rows = [AgencyRow(legacy=r) for r in legacy] + [AgencyRow(entry=a) for a in db.list_agency_fees(month=month)]
+    prior = sum(a.unpaid for a in db.list_agency_fees(until_month=shift_month(month, -1)))
+    s = AgencySummary(rows=len(rows))
+    for r in rows:
+        s.billed += r.fee
+        s.paid += r.paid_amount
+        s.unpaid += r.unpaid
+        s.not_issued += r.not_issued
+    s.cumulative_unpaid = s.unpaid + prior + sum(r.prior_unpaid for r in legacy)
+    return rows, s
+
+
+def find_client_by_name(clients: list[Client], name: str) -> Optional[Client]:
+    """상호명이 거래처 목록과 (띄어쓰기·대소문자 무시) 같으면 그 거래처."""
+    key = "".join(name.split()).casefold()
+    if not key:
+        return None
+    return next((c for c in clients if "".join(c.name.split()).casefold() == key), None)

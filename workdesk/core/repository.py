@@ -13,9 +13,9 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from . import crypto, recurrence
-from .models import Client, Event, Receivable, Task
+from .models import AgencyFee, Client, Event, Receivable, Task
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -96,6 +96,23 @@ CREATE TABLE IF NOT EXISTS receivables (
     UNIQUE(client_id, month)
 );
 CREATE INDEX IF NOT EXISTS idx_recv_month ON receivables(month);
+
+CREATE TABLE IF NOT EXISTS agency_fees (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    month          TEXT NOT NULL,
+    client_id      INTEGER REFERENCES clients(id) ON DELETE SET NULL,
+    name           TEXT NOT NULL DEFAULT '',
+    rep_name       TEXT NOT NULL DEFAULT '',
+    fee            INTEGER NOT NULL DEFAULT 0,
+    invoice_issued INTEGER NOT NULL DEFAULT 0,
+    invoice_date   TEXT NOT NULL DEFAULT '',
+    paid_date      TEXT NOT NULL DEFAULT '',
+    paid_amount    INTEGER NOT NULL DEFAULT 0,
+    memo           TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_agency_month ON agency_fees(month);
 """
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, zip_code, rep_name, vat_type, status, "
@@ -464,3 +481,43 @@ class Database:
     def delete_receivable(self, client_id: int, month: str) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM receivables WHERE client_id=? AND month=?", (client_id, month))
+
+    # ---------------- 신고대리 미수 내역 ----------------
+    @staticmethod
+    def _row_to_agency(r) -> AgencyFee:
+        return AgencyFee(id=r["id"], month=r["month"], client_id=r["client_id"], name=r["name"],
+                         rep_name=r["rep_name"], fee=r["fee"], invoice_issued=bool(r["invoice_issued"]),
+                         invoice_date=r["invoice_date"], paid_date=r["paid_date"], paid_amount=r["paid_amount"],
+                         memo=r["memo"])
+
+    def list_agency_fees(self, month: str = "", until_month: str = "") -> list[AgencyFee]:
+        """month 를 주면 그 달만, until_month 를 주면 그 달까지(포함) 전부."""
+        if month:
+            rows = self.conn.execute("SELECT * FROM agency_fees WHERE month=? ORDER BY id", (month,))
+        elif until_month:
+            rows = self.conn.execute("SELECT * FROM agency_fees WHERE month<=? ORDER BY month, id", (until_month,))
+        else:
+            rows = self.conn.execute("SELECT * FROM agency_fees ORDER BY month, id")
+        return [self._row_to_agency(r) for r in rows.fetchall()]
+
+    def save_agency_fee(self, a: AgencyFee) -> int:
+        now = _now()
+        vals = (a.month, a.client_id, a.name.strip(), a.rep_name.strip(), a.fee, int(a.invoice_issued),
+                a.invoice_date, a.paid_date, a.paid_amount, a.memo)
+        with self.conn:
+            if a.id is None:
+                cur = self.conn.execute(
+                    "INSERT INTO agency_fees(month, client_id, name, rep_name, fee, invoice_issued, invoice_date,"
+                    " paid_date, paid_amount, memo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    vals + (now, now))
+                a.id = int(cur.lastrowid)
+            else:
+                self.conn.execute(
+                    "UPDATE agency_fees SET month=?, client_id=?, name=?, rep_name=?, fee=?, invoice_issued=?,"
+                    " invoice_date=?, paid_date=?, paid_amount=?, memo=?, updated_at=? WHERE id=?",
+                    vals + (now, a.id))
+        return a.id
+
+    def delete_agency_fee(self, fee_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM agency_fees WHERE id=?", (fee_id,))

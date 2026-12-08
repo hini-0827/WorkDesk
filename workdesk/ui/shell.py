@@ -8,13 +8,13 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QEvent, QSize, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-                               QStackedWidget, QVBoxLayout, QWidget)
+                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_VERSION
-from ..core.storage import LockFile
+from ..core.storage import LockFile, load_config, save_config
 from . import icons, theme
 from .clients.page import ClientsPage
 from .home.page import HomePage
@@ -22,6 +22,29 @@ from .schedule.page import SchedulePage
 from .tasks.page import TasksPage
 from .receivables.page import ReceivablesPage
 from .widgets import AppContext, BasePage, label
+
+
+class _FoldButton(QToolButton):
+    """탭 버튼 오른쪽 끝의 접기/펼치기 화살표 (하위 항목 숨기기·보이기)."""
+
+    def __init__(self, parent: QPushButton):
+        super().__init__(parent)
+        self.setObjectName("NavFold")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setAutoRaise(True)
+        self.setIconSize(QSize(14, 14))
+        self.setFixedSize(26, 26)
+        parent.installEventFilter(self)
+
+    def set_open(self, on: bool) -> None:
+        self.setIcon(icons.icon("chev-down" if on else "chev-right", theme.TEXT_SUB, 14))
+        self.setToolTip("하위 항목 숨기기" if on else "하위 항목 보이기")
+
+    def eventFilter(self, obj, e):
+        if obj is self.parent() and e.type() == QEvent.Type.Resize:
+            p = self.parent()
+            self.move(p.width() - self.width() - 6, (p.height() - self.height()) // 2)
+        return False
 
 
 @dataclass
@@ -90,6 +113,7 @@ class MainWindow(QMainWindow):
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
         self.sub_buttons: dict[int, dict[str, QPushButton]] = {}    # 탭 번호 → {하위 페이지 이름: 버튼}
+        self.fold_buttons: dict[int, _FoldButton] = {}
         for i, spec in enumerate(PAGES):
             b = QPushButton(f"  {spec.title}")
             b.setObjectName("NavButton")
@@ -115,6 +139,10 @@ class MainWindow(QMainWindow):
                     sb.clicked.connect(lambda _c=False, i=i, name=name: self.open_subpage(i, name))
                     self.sub_buttons[i][name] = sb
                     v.addWidget(sb)
+                fold = _FoldButton(b)
+                fold.clicked.connect(lambda _c=False, i=i: self.set_subs_open(i, not self.subs_open(i)))
+                self.fold_buttons[i] = fold
+                self.set_subs_open(i, self.subs_open(i))
                 if hasattr(page, "subpage_changed"):
                     page.subpage_changed.connect(lambda _n, i=i: self._sync_sub_buttons())
         v.addStretch(1)
@@ -159,6 +187,23 @@ class MainWindow(QMainWindow):
         for p in self.pages:          # 표 등 글꼴을 직접 지정한 곳도 새 글꼴로 다시 그림
             p.on_activated()
             p.update()
+
+    # ---- 하위 항목 접기/펼치기 (이 컴퓨터의 설정 파일에 기억) ----
+    def subs_open(self, index: int) -> bool:
+        return PAGES[index].key not in load_config().get("nav_folded", [])
+
+    def set_subs_open(self, index: int, on: bool) -> None:
+        if self.subs_open(index) != on:
+            cfg = load_config()
+            folded = [k for k in cfg.get("nav_folded", []) if k != PAGES[index].key]
+            if not on:
+                folded.append(PAGES[index].key)
+            cfg["nav_folded"] = folded
+            save_config(cfg)
+        for b in self.sub_buttons.get(index, {}).values():
+            b.setVisible(on)
+        if index in self.fold_buttons:
+            self.fold_buttons[index].set_open(on)
 
     def open_subpage(self, index: int, name: str) -> None:
         """왼쪽 탭 바의 하위 항목: 그 탭으로 이동한 뒤 하위 페이지를 연다."""

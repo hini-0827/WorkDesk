@@ -96,6 +96,8 @@ QPushButton#NavSubButton {{
     background: transparent; color: {TEXT_SUB}; font-size: {px}px;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; }}
+QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent; }}
+QToolButton#NavFold:hover {{ background: {PRIMARY_FILL}; }}
 QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
 QFrame#DataFileBox {{ background: {BG}; border: 1px solid {BORDER}; border-radius: 10px; }}
 

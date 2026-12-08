@@ -100,3 +100,23 @@ class Receivable:
     @property
     def paid_total(self) -> int:
         return self.paid_amount + self.adjust_paid_amount
+
+
+@dataclass
+class AgencyFee:
+    """신고대리 미수 내역 한 건 (직접 추가). 거래처 목록에 없는 상호도 적을 수 있다."""
+    id: Optional[int] = None
+    month: str = ""             # YYYY-MM (어느 달 내역인지)
+    client_id: Optional[int] = None   # 거래처 목록과 연결된 경우
+    name: str = ""              # 상호명
+    rep_name: str = ""          # 대표자
+    fee: int = 0                # 수수료
+    invoice_issued: bool = False
+    invoice_date: str = ""
+    paid_date: str = ""
+    paid_amount: int = 0
+    memo: str = ""
+
+    @property
+    def unpaid(self) -> int:
+        return max(self.fee - self.paid_amount, 0)

@@ -12,13 +12,13 @@ from typing import Optional
 from PySide6.QtCore import QDate, QEvent, QStandardPaths, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QColor, QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QMenu, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ...core import receivables as R
 from ...core import receivables_excel as X
-from ...core.models import Receivable
+from ...core.models import AgencyFee, Receivable
 from ...core.validators import format_fee, parse_fee
 from .. import icons, theme
 from ..home.page import _flat_icon_button
@@ -35,16 +35,22 @@ MONEY_COLS = {C_FEE, C_FEE_PAID, C_ADJ, C_ADJ_PAID, C_UNPAID, C_CUM}
 # 표에서 바로 입력하는 칸
 EDITABLE_COLS = {C_FEE_PAIDDATE, C_FEE_PAID, C_ADJ, C_ADJ_PAIDDATE, C_ADJ_PAID, C_MEMO}
 
+# ---- 신고대리 표 열 (직접 추가한 미수 내역) ----
+ACOLS = ["", "상호명", "대표자", "수수료", "세금계산서", "입금일", "입금액", "미수", "메모"]
+A_CHECK, A_NAME, A_REP, A_FEE, A_INV, A_PAIDDATE, A_PAID, A_UNPAID, A_MEMO = range(9)
+A_MONEY = {A_FEE, A_PAID, A_UNPAID}
+A_EDITABLE = {A_FEE, A_PAIDDATE, A_PAID, A_MEMO}
+
 # 하위 페이지별 문구
 GROUP_DESC = {
     "기장": "상태가 ‘기장’인 거래처의 기장료를 그 달 총 청구액으로 보고, 조정료·세금계산서·입금·미수를 관리합니다.",
-    "신고대리": "상태가 ‘신고대리’인 거래처의 신고대리 수수료·조정료·세금계산서·입금·미수를 관리합니다. "
-               "수수료 칸을 더블클릭해 금액을 입력합니다.",
+    "신고대리": "신고대리 미수 내역을 직접 추가해 관리합니다. ‘미수 내역 추가’로 상호명·대표자·수수료·세금계산서·"
+               "입금일·입금액·메모를 적습니다.",
     "폐업/이관": "상태가 ‘폐업’ 또는 ‘이관’인 거래처 중 청구 기록이나 남은 미수가 있는 곳을 보여줍니다.",
 }
 GROUP_EMPTY = {
     "기장": "이 달 미수관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
-    "신고대리": "상태가 ‘신고대리’인 거래처가 없습니다.",
+    "신고대리": "이 달 신고대리 미수 내역이 없습니다. 오른쪽 위 ‘미수 내역 추가’로 추가하세요.",
     "폐업/이관": "폐업·이관 거래처 중 이 달 청구 기록이나 남은 미수가 있는 곳이 없습니다.",
 }
 
@@ -131,6 +137,9 @@ class ReceivablesPage(BasePage):
         self.rows: list[R.Row] = []
         self._filling = False
         self._checked: set[int] = set()     # 체크한 거래처 id
+        self.arows: list[R.AgencyRow] = []  # 신고대리 페이지 줄
+        self.asummary = R.AgencySummary()
+        self._achecked: set[tuple] = set()  # 체크한 신고대리 줄 key
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
@@ -194,6 +203,13 @@ class ReceivablesPage(BasePage):
         self.create_btn.setToolTip("이 달 청구 기록이 없는 기장 거래처의 청구를 현재 기장료로 만듭니다.")
         self.create_btn.clicked.connect(self._create_month)
         bar.addWidget(self.create_btn)
+        self.add_btn = QPushButton(" 미수 내역 추가")
+        self.add_btn.setProperty("primary", True)
+        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY))
+        self.add_btn.setToolTip("신고대리 미수 내역(상호명·대표자·수수료·세금계산서·입금·메모)을 이 달에 추가합니다.")
+        self.add_btn.clicked.connect(lambda: self._open_agency())
+        self.add_btn.setVisible(False)
+        bar.addWidget(self.add_btn)
         lay.addLayout(bar)
 
         stats = QHBoxLayout()
@@ -230,6 +246,7 @@ class ReceivablesPage(BasePage):
         self.tools_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         tools = QMenu(self.tools_btn)
         self._fee_actions: list[QAction] = []
+        self._tool_actions: dict[str, QAction] = {}
         for text, fn in (("체크한 거래처 기장료 세금계산서 발급", lambda: self._bulk_issue(adjust=False)),
                          ("체크한 거래처 조정료 세금계산서 발급", lambda: self._bulk_issue(adjust=True)),
                          (None, None),
@@ -245,12 +262,18 @@ class ReceivablesPage(BasePage):
             tools.addAction(act)
             if "기장료" in text:
                 self._fee_actions.append(act)
+            self._tool_actions[text] = act
+        self._del_action = QAction("체크한 내역 삭제", tools)
+        self._del_action.triggered.connect(lambda: self._bulk_delete_agency())
+        tools.addSeparator()
+        tools.addAction(self._del_action)
         self.tools_btn.setMenu(tools)
         head.addWidget(self.tools_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label("  조정료·입금액·입금일·메모 칸은 더블클릭해 바로 입력합니다. 세금계산서는 칸의 목록에서 "
-                                  "발급/미발급을 고릅니다. 맨 앞 체크박스로 여러 곳을 체크한 뒤 ‘도구모음’에서 한 번에 처리합니다.",
-                                  "muted"))
+        self.hint_lb = label("", "muted")
+        card.body.addWidget(self.hint_lb)
+        self._hint_bk = ("  조정료·입금액·입금일·메모 칸은 더블클릭해 바로 입력합니다. 세금계산서는 칸의 목록에서 "
+                                  "발급/미발급을 고릅니다. 맨 앞 체크박스로 여러 곳을 체크한 뒤 ‘도구모음’에서 한 번에 처리합니다.")
 
         self.table = _table(COLS)
         self.table.horizontalHeader().setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
@@ -261,6 +284,18 @@ class ReceivablesPage(BasePage):
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.itemChanged.connect(self._on_item_changed)
         card.body.addWidget(self.table, 1)
+        # 신고대리 표
+        self.atable = _table(ACOLS)
+        ah = self.atable.horizontalHeader()
+        ah.setSectionResizeMode(A_MEMO, QHeaderView.ResizeMode.Stretch)
+        ah.setSectionResizeMode(A_CHECK, QHeaderView.ResizeMode.Fixed)
+        self.atable.setColumnWidth(A_CHECK, 40)
+        self.atable.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
+                                    | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.atable.cellDoubleClicked.connect(self._agency_double_click)
+        self.atable.itemChanged.connect(self._agency_item_changed)
+        self.atable.setVisible(False)
+        card.body.addWidget(self.atable, 1)
         self.empty = label(GROUP_EMPTY["기장"], "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
@@ -383,6 +418,19 @@ class ReceivablesPage(BasePage):
         self.stack.setCurrentIndex(0)
         y, m = int(self.month[:4]), int(self.month[5:7])
         self.month_lb.setText(f"{y}년 {m}월")
+        agency = g == R.AGENCY_GROUP
+        self.add_btn.setVisible(agency)
+        self._del_action.setVisible(agency)
+        self._tool_actions["체크한 거래처 조정료 세금계산서 발급"].setVisible(not agency)
+        if agency:
+            self._fee_actions[0].setText("체크한 내역 세금계산서 발급")
+            self._tool_actions["체크한 거래처 전액 입금"].setText("체크한 내역 전액 입금")
+            self.hint_lb.setText("  수수료·입금일·입금액·메모 칸은 더블클릭해 바로 입력합니다. 상호명·대표자를 고치거나 "
+                                 "삭제하려면 상호명을 더블클릭하세요. 세금계산서는 칸의 목록에서 고릅니다.")
+            self._refresh_agency()
+            return
+        self._tool_actions["체크한 거래처 전액 입금"].setText("체크한 거래처 전액 입금")
+        self.hint_lb.setText(self._hint_bk)
         self.rows = R.build_month(self.ctx.db, self.month, g)
         s = R.summarize(self.rows)
         self.st_billed.value.setText(f"{s.billed:,}원")
@@ -431,6 +479,9 @@ class ReceivablesPage(BasePage):
         return cb
 
     def _fill(self) -> None:
+        if self.group == R.AGENCY_GROUP:
+            self._fill_agency()
+            return
         rows = self._visible_rows()
         base = QApplication.font()
         bold = theme.sized(base, 0, bold=True)
@@ -488,6 +539,7 @@ class ReceivablesPage(BasePage):
         self._update_tools_label()
         self.empty.setVisible(not rows)
         t.setVisible(bool(rows))
+        self.atable.setVisible(False)
 
     def _refresh_year(self) -> None:
         self.year_lb.setText(f"{self.year}년")
@@ -638,6 +690,241 @@ class ReceivablesPage(BasePage):
     def _set_mode(self, _text: str) -> None:
         self.refresh()
 
+    # ================= 신고대리 (직접 추가한 미수 내역) =================
+    def _refresh_agency(self) -> None:
+        self.create_btn.setVisible(False)
+        self.arows, s = R.build_agency_month(self.ctx.db, self.month)
+        self.asummary = s
+        self.st_billed.value.setText(f"{s.billed:,}원")
+        self.st_billed.sub.setText(f"{s.rows}건 · 수수료")
+        self.st_paid.value.setText(f"{s.paid:,}원")
+        self.st_paid.sub.setText(f"입금률 {round(s.paid * 100 / s.billed) if s.billed else 0}%")
+        self.st_unpaid.value.setText(f"{s.unpaid:,}원")
+        self.st_unpaid.sub.setText(f"누적 미수 {s.cumulative_unpaid:,}원")
+        self.st_inv.value.setText(f"{s.not_issued}건")
+        self.st_inv.sub.setText("수수료 세금계산서")
+        self._fill_agency()
+
+    def _visible_agency_rows(self) -> list[R.AgencyRow]:
+        mode = self.view_seg.value()
+        q = "".join(self.search.text().split()).casefold()
+        out = []
+        for r in self.arows:
+            if mode == "미수" and r.unpaid <= 0 and not (r.legacy and r.legacy.cumulative_unpaid > 0):
+                continue
+            if mode == "세금계산서 미발급" and not r.not_issued:
+                continue
+            if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
+                continue
+            out.append(r)
+        return out
+
+    def _fill_agency(self) -> None:
+        rows = self._visible_agency_rows()
+        base = QApplication.font()
+        bold = theme.sized(base, 0, bold=True)
+        t = self.atable
+        self._filling = True
+        t.setRowCount(0)
+        t.setRowCount(len(rows))
+        for i, row in enumerate(rows):
+            entry = row.entry is not None
+            vals = {A_CHECK: "", A_NAME: row.name, A_REP: row.rep_name, A_FEE: row.fee, A_INV: row.invoice,
+                    A_PAIDDATE: _short_date(row.paid_date), A_PAID: row.paid_amount, A_UNPAID: row.unpaid,
+                    A_MEMO: row.memo}
+            for col in range(len(ACOLS)):
+                v = vals[col]
+                if col == A_CHECK:
+                    ck = QTableWidgetItem()
+                    if entry:
+                        ck.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable
+                                    | Qt.ItemFlag.ItemIsSelectable)
+                        ck.setCheckState(Qt.CheckState.Checked if row.key in self._achecked
+                                         else Qt.CheckState.Unchecked)
+                    else:
+                        ck.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                    t.setItem(i, col, ck)
+                    continue
+                if col in A_MONEY:
+                    it = _Num(_money(v))
+                    it.setData(Qt.ItemDataRole.UserRole, v)
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                else:
+                    it = QTableWidgetItem(str(v))
+                flags = it.flags() & ~Qt.ItemFlag.ItemIsEditable
+                if entry and col in A_EDITABLE:
+                    flags |= Qt.ItemFlag.ItemIsEditable
+                    it.setToolTip("더블클릭해 입력")
+                it.setFlags(flags)
+                it.setFont(bold if col == A_NAME or (col == A_UNPAID and v) else base)
+                if col == A_NAME:
+                    it.setData(Qt.ItemDataRole.UserRole, i)
+                    it.setToolTip(row.name + ("\n더블클릭해 수정·삭제" if entry
+                                              else "\n(예전 방식 월 청구 기록 · 더블클릭해 수정)"))
+                if col == A_UNPAID and v:
+                    it.setForeground(QColor(theme.DANGER))
+                if col == A_INV:
+                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                    if v and v != "발급":
+                        it.setForeground(QColor(theme.WARN))
+                t.setItem(i, col, it)
+            if entry:
+                t.setCellWidget(i, A_INV, self._agency_inv_combo(row))
+        t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
+        self._shown_arows = rows
+        self._filling = False
+        self.count_lb.setText(f"{len(rows)}건")
+        self._update_tools_label()
+        self.empty.setVisible(not rows)
+        t.setVisible(bool(rows))
+        self.table.setVisible(False)
+
+    def _agency_inv_combo(self, row: R.AgencyRow) -> QComboBox:
+        cb = CenterCombo([NOT_ISSUED, ISSUED])
+        cb.setCurrentIndex(1 if row.entry.invoice_issued else 0)
+        cb.set_text_color(theme.TEXT if row.entry.invoice_issued else theme.WARN)
+        cb.setEnabled(bool(row.entry.fee))
+        cb.currentIndexChanged.connect(lambda i, e=row.entry: self._set_agency_invoice(e, i == 1))
+        return cb
+
+    def _set_agency_invoice(self, e: AgencyFee, issued: bool) -> None:
+        if self._filling:
+            return
+        e.invoice_issued, e.invoice_date = issued, (date.today().isoformat() if issued else "")
+        self.ctx.db.save_agency_fee(e)
+        QTimer.singleShot(0, self.refresh)
+
+    def _agency_row_at(self, table_row: int) -> Optional[R.AgencyRow]:
+        rows = getattr(self, "_shown_arows", [])
+        return rows[table_row] if 0 <= table_row < len(rows) else None
+
+    def _agency_item_changed(self, it: QTableWidgetItem) -> None:
+        if self._filling:
+            return
+        row = self._agency_row_at(it.row())
+        if row is None or row.entry is None:
+            return
+        col, text, e = it.column(), it.text(), row.entry
+        if col == A_CHECK:
+            if it.checkState() == Qt.CheckState.Checked:
+                self._achecked.add(row.key)
+            else:
+                self._achecked.discard(row.key)
+            self._update_tools_label()
+            return
+        if col not in A_EDITABLE:
+            return
+        if col in (A_FEE, A_PAID):
+            v, err = parse_fee("" if text.strip() == "-" else text)
+            if err:
+                QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+                QTimer.singleShot(0, self.refresh)
+                return
+            v = v or 0
+            if col == A_FEE:
+                e.fee = v
+                if not v:
+                    e.invoice_issued, e.invoice_date = False, ""
+            else:
+                e.paid_amount = v
+                e.paid_date = (e.paid_date or date.today().isoformat()) if v else ""
+        elif col == A_PAIDDATE:
+            d, err = parse_date_input(text, int(e.month[:4]))
+            if err:
+                QMessageBox.warning(self, "미수관리", err)
+                QTimer.singleShot(0, self.refresh)
+                return
+            e.paid_date = d
+        elif col == A_MEMO:
+            e.memo = text
+        self.ctx.db.save_agency_fee(e)
+        QTimer.singleShot(0, self.refresh)
+
+    def _agency_double_click(self, table_row: int, col: int) -> None:
+        row = self._agency_row_at(table_row)
+        if row is None or col in (A_CHECK, A_INV) or (row.entry is not None and col in A_EDITABLE):
+            return
+        if row.entry is not None:
+            self._open_agency(row.entry)
+            return
+        dlg = ReceivableDialog(row.legacy, self, fee_name="수수료")
+        if dlg.exec():
+            if dlg.deleted:
+                self.ctx.db.delete_receivable(row.legacy.client.id, self.month)
+            else:
+                self.ctx.db.save_receivable(dlg.rec)
+            self.refresh()
+
+    def _open_agency(self, entry: Optional[AgencyFee] = None) -> Optional[AgencyDialog]:
+        dlg = AgencyDialog(entry or AgencyFee(month=self.month), self.ctx.db.list_clients(), self)
+        if dlg.exec():
+            self._apply_agency_dialog(dlg)
+        return dlg
+
+    def _apply_agency_dialog(self, dlg: "AgencyDialog") -> None:
+        if dlg.deleted:
+            if dlg.entry.id is not None:
+                self.ctx.db.delete_agency_fee(dlg.entry.id)
+                self.ctx.notify.emit("미수 내역을 삭제했습니다.")
+        else:
+            new = dlg.entry.id is None
+            self.ctx.db.save_agency_fee(dlg.entry)
+            if new:
+                self.ctx.notify.emit(f"‘{dlg.entry.name}’ 미수 내역을 추가했습니다.")
+        self.refresh()
+
+    def _checked_entries(self) -> list[AgencyFee]:
+        out = [r.entry for r in self.arows if r.entry is not None and r.key in self._achecked]
+        if not out:
+            QMessageBox.information(self, "미수관리", "먼저 목록 맨 앞 체크박스로 내역을 체크하세요.")
+        return out
+
+    def _bulk_issue_agency(self, confirm: bool = True) -> int:
+        entries = self._checked_entries()
+        targets = [e for e in entries if e.fee and not e.invoice_issued]
+        if entries and not targets:
+            QMessageBox.information(self, "미수관리", "체크한 내역 중 세금계산서를 발급할 곳이 없습니다.")
+        if not targets or (confirm and not self._confirm(
+                f"체크한 {len(targets)}건의 세금계산서를 ‘발급’으로 바꿀까요?\n발급일은 오늘로 기록됩니다.")):
+            return 0
+        today = date.today().isoformat()
+        for e in targets:
+            e.invoice_issued, e.invoice_date = True, today
+            self.ctx.db.save_agency_fee(e)
+        self.ctx.notify.emit(f"세금계산서 {len(targets)}건을 발급으로 바꿨습니다.")
+        self.refresh()
+        return len(targets)
+
+    def _bulk_pay_agency(self, confirm: bool = True) -> int:
+        entries = self._checked_entries()
+        targets = [e for e in entries if e.unpaid > 0]
+        if entries and not targets:
+            QMessageBox.information(self, "미수관리", "체크한 내역은 미수가 없습니다.")
+        if not targets or (confirm and not self._confirm(
+                f"체크한 {len(targets)}건을 전액 입금 처리할까요? (합계 {sum(e.unpaid for e in targets):,}원)\n"
+                "입금일은 오늘로 기록됩니다.")):
+            return 0
+        today = date.today().isoformat()
+        for e in targets:
+            e.paid_amount, e.paid_date = e.fee, today
+            self.ctx.db.save_agency_fee(e)
+        self.ctx.notify.emit(f"{len(targets)}건 전액 입금 처리했습니다.")
+        self.refresh()
+        return len(targets)
+
+    def _bulk_delete_agency(self, confirm: bool = True) -> int:
+        entries = self._checked_entries()
+        if not entries or (confirm and QMessageBox.question(
+                self, "미수관리", f"체크한 미수 내역 {len(entries)}건을 삭제할까요?\n삭제하면 되돌릴 수 없습니다."
+        ) != QMessageBox.StandardButton.Yes):
+            return 0
+        for e in entries:
+            self.ctx.db.delete_agency_fee(e.id)
+        self._achecked.clear()
+        self.ctx.notify.emit(f"미수 내역 {len(entries)}건을 삭제했습니다.")
+        self.refresh()
+        return len(entries)
+
     # ---------- 보고용 엑셀 ----------
     _last_dir = ""
 
@@ -662,7 +949,10 @@ class ReceivablesPage(BasePage):
                 view = self.view_seg.value()
                 if self.search.text().strip():
                     view += f" · 검색 ‘{self.search.text().strip()}’"
-                n = X.export_month(path, self._visible_rows(), self.month, g, view)
+                if g == R.AGENCY_GROUP:
+                    n = X.export_agency_month(path, self._visible_agency_rows(), self.asummary, self.month, view)
+                else:
+                    n = X.export_month(path, self._visible_rows(), self.month, g, view)
         except PermissionError:
             QMessageBox.warning(self, "미수관리", "파일을 저장할 수 없습니다.\n"
                                 "같은 이름의 파일이 엑셀에서 열려 있으면 닫고 다시 저장하세요.")
@@ -680,6 +970,7 @@ class ReceivablesPage(BasePage):
 
     def _set_group(self, _i: int) -> None:
         self._checked.clear()
+        self._achecked.clear()
         self.search.clear()
         self.refresh()
         self.subpage_changed.emit(self.group)
@@ -690,6 +981,7 @@ class ReceivablesPage(BasePage):
     def _set_month(self, month: str) -> None:
         self.month = month
         self._checked.clear()
+        self._achecked.clear()
         self.refresh()
 
     def _set_year(self, year: int) -> None:
@@ -791,6 +1083,10 @@ class ReceivablesPage(BasePage):
 
     # ---------- 도구: 체크한 거래처 일괄 처리 ----------
     def _update_tools_label(self) -> None:
+        if self.group == R.AGENCY_GROUP:
+            n = len(self._achecked & {r.key for r in self.arows})
+            self.tools_btn.setText(f"도구모음 ({n}건 체크) " if n else "도구모음 ")
+            return
         n = len(self._checked & {r.client.id for r in self.rows})
         self.tools_btn.setText(f"도구모음 ({n}곳 체크) " if n else "도구모음 ")
 
@@ -804,6 +1100,11 @@ class ReceivablesPage(BasePage):
         return QMessageBox.question(self, "미수관리", text) == QMessageBox.StandardButton.Yes
 
     def _check_all(self, on: bool) -> None:
+        if self.group == R.AGENCY_GROUP:
+            keys = {r.key for r in self._visible_agency_rows() if r.entry is not None}
+            self._achecked = (self._achecked | keys) if on else (self._achecked - keys)
+            self._fill_agency()
+            return
         ids = {r.client.id for r in self._visible_rows()}
         self._checked = (self._checked | ids) if on else (self._checked - ids)
         self._fill()
@@ -811,6 +1112,8 @@ class ReceivablesPage(BasePage):
 
     def _bulk_issue(self, adjust: bool, confirm: bool = True) -> int:
         """체크한 거래처의 기장료(또는 조정료) 세금계산서를 발급으로. 처리 건수."""
+        if self.group == R.AGENCY_GROUP:
+            return 0 if adjust else self._bulk_issue_agency(confirm)
         rows = self._checked_rows()
         if not rows:
             return 0
@@ -836,6 +1139,8 @@ class ReceivablesPage(BasePage):
         return len(targets)
 
     def _bulk_pay_full(self, confirm: bool = True) -> int:
+        if self.group == R.AGENCY_GROUP:
+            return self._bulk_pay_agency(confirm)
         rows = self._checked_rows()
         if not rows:
             return 0
@@ -999,5 +1304,123 @@ class ReceivableDialog(QDialog):
     def _delete(self) -> None:
         if QMessageBox.question(self, "청구 삭제", "이 달 청구 기록(조정료·세금계산서·입금 내용 포함)을 삭제할까요?"
                                 ) == QMessageBox.StandardButton.Yes:
+            self.deleted = True
+            self.accept()
+
+
+class AgencyDialog(QDialog):
+    """신고대리 미수 내역 추가·수정: 상호명·대표자·수수료·세금계산서·입금일·입금액·메모."""
+
+    def __init__(self, entry: AgencyFee, clients: list, parent=None):
+        super().__init__(parent)
+        self.entry = AgencyFee(**{k: getattr(entry, k) for k in AgencyFee.__dataclass_fields__})
+        self.clients = clients
+        self.deleted = False
+        new = entry.id is None
+        self.setWindowTitle("신고대리 미수 내역 " + ("추가" if new else "수정"))
+        self.setMinimumWidth(460)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        e = self.entry
+        lay.addWidget(label("미수 내역 " + ("추가" if new else "수정"), "cardTitle"))
+        lay.addWidget(label(f"{e.month[:4]}년 {int(e.month[5:7])}월 · 신고대리", "sub"))
+        form = QFormLayout()
+        form.setSpacing(10)
+        self.name = QLineEdit(e.name)
+        self.name.setPlaceholderText("상호명 (거래처 목록에서 고르거나 직접 입력)")
+        names = sorted({c.name for c in clients}, key=lambda n: (
+            0 if any(c.name == n and c.status == R.AGENCY_GROUP for c in clients) else 1, n))
+        comp = QCompleter(names, self)
+        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        comp.setFilterMode(Qt.MatchFlag.MatchContains)
+        self.name.setCompleter(comp)
+        comp.activated.connect(lambda _t: self._match_client())
+        self.name.editingFinished.connect(self._match_client)
+        self.rep = QLineEdit(e.rep_name)
+        self.rep.setPlaceholderText("대표자")
+        self.fee = ReceivableDialog._money_edit(e.fee)
+        self.inv = CenterCombo([NOT_ISSUED, ISSUED])
+        self.inv.setMinimumWidth(90)
+        self.inv.setCurrentIndex(1 if e.invoice_issued else 0)
+        self.inv_date = ReceivableDialog._date_edit(e.invoice_date)
+        self.inv_date.setEnabled(e.invoice_issued)
+        self.inv.currentIndexChanged.connect(lambda i: self.inv_date.setEnabled(i == 1))
+        inv_row = QHBoxLayout()
+        inv_row.addWidget(self.inv)
+        inv_row.addWidget(label("발급일", "muted"))
+        inv_row.addWidget(self.inv_date, 1)
+        self.paid_date = ReceivableDialog._date_edit(e.paid_date)
+        self.paid = ReceivableDialog._money_edit(e.paid_amount)
+        full = QPushButton("전액")
+        full.clicked.connect(self._fill_full)
+        paid_row = QHBoxLayout()
+        paid_row.addWidget(self.paid, 1)
+        paid_row.addWidget(full)
+        self.memo = QPlainTextEdit(e.memo)
+        self.memo.setFixedHeight(70)
+        self.memo.setPlaceholderText("예: 2026년 종합소득세 신고")
+        form.addRow("상호명", self.name)
+        form.addRow("대표자", self.rep)
+        form.addRow("수수료(원)", self.fee)
+        form.addRow("세금계산서", inv_row)
+        form.addRow("입금일", self.paid_date)
+        form.addRow("입금액(원)", paid_row)
+        form.addRow("메모", self.memo)
+        lay.addLayout(form)
+        self.link_lb = label("", "muted")
+        lay.addWidget(self.link_lb)
+        btns = QHBoxLayout()
+        dele = QPushButton("삭제")
+        dele.setProperty("danger", True)
+        dele.setVisible(not new)
+        dele.clicked.connect(self._delete)
+        cancel = QPushButton("취소")
+        cancel.clicked.connect(self.reject)
+        save = QPushButton("추가" if new else "저장")
+        save.setProperty("primary", True)
+        save.setDefault(True)
+        save.clicked.connect(self._save)
+        btns.addWidget(dele)
+        btns.addStretch(1)
+        btns.addWidget(cancel)
+        btns.addWidget(save)
+        lay.addLayout(btns)
+        self._match_client()
+
+    def _match_client(self) -> None:
+        """상호명이 거래처 목록과 같으면 연결하고, 대표자가 비어 있으면 채운다."""
+        c = R.find_client_by_name(self.clients, self.name.text())
+        self.entry.client_id = c.id if c else None
+        if c and not self.rep.text().strip():
+            self.rep.setText(c.rep_name)
+        self.link_lb.setText(f"거래처 목록의 ‘{c.name}’과 연결됩니다." if c
+                             else ("거래처 목록에 없는 상호로 저장됩니다." if self.name.text().strip() else ""))
+
+    def _fill_full(self) -> None:
+        self.paid.setText(format_fee(ReceivableDialog._num(self.fee) or 0))
+        self.paid_date.setDate(QDate.currentDate())
+
+    def _save(self) -> None:
+        name = self.name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "미수관리", "상호명을 입력하세요.")
+            self.name.setFocus()
+            return
+        fee, paid = ReceivableDialog._num(self.fee), ReceivableDialog._num(self.paid)
+        if None in (fee, paid):
+            QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+            return
+        self._match_client()
+        e = self.entry
+        e.name, e.rep_name, e.fee, e.paid_amount = name, self.rep.text().strip(), fee, paid
+        e.invoice_issued = self.inv.currentIndex() == 1 and bool(fee)
+        e.invoice_date = from_qdate(self.inv_date.date()).isoformat() if e.invoice_issued else ""
+        e.paid_date = from_qdate(self.paid_date.date()).isoformat() if paid else ""
+        e.memo = self.memo.toPlainText()
+        self.accept()
+
+    def _delete(self) -> None:
+        if QMessageBox.question(self, "미수 내역 삭제", "이 미수 내역을 삭제할까요?") == QMessageBox.StandardButton.Yes:
             self.deleted = True
             self.accept()

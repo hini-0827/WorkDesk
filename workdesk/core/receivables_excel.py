@@ -172,6 +172,48 @@ def export_month(path: str, rows: list[R.Row], month: str, group: Optional[str] 
     return len(rows)
 
 
+def export_agency_month(path: str, rows: list[R.AgencyRow], summary: R.AgencySummary, month: str,
+                        view: str = "전체", today: Optional[date] = None) -> int:
+    """신고대리 월별 보고서 (상호명·대표자·수수료·세금계산서·입금일·입금액·미수·메모)."""
+    today = today or date.today()
+    wb = Workbook()
+    ws = wb.active
+    y, m = int(month[:4]), int(month[5:7])
+    ws.title = f"{y}년 {m}월"
+    cols = ["No", "상호명", "대표자", "수수료", "세금계산서", "발급일", "입금일", "입금액", "미수", "메모"]
+    r0 = _title(ws, f"{y}년 {m}월 미수관리 (신고대리)",
+                f"보기: {view} · {len(rows)}건 · 작성일 {today.isoformat()}", len(cols))
+    r0 = _summary(ws, r0, [("청구액", summary.billed), ("입금액", summary.paid), ("이 달 미수", summary.unpaid),
+                           ("누적 미수", summary.cumulative_unpaid), ("세금계산서 미발급", f"{summary.not_issued}건")])
+    _header(ws, r0, cols)
+    for i, row in enumerate(rows, 1):
+        r = r0 + i
+        inv = row.invoice
+        inv_date = row.entry.invoice_date if row.entry else row.legacy.record.invoice_date
+        vals = [(i, dict(align=CENTER)), (row.name, dict(bold=True, align=LEFT)), (row.rep_name, dict(align=CENTER)),
+                (row.fee, dict(money=True)),
+                (inv, dict(align=CENTER, color=None if inv == "발급" else (_WARN if inv == "일부" else _RED))),
+                (_d(inv_date), dict(align=CENTER)), (_d(row.paid_date), dict(align=CENTER)),
+                (row.paid_amount, dict(money=True)),
+                (row.unpaid, dict(money=True, bold=bool(row.unpaid), color=_RED if row.unpaid else None)),
+                (row.memo, dict(align=LEFT))]
+        for col, (v, kw) in enumerate(vals, 1):
+            _put(ws, r, col, v, **kw)
+    r = r0 + len(rows) + 1
+    sums = {4: sum(x.fee for x in rows), 8: sum(x.paid_amount for x in rows), 9: sum(x.unpaid for x in rows)}
+    for col in range(1, len(cols) + 1):
+        if col == 2:
+            _put(ws, r, col, "합계", bold=True, align=CENTER, fill=_TOTAL_FILL)
+        elif col in sums:
+            _put(ws, r, col, sums[col], money=True, bold=True, fill=_TOTAL_FILL,
+                 color=_RED if col == 9 and sums[col] else None)
+        else:
+            _put(ws, r, col, "", fill=_TOTAL_FILL)
+    _finish(ws, r0, [5, 24, 12, 13, 11, 12, 12, 13, 13, 36])
+    wb.save(path)
+    return len(rows)
+
+
 # ---------------- 연간 ----------------
 def export_year(path: str, db, year: int, group: Optional[str] = None, today: Optional[date] = None) -> int:
     """연간 보고서(연간 미수 + 세금계산서 대조)를 저장. 거래처 수(연간 미수 기준)."""
