@@ -274,6 +274,14 @@ class UiSmokeTest(unittest.TestCase):
         dlg.size_box.setValue(11)
         dlg._set_bg("#F7F4EE")
         dlg._save()
+        # 거래처 목록 표도 바뀐 글꼴·크기를 따름
+        clients.apply_view()
+        self.app.processEvents()
+        if clients.table.table.rowCount():
+            it = clients.table.table.item(0, 1)
+            self.assertEqual(it.font().family(), self.app.font().family())
+            self.assertEqual(it.font().pixelSize(), self.app.font().pixelSize())
+            self.assertTrue(it.font().bold())
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부

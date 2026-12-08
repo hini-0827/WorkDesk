@@ -1,7 +1,8 @@
 """오른쪽 거래처 목록(표)과 필터 팝업."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEvent, Qt, Signal
+from PySide6.QtGui import QFontMetrics
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QFrame, QGridLayout, QHBoxLayout,
                                QHeaderView, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
@@ -65,7 +66,18 @@ class ClientTable(Card):
         self.table.cellClicked.connect(self._clicked)
         self.body.addWidget(self.table, 1)
 
+    def changeEvent(self, e):
+        """화면 설정에서 글꼴·크기를 바꾸면 목록을 새 글꼴로 다시 그린다."""
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.FontChange and hasattr(self, "_clients"):
+            self.set_clients(self._clients, self._total)
+
     def set_clients(self, clients: list[Client], total: int) -> None:
+        self._clients, self._total = clients, total
+        base = self.table.font()                         # 현재 화면 설정 글꼴
+        bold = theme.sized(base, 0, bold=True)
+        self.table.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
+        self.table.horizontalHeader().setFont(theme.sized(base, 0))
         self.table.setSortingEnabled(False)
         self.table.setRowCount(len(clients))
         for r, c in enumerate(clients):
@@ -80,10 +92,7 @@ class ClientTable(Card):
                     it = QTableWidgetItem(v)
                 if col == 0:
                     it.setData(Qt.ItemDataRole.UserRole, c.id)
-                if col == 1:
-                    f = it.font()
-                    f.setBold(True)
-                    it.setFont(f)
+                it.setFont(bold if col == 1 else base)
                 if c.status == "폐업":
                     it.setForeground(QColor(theme.TEXT_MUTED))
                 self.table.setItem(r, col, it)
