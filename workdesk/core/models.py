@@ -120,3 +120,16 @@ class AgencyFee:
     @property
     def unpaid(self) -> int:
         return max(self.fee - self.paid_amount, 0)
+
+
+@dataclass
+class ClientMemo:
+    """거래처별 메모. 거래처마다 고정 메모는 1건만 (맨 위), 중요 메모는 별표."""
+    id: Optional[int] = None
+    client_id: int = 0
+    memo_date: str = ""         # YYYY-MM-DD
+    content: str = ""
+    pinned: bool = False
+    important: bool = False
+    created_at: str = ""
+    updated_at: str = ""

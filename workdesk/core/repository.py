@@ -13,9 +13,9 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from . import crypto, recurrence
-from .models import AgencyFee, Client, Event, Receivable, Task
+from .models import AgencyFee, Client, ClientMemo, Event, Receivable, Task
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -113,6 +113,18 @@ CREATE TABLE IF NOT EXISTS agency_fees (
     updated_at     TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_agency_month ON agency_fees(month);
+
+CREATE TABLE IF NOT EXISTS client_memos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id  INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    memo_date  TEXT NOT NULL,
+    content    TEXT NOT NULL DEFAULT '',
+    pinned     INTEGER NOT NULL DEFAULT 0,
+    important  INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_memo_client ON client_memos(client_id);
 """
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, zip_code, rep_name, vat_type, status, "
@@ -521,3 +533,48 @@ class Database:
     def delete_agency_fee(self, fee_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM agency_fees WHERE id=?", (fee_id,))
+
+    # ---------------- 거래처 메모 ----------------
+    @staticmethod
+    def _row_to_memo(r) -> ClientMemo:
+        return ClientMemo(id=r["id"], client_id=r["client_id"], memo_date=r["memo_date"], content=r["content"],
+                          pinned=bool(r["pinned"]), important=bool(r["important"]),
+                          created_at=r["created_at"], updated_at=r["updated_at"])
+
+    def list_memos(self, client_id: Optional[int] = None) -> list[ClientMemo]:
+        """client_id 를 주면 그 거래처 메모만, 없으면 전체. (화면 순서는 core.memos.sort_memos)"""
+        if client_id is None:
+            rows = self.conn.execute("SELECT * FROM client_memos ORDER BY memo_date DESC, id DESC")
+        else:
+            rows = self.conn.execute("SELECT * FROM client_memos WHERE client_id=? ORDER BY memo_date DESC, id DESC",
+                                     (client_id,))
+        return [self._row_to_memo(r) for r in rows.fetchall()]
+
+    def memo_counts(self) -> dict[int, int]:
+        return {r[0]: r[1] for r in self.conn.execute(
+            "SELECT client_id, COUNT(*) FROM client_memos GROUP BY client_id").fetchall()}
+
+    def save_memo(self, m: ClientMemo) -> int:
+        """저장. 고정 메모로 저장하면 같은 거래처의 다른 고정 메모는 해제된다 (거래처마다 1건)."""
+        now = _now()
+        with self.conn:
+            if m.pinned:
+                self.conn.execute("UPDATE client_memos SET pinned=0 WHERE client_id=? AND pinned=1 AND id IS NOT ?",
+                                  (m.client_id, m.id))
+            if m.id is None:
+                cur = self.conn.execute(
+                    "INSERT INTO client_memos(client_id, memo_date, content, pinned, important, created_at, updated_at)"
+                    " VALUES(?,?,?,?,?,?,?)",
+                    (m.client_id, m.memo_date, m.content, int(m.pinned), int(m.important), now, now))
+                m.id = int(cur.lastrowid)
+                m.created_at = now
+            else:
+                self.conn.execute(
+                    "UPDATE client_memos SET client_id=?, memo_date=?, content=?, pinned=?, important=?, updated_at=?"
+                    " WHERE id=?", (m.client_id, m.memo_date, m.content, int(m.pinned), int(m.important), now, m.id))
+            m.updated_at = now
+        return m.id
+
+    def delete_memo(self, memo_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM client_memos WHERE id=?", (memo_id,))

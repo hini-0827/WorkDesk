@@ -65,7 +65,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db))
         win.show()
         self.app.processEvents()
-        home, schedule, tasks, clients, recv = win.pages
+        home, schedule, tasks, clients, recv, memo_page = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -278,7 +278,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처 관리", "미수관리"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처 관리", "미수관리", "메모"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -553,6 +553,85 @@ class UiSmokeTest(unittest.TestCase):
         recv._refresh_year()
         recv._year_cell_open(0, int(recv.month[5:7]))
         self.assertEqual(recv.stack.currentIndex(), 0)
+
+        # 메모 탭: 거래처 고르기 → 메모 추가 · 고정 1건 맨 위 · 중요 · 일반(날짜 최신순) · 검색 · 상세 검색
+        from workdesk.ui.memos import page as MP
+        from workdesk.core.models import ClientMemo
+        win.switch_to(5)
+        self.assertIs(win.stack.currentWidget(), memo_page)
+        self.assertFalse(memo_page.add_btn.isEnabled())                       # 거래처 고르기 전
+        memo_page.open_client(saved.id)
+        self.assertTrue(memo_page.add_btn.isEnabled())
+        self.assertEqual(memo_page.title.text(), db.get_client(saved.id).name)
+
+        def add(text, d, important=False, pinned=False):
+            dlg = memo_page.new_memo_dialog()
+            dlg.content.setPlainText(text)
+            dlg.date.setDate(QDate.fromString(d, "yyyy-MM-dd"))
+            dlg.important.setChecked(important)
+            dlg.pinned.setChecked(pinned)
+            dlg._save()
+            self.assertEqual(dlg.result(), 1)
+            memo_page.save_from_dialog(dlg)
+            return dlg.memo
+
+        add("일반 오래된 메모", "2026-10-01")
+        add("일반 최신 메모 부가세", "2026-12-01")
+        add("중요한 메모", "2026-09-01", important=True)
+        p1 = add("첫 고정 메모", "2026-01-01", pinned=True)
+        p2 = add("새 고정 메모 부가세", "2026-02-01", pinned=True)
+        order = [c.memo.content for c in memo_page.cards]
+        self.assertEqual(order, ["새 고정 메모 부가세", "중요한 메모", "일반 최신 메모 부가세", "일반 오래된 메모",
+                                 "첫 고정 메모"])                              # 고정은 1건만 → 예전 고정은 일반으로
+        self.assertTrue(memo_page.cards[0].property("pinned"))
+        self.assertFalse(any(m.pinned for m in db.list_memos(saved.id) if m.id == p1.id))
+        # 별 단추로 중요 표시 → 중요 묶음으로 이동 (중요 안에서도 날짜 최신순)
+        memo_page.cards[3].star_btn.click()
+        self.app.processEvents()
+        self.assertEqual([c.memo.content for c in memo_page.cards][1:3], ["일반 오래된 메모", "중요한 메모"])
+        self.assertTrue(memo_page.cards[1].memo.important)
+        # 고정 단추: 다른 메모를 고정하면 예전 고정은 풀림
+        memo_page.cards[1].pin_btn.click()
+        self.app.processEvents()
+        self.assertEqual(memo_page.cards[0].memo.content, "일반 오래된 메모")
+        self.assertEqual(sum(1 for m in db.list_memos(saved.id) if m.pinned), 1)
+        # 이 페이지 안 검색
+        memo_page.search.setText("부가세")
+        self.app.processEvents()
+        self.assertEqual(len(memo_page.cards), 2)
+        self.assertIn("검색 결과 2건", memo_page.sub.text())
+        memo_page.search.setText("없는말")
+        self.assertTrue(memo_page.empty.isVisibleTo(memo_page) and not memo_page.cards)
+        memo_page.search.clear()
+        # 상세 검색: 모든 거래처, 거래처 지정, 기간, 중요만 → 결과 더블클릭으로 이동
+        other = next(c for c in db.list_clients() if c.id != saved.id)
+        db.save_memo(ClientMemo(client_id=other.id, memo_date="2026-12-05", content="다른 거래처 부가세 자료"))
+        adv = MP.AdvancedSearchDialog(db, memo_page.client, win)
+        adv.keyword.setText("부가세")
+        self.assertEqual(len(adv.run()), 3)
+        adv.client_cb.setCurrentIndex(adv.client_cb.findData(other.id))
+        self.assertEqual([h.client.id for h in adv.run()], [other.id])
+        adv.client_cb.setCurrentIndex(0)
+        adv.important_only.setChecked(True)
+        self.assertEqual(len(adv.run()), 0)
+        adv.important_only.setChecked(False)
+        adv.use_period.setChecked(True)
+        adv.d_from.setDate(QDate(2026, 12, 3))
+        adv.d_to.setDate(QDate(2026, 12, 31))
+        hits = adv.run()
+        self.assertEqual(len(hits), 1)
+        adv.open_memo.connect(memo_page.jump_to)
+        adv._open_row(0)
+        self.app.processEvents()
+        self.assertEqual(memo_page.client.id, other.id)
+        self.assertEqual(memo_page.cards[0].memo.id, hits[0].memo.id)
+        adv.close()
+        # 삭제
+        memo_page.delete_memo(memo_page.cards[0].memo, confirm=False)
+        self.assertEqual(db.list_memos(other.id), [])
+        self.assertIn("<span", MP.highlight("부가세 <b>", "부가세"))
+        self.assertNotIn("<b>", MP.highlight("부가세 <b>", "부가세"))
+        self.assertTrue(p2.id)
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")

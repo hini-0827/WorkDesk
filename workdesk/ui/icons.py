@@ -38,12 +38,19 @@ _PATHS = {
     "arrow-right": '<path d="M5 12h13"/><path d="m13 6 6 6-6 6"/>',
     "copy": '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/>',
     "x": '<path d="M6 6l12 12M18 6 6 18"/>',
+    "star": '<path d="M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.7L12 16.8l-5.2 2.7 1-5.7-4.2-4.1 5.8-.9z"/>',
+    "star-fill": '<path fill="{c}" d="M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.7L12 16.8l-5.2 2.7 1-5.7-4.2-4.1 5.8-.9z"/>',
+    "pin": '<path d="M9 3.5h6l-.8 6 3.3 3.5H6.5L9.8 9.5z"/><path d="M12 13v7.5"/>',
+    "pin-fill": '<path fill="{c}" d="M9 3.5h6l-.8 6 3.3 3.5H6.5L9.8 9.5z"/><path d="M12 13v7.5"/>',
+    "note": '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/><path d="M8.5 9h7M8.5 12h4"/>',
+
 }
 
 
 def _svg(name: str, color: str, stroke: float = 1.8) -> bytes:
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="{color}" '
-            f'stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">{_PATHS[name]}</svg>'
+            f'stroke-width="{stroke}" stroke-linecap="round" stroke-linejoin="round">'
+            f'{_PATHS[name].replace("{c}", color)}</svg>'
             ).encode()
 
 
