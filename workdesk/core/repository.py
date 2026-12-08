@@ -15,7 +15,7 @@ from typing import Iterable, Optional
 from . import crypto, recurrence
 from .models import Client, Event, Receivable, Task
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS receivables (
     memo           TEXT NOT NULL DEFAULT '',
     created_at     TEXT NOT NULL,
     updated_at     TEXT NOT NULL,
+    adjust_amount  INTEGER NOT NULL DEFAULT 0,
+    adjust_invoice_issued INTEGER NOT NULL DEFAULT 0,
+    adjust_invoice_date   TEXT NOT NULL DEFAULT '',
     UNIQUE(client_id, month)
 );
 CREATE INDEX IF NOT EXISTS idx_recv_month ON receivables(month);
@@ -133,6 +136,16 @@ class Database:
                          ("repeat", "TEXT NOT NULL DEFAULT ''"), ("repeat_until", "TEXT NOT NULL DEFAULT ''")):
             if col not in ecols:
                 self.conn.execute(f"ALTER TABLE events ADD COLUMN {col} {ddl}")
+        rcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(receivables)")}
+        for col, ddl in (("adjust_amount", "INTEGER NOT NULL DEFAULT 0"),
+                         ("adjust_invoice_issued", "INTEGER NOT NULL DEFAULT 0"),
+                         ("adjust_invoice_date", "TEXT NOT NULL DEFAULT ''")):
+            if col not in rcols:
+                self.conn.execute(f"ALTER TABLE receivables ADD COLUMN {col} {ddl}")
+        old_ver = int(self._get_meta("schema_version") or 0)
+        if old_ver < 4:
+            # v1.4.0 은 기장료에 부가세 10%를 자동으로 더했으나, 기장료가 곧 총 청구액이므로 자동 부가세를 없앤다
+            self.conn.execute("UPDATE receivables SET vat = 0 WHERE vat > 0 AND vat = supply / 10")
         self._set_meta("schema_version", str(SCHEMA_VERSION))
 
     # ---------------- meta / 비밀번호 ----------------
@@ -395,7 +408,9 @@ class Database:
     def _row_to_recv(r) -> Receivable:
         return Receivable(id=r["id"], client_id=r["client_id"], month=r["month"], supply=r["supply"], vat=r["vat"],
                           invoice_issued=bool(r["invoice_issued"]), invoice_date=r["invoice_date"],
-                          paid_amount=r["paid_amount"], paid_date=r["paid_date"], memo=r["memo"])
+                          paid_amount=r["paid_amount"], paid_date=r["paid_date"], memo=r["memo"],
+                          adjust_amount=r["adjust_amount"], adjust_invoice_issued=bool(r["adjust_invoice_issued"]),
+                          adjust_invoice_date=r["adjust_invoice_date"])
 
     def list_receivables(self, month: str = "", until_month: str = "") -> list[Receivable]:
         """month 를 주면 그 달만, until_month 를 주면 그 달까지(포함) 전부."""
@@ -412,13 +427,17 @@ class Database:
         with self.conn:
             self.conn.execute(
                 "INSERT INTO receivables(client_id, month, supply, vat, invoice_issued, invoice_date, paid_amount,"
-                " paid_date, memo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+                " paid_date, memo, created_at, updated_at, adjust_amount, adjust_invoice_issued,"
+                " adjust_invoice_date) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)"
                 " ON CONFLICT(client_id, month) DO UPDATE SET supply=excluded.supply, vat=excluded.vat,"
                 " invoice_issued=excluded.invoice_issued, invoice_date=excluded.invoice_date,"
                 " paid_amount=excluded.paid_amount, paid_date=excluded.paid_date, memo=excluded.memo,"
-                " updated_at=excluded.updated_at",
+                " updated_at=excluded.updated_at, adjust_amount=excluded.adjust_amount,"
+                " adjust_invoice_issued=excluded.adjust_invoice_issued,"
+                " adjust_invoice_date=excluded.adjust_invoice_date",
                 (r.client_id, r.month, r.supply, r.vat, int(r.invoice_issued), r.invoice_date, r.paid_amount,
-                 r.paid_date, r.memo, now, now))
+                 r.paid_date, r.memo, now, now, r.adjust_amount, int(r.adjust_invoice_issued),
+                 r.adjust_invoice_date))
             row = self.conn.execute("SELECT id FROM receivables WHERE client_id=? AND month=?",
                                     (r.client_id, r.month)).fetchone()
         r.id = int(row["id"])

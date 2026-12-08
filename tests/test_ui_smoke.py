@@ -243,32 +243,45 @@ class UiSmokeTest(unittest.TestCase):
         clients.apply_view()
         clients.show_list()
 
-        # 미수관리: 기장료 150,000 → 부가세 포함 165,000 청구, 세금계산서 클릭 토글, 전액 입금
+        # 미수관리: 기장료 = 총 청구액, 조정료·입금 표에서 바로 입력, 계산서 드롭다운, 연간 미수
+        from workdesk.ui.receivables import page as RP
         win.switch_to(4)
         self.assertIs(win.stack.currentWidget(), recv)
         target = next(r for r in recv.rows if r.client.id == saved.id)
-        self.assertEqual(target.record.total, 165000)
-        self.assertFalse(target.saved)
+        self.assertEqual(target.record.total, 150000)
         recv._create_month()
-        self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).saved)
-        row_i = next(i for i in range(recv.table.rowCount())
-                     if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id)
-        recv._on_click(row_i, 5)                                     # 세금계산서 발급
-        recv.table.selectRow(next(i for i in range(recv.table.rowCount())
-                                  if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id))
-        recv._pay_full_selected()
+
+        def row_index():
+            return next(i for i in range(recv.table.rowCount())
+                        if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id)
+
+        recv.table.item(row_index(), RP.C_ADJ).setText("300,000")          # 조정료 입력
+        self.app.processEvents()
+        recv.table.item(row_index(), RP.C_PAID).setText("200000")          # 입금액 입력
+        self.app.processEvents()
+        recv.table.item(row_index(), RP.C_PAIDDATE).setText("12.5")        # 입금일 입력
+        self.app.processEvents()
+        recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 계산서 발급
+        self.app.processEvents()
+        recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 계산서 발급
+        self.app.processEvents()
         rec = next(r for r in recv.rows if r.client.id == saved.id).record
-        self.assertTrue(rec.invoice_issued)
-        self.assertEqual((rec.paid_amount, rec.unpaid), (165000, 0))
-        from workdesk.ui.receivables.page import ReceivableDialog
-        rd = ReceivableDialog(next(r for r in recv.rows if r.client.id == saved.id), True, win)
-        rd.paid.setText("100,000")
-        rd._save()
-        self.assertEqual(rd.rec.paid_amount, 100000)
-        recv._shift(-1)
-        recv._shift(1)
-        recv.view_seg.set_value("미수만")
-        recv._fill()
+        self.assertEqual((rec.fee, rec.adjust_amount, rec.total, rec.paid_amount, rec.unpaid),
+                         (150000, 300000, 450000, 200000, 250000))
+        self.assertEqual(rec.paid_date, f"{recv.month[:4]}-12-05")
+        self.assertTrue(rec.invoice_issued and rec.adjust_invoice_issued)
+        self.assertEqual(RP.parse_date_input("2026-12-08", 2026), ("2026-12-08", None))
+        self.assertEqual(RP.parse_date_input("1208", 2026), ("2026-12-08", None))
+        self.assertIsNotNone(RP.parse_date_input("13.40", 2026)[1])
+        rd = RP.ReceivableDialog(next(r for r in recv.rows if r.client.id == saved.id), win)
+        rd._fill_full()
+        self.assertEqual(rd.paid.text(), "450,000")
+        recv.mode_seg.set_value("연간")
+        recv.refresh()
+        self.assertEqual(recv.stack.currentIndex(), 1)
+        self.assertIn("250,000", recv.y_unpaid.value.text())
+        recv._year_cell_open(0, int(recv.month[5:7]))
+        self.assertEqual(recv.stack.currentIndex(), 0)
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")

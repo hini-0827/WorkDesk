@@ -1,14 +1,15 @@
-"""미수관리 탭: 거래처 기장료 기준 월별 청구 · 세금계산서 발급 · 입금 · 미수."""
+"""미수관리 탭: 거래처 기장료(=총 청구액) 기준 월별 청구 · 조정료 · 세금계산서 · 입금 · 미수, 연간 미수 총액."""
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, Qt
+from PySide6.QtCore import QDate, Qt, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDateEdit, QDialog, QFormLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+                               QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
 from ...core import receivables as R
 from ...core.models import Receivable
@@ -17,15 +18,15 @@ from .. import icons, theme
 from ..home.page import _flat_icon_button
 from ..widgets import AppContext, BasePage, Card, Segment, from_qdate, label, parse_iso, to_qdate
 
-COLS = ["상호명", "대표자", "공급가액", "부가세", "청구액", "세금계산서", "발급일", "입금액", "입금일", "미수액",
-        "누적 미수", "메모"]
-C_NAME, C_REP, C_SUPPLY, C_VAT, C_TOTAL, C_INV, C_INVDATE, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM, C_MEMO = range(12)
-MONEY_COLS = {C_SUPPLY, C_VAT, C_TOTAL, C_PAID, C_UNPAID, C_CUM}
+ISSUED, NOT_ISSUED = "발급", "미발급"
 
-
-class _Num(QTableWidgetItem):
-    def __lt__(self, other):
-        return (self.data(Qt.ItemDataRole.UserRole) or 0) < (other.data(Qt.ItemDataRole.UserRole) or 0)
+# ---- 월별 표 열 ----
+COLS = ["상호명", "대표자", "기장료", "기장료 계산서", "조정료", "조정료 계산서", "청구 합계", "입금액", "입금일",
+        "미수액", "누적 미수", "메모"]
+(C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
+ C_MEMO) = range(12)
+MONEY_COLS = {C_FEE, C_ADJ, C_TOTAL, C_PAID, C_UNPAID, C_CUM}
+EDITABLE_COLS = {C_ADJ, C_PAID, C_PAIDDATE, C_MEMO}      # 표에서 바로 입력하는 칸
 
 
 def _money(v: int) -> str:
@@ -37,10 +38,37 @@ def _short_date(s: str) -> str:
     return f"{d.month}.{d.day}" if d else ""
 
 
+def parse_date_input(text: str, year: int) -> tuple[Optional[str], Optional[str]]:
+    """'2026-12-08', '12.8', '12/8', '1208' 같은 입력을 YYYY-MM-DD 로. (값, 오류). 빈칸은 ("", None)."""
+    t = text.strip()
+    if not t:
+        return "", None
+    nums = [int(x) for x in re.findall(r"\d+", t)]
+    try:
+        if len(nums) == 3:
+            y, m, d = nums
+            y = y + 2000 if y < 100 else y
+        elif len(nums) == 2:
+            y, (m, d) = year, nums
+        elif len(nums) == 1 and len(t) in (3, 4):
+            y, m, d = year, int(t[:-2]), int(t[-2:])
+        else:
+            raise ValueError
+        return date(y, m, d).isoformat(), None
+    except ValueError:
+        return None, "날짜는 2026-12-08 또는 12.8 처럼 입력하세요."
+
+
+class _Num(QTableWidgetItem):
+    def __lt__(self, other):
+        return (self.data(Qt.ItemDataRole.UserRole) or 0) < (other.data(Qt.ItemDataRole.UserRole) or 0)
+
+
 class _StatCard(Card):
     def __init__(self, title: str, color: str = theme.TEXT):
         super().__init__(margins=(18, 12, 18, 12), spacing=2)
-        self.body.addWidget(label(title, "muted"))
+        self.title_lb = label(title, "muted")
+        self.body.addWidget(self.title_lb)
         self.value = QLabel("0")
         self.value.setStyleSheet(f"color: {color}; font-weight: 800;")
         self.value.setFont(theme.sized(QApplication.font(), 6, bold=True))
@@ -49,27 +77,61 @@ class _StatCard(Card):
         self.body.addWidget(self.sub)
 
 
+def _table(cols: list[str]) -> QTableWidget:
+    t = QTableWidget(0, len(cols))
+    t.setHorizontalHeaderLabels(cols)
+    t.verticalHeader().setVisible(False)
+    t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+    t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+    t.setShowGrid(False)
+    hh = t.horizontalHeader()
+    hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+    hh.setMinimumSectionSize(52)
+    return t
+
+
 class ReceivablesPage(BasePage):
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(ctx, parent)
         self.month = R.month_str(date.today())
-        self.vat_on = ctx.db.get_setting("receivable_vat", "1") == "1"
+        self.year = date.today().year
         self.rows: list[R.Row] = []
+        self._filling = False
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(14)
-        root.addWidget(label("미수관리", "pageTitle"))
-        root.addWidget(label("상태가 ‘기장’인 거래처의 기장료를 기준으로 월별 청구, 세금계산서 발급, 입금, 미수를 관리합니다. "
-                             "행을 더블클릭하면 자세히 입력합니다.", "sub"))
+        top = QHBoxLayout()
+        top.addWidget(label("미수관리", "pageTitle"))
+        top.addSpacing(12)
+        self.mode_seg = Segment(["월별", "연간"], "월별")
+        self.mode_seg.changed.connect(self._set_mode)
+        top.addWidget(self.mode_seg, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addStretch(1)
+        root.addLayout(top)
+        self.desc = label("", "sub")
+        root.addWidget(self.desc)
 
-        # ---- 월 이동 · 설정 ----
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_month_view())
+        self.stack.addWidget(self._build_year_view())
+        root.addWidget(self.stack, 1)
+
+        ctx.clients_changed.connect(self.refresh)
+        self.refresh()
+
+    # ================= 월별 화면 =================
+    def _build_month_view(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
         bar = QHBoxLayout()
         bar.setSpacing(6)
         prev_b = _flat_icon_button("chev-left", "이전 달")
         next_b = _flat_icon_button("chev-right", "다음 달")
-        prev_b.clicked.connect(lambda: self._shift(-1))
-        next_b.clicked.connect(lambda: self._shift(1))
+        prev_b.clicked.connect(lambda: self._shift_month(-1))
+        next_b.clicked.connect(lambda: self._shift_month(1))
         self.month_lb = label("", "cardTitle")
         this_b = QPushButton("이번 달")
         this_b.clicked.connect(lambda: self._set_month(R.month_str(date.today())))
@@ -78,13 +140,6 @@ class ReceivablesPage(BasePage):
         bar.addWidget(next_b)
         bar.addSpacing(6)
         bar.addWidget(this_b)
-        bar.addSpacing(14)
-        self.vat_cb = QCheckBox("기장료에 부가세 10% 별도 청구")
-        self.vat_cb.setChecked(self.vat_on)
-        self.vat_cb.setToolTip("켜면 기장료를 공급가액으로 보고 부가세 10%를 더해 청구합니다.\n"
-                               "이미 만든 청구 금액은 바뀌지 않고, 새로 만드는 청구부터 적용됩니다.")
-        self.vat_cb.toggled.connect(self._toggle_vat)
-        bar.addWidget(self.vat_cb)
         bar.addStretch(1)
         self.create_btn = QPushButton()
         self.create_btn.setProperty("primary", True)
@@ -92,20 +147,18 @@ class ReceivablesPage(BasePage):
         self.create_btn.setToolTip("이 달 청구 기록이 없는 기장 거래처의 청구를 현재 기장료로 만듭니다.")
         self.create_btn.clicked.connect(self._create_month)
         bar.addWidget(self.create_btn)
-        root.addLayout(bar)
+        lay.addLayout(bar)
 
-        # ---- 요약 ----
         stats = QHBoxLayout()
         stats.setSpacing(14)
         self.st_billed = _StatCard("이 달 청구액")
         self.st_paid = _StatCard("입금액", theme.SUCCESS)
         self.st_unpaid = _StatCard("이 달 미수", theme.DANGER)
         self.st_inv = _StatCard("세금계산서 미발급", theme.KIND_COLORS["deadline"][0])
-        for w in (self.st_billed, self.st_paid, self.st_unpaid, self.st_inv):
-            stats.addWidget(w, 1)
-        root.addLayout(stats)
+        for c in (self.st_billed, self.st_paid, self.st_unpaid, self.st_inv):
+            stats.addWidget(c, 1)
+        lay.addLayout(stats)
 
-        # ---- 목록 ----
         card = Card(margins=(8, 14, 8, 8), spacing=8)
         head = QHBoxLayout()
         head.setContentsMargins(12, 0, 12, 0)
@@ -127,49 +180,97 @@ class ReceivablesPage(BasePage):
         self.full_btn.clicked.connect(self._pay_full_selected)
         head.addWidget(self.full_btn)
         card.body.addLayout(head)
+        card.body.addWidget(label("  조정료·입금액·입금일·메모 칸은 더블클릭해 바로 입력합니다. 세금계산서는 칸의 목록에서 "
+                                  "발급/미발급을 고릅니다. 다른 칸을 더블클릭하면 상세 입력 창이 열립니다.", "muted"))
 
-        self.table = QTableWidget(0, len(COLS))
-        self.table.setHorizontalHeaderLabels(COLS)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setShowGrid(False)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
-        hh.setMinimumSectionSize(56)
-        self.table.cellClicked.connect(self._on_click)
-        self.table.cellDoubleClicked.connect(lambda r, _c: self._open_row(r))
+        self.table = _table(COLS)
+        self.table.horizontalHeader().setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
+                                   | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.table.cellDoubleClicked.connect(self._on_double_click)
+        self.table.itemChanged.connect(self._on_item_changed)
         card.body.addWidget(self.table, 1)
         self.empty = label("이 달 미수관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
                            "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
         card.body.addWidget(self.empty)
-        root.addWidget(card, 1)
+        lay.addWidget(card, 1)
+        return w
 
-        ctx.clients_changed.connect(self.refresh)
-        self.refresh()
+    # ================= 연간 화면 =================
+    def _build_year_view(self) -> QWidget:
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(14)
+        bar = QHBoxLayout()
+        bar.setSpacing(6)
+        prev_b = _flat_icon_button("chev-left", "이전 해")
+        next_b = _flat_icon_button("chev-right", "다음 해")
+        prev_b.clicked.connect(lambda: self._set_year(self.year - 1))
+        next_b.clicked.connect(lambda: self._set_year(self.year + 1))
+        self.year_lb = label("", "cardTitle")
+        this_b = QPushButton("올해")
+        this_b.clicked.connect(lambda: self._set_year(date.today().year))
+        bar.addWidget(prev_b)
+        bar.addWidget(self.year_lb)
+        bar.addWidget(next_b)
+        bar.addSpacing(6)
+        bar.addWidget(this_b)
+        bar.addStretch(1)
+        lay.addLayout(bar)
 
-    # ================= 데이터 =================
+        stats = QHBoxLayout()
+        stats.setSpacing(14)
+        self.y_billed = _StatCard("연간 청구액")
+        self.y_paid = _StatCard("연간 입금액", theme.SUCCESS)
+        self.y_unpaid = _StatCard("연간 미수 총액", theme.DANGER)
+        for c in (self.y_billed, self.y_paid, self.y_unpaid):
+            stats.addWidget(c, 1)
+        lay.addLayout(stats)
+
+        card = Card(margins=(8, 14, 8, 8), spacing=8)
+        head = QHBoxLayout()
+        head.setContentsMargins(12, 0, 12, 0)
+        head.addWidget(label("거래처별 월 미수", "cardTitle"))
+        self.y_count = label("", "count")
+        head.addWidget(self.y_count)
+        head.addStretch(1)
+        head.addWidget(label("월 칸을 더블클릭하면 그 달 화면으로 이동합니다", "muted"))
+        card.body.addLayout(head)
+        self.ytable = _table(["상호명"] + [f"{m}월" for m in range(1, 13)] + ["연간 미수"])
+        self.ytable.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.ytable.horizontalHeader().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        self.ytable.cellDoubleClicked.connect(self._year_cell_open)
+        card.body.addWidget(self.ytable, 1)
+        lay.addWidget(card, 1)
+        return w
+
+    # ================= 새로 고침 =================
     def on_activated(self) -> None:
         self.refresh()
 
     def refresh(self) -> None:
+        if self.mode_seg.value() == "연간":
+            self.desc.setText("그 해 1~12월 청구 기록을 기준으로 거래처별·월별 미수와 연간 미수 총액을 보여줍니다.")
+            self.stack.setCurrentIndex(1)
+            self._refresh_year()
+            return
+        self.desc.setText("상태가 ‘기장’인 거래처의 기장료를 그 달 총 청구액으로 보고, 조정료·세금계산서·입금·미수를 관리합니다.")
+        self.stack.setCurrentIndex(0)
         y, m = int(self.month[:4]), int(self.month[5:7])
         self.month_lb.setText(f"{y}년 {m}월")
-        self.rows = R.build_month(self.ctx.db, self.month, self.vat_on)
+        self.rows = R.build_month(self.ctx.db, self.month)
         s = R.summarize(self.rows)
         self.st_billed.value.setText(f"{s.billed:,}원")
-        self.st_billed.sub.setText(f"{sum(1 for r in self.rows if r.record.total)}곳")
+        self.st_billed.sub.setText(f"{sum(1 for r in self.rows if r.record.total)}곳 · 기장료+조정료")
         self.st_paid.value.setText(f"{s.paid:,}원")
-        rate = round(s.paid * 100 / s.billed) if s.billed else 0
-        self.st_paid.sub.setText(f"입금률 {rate}%")
+        self.st_paid.sub.setText(f"입금률 {round(s.paid * 100 / s.billed) if s.billed else 0}%")
         self.st_unpaid.value.setText(f"{s.unpaid:,}원")
         self.st_unpaid.sub.setText(f"누적 미수 {s.cumulative_unpaid:,}원")
         self.st_inv.value.setText(f"{s.not_issued}건")
-        self.st_inv.sub.setText("청구액이 있는 거래처 기준")
+        self.st_inv.sub.setText("기장료·조정료 각각")
         self.create_btn.setText(f" 이 달 청구 만들기 ({s.not_created}곳)")
         self.create_btn.setVisible(s.not_created > 0)
         self._fill()
@@ -181,12 +282,27 @@ class ReceivablesPage(BasePage):
         for r in self.rows:
             if mode == "미수만" and r.cumulative_unpaid <= 0:
                 continue
-            if mode == "세금계산서 미발급" and (r.record.invoice_issued or not r.record.total):
+            if mode == "세금계산서 미발급" and not R.not_issued_count(r.record):
                 continue
             if q and q not in "".join(r.client.name.split()).casefold() and q not in r.client.rep_name.casefold():
                 continue
             out.append(r)
         return out
+
+    def _inv_combo(self, row: R.Row, adjust: bool) -> QComboBox:
+        rec = row.record
+        amount = rec.adjust_amount if adjust else rec.fee
+        issued = rec.adjust_invoice_issued if adjust else rec.invoice_issued
+        when = rec.adjust_invoice_date if adjust else rec.invoice_date
+        cb = QComboBox()
+        cb.addItems([NOT_ISSUED, ISSUED])
+        cb.setCurrentIndex(1 if issued else 0)
+        cb.setEnabled(bool(amount))
+        color = theme.SUCCESS if issued else theme.KIND_COLORS["deadline"][0]
+        cb.setStyleSheet(f"QComboBox {{ color: {color}; font-weight: 700; padding: 2px 8px; }}")
+        cb.setToolTip((f"발급일 {when}" if issued and when else "발급/미발급 선택") if amount else "금액이 없습니다")
+        cb.currentIndexChanged.connect(lambda i, cid=row.client.id, a=adjust: self._set_invoice(cid, a, i == 1))
+        return cb
 
     def _fill(self) -> None:
         rows = self._visible_rows()
@@ -194,16 +310,16 @@ class ReceivablesPage(BasePage):
         bold = theme.sized(base, 0, bold=True)
         muted = QColor(theme.TEXT_MUTED)
         t = self.table
-        t.setSortingEnabled(False)
+        self._filling = True
+        t.setRowCount(0)
         t.setRowCount(len(rows))
         for i, row in enumerate(rows):
             rec = row.record
             vals = {
                 C_NAME: row.client.name, C_REP: row.client.rep_name,
-                C_SUPPLY: rec.supply, C_VAT: rec.vat, C_TOTAL: rec.total, C_PAID: rec.paid_amount,
+                C_FEE: rec.fee, C_ADJ: rec.adjust_amount, C_TOTAL: rec.total, C_PAID: rec.paid_amount,
                 C_UNPAID: rec.unpaid, C_CUM: row.cumulative_unpaid,
-                C_INV: "", C_INVDATE: _short_date(rec.invoice_date), C_PAIDDATE: _short_date(rec.paid_date),
-                C_MEMO: rec.memo,
+                C_FEE_INV: "", C_ADJ_INV: "", C_PAIDDATE: _short_date(rec.paid_date), C_MEMO: rec.memo,
             }
             for col in range(len(COLS)):
                 v = vals[col]
@@ -213,59 +329,170 @@ class ReceivablesPage(BasePage):
                     it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 else:
                     it = QTableWidgetItem(str(v))
-                it.setFont(bold if col in (C_NAME, C_UNPAID, C_CUM) and (col == C_NAME or v) else base)
+                flags = it.flags() & ~Qt.ItemFlag.ItemIsEditable
+                if col in EDITABLE_COLS:
+                    flags |= Qt.ItemFlag.ItemIsEditable
+                it.setFlags(flags)
+                it.setFont(bold if col == C_NAME or (col in (C_UNPAID, C_CUM) and v) else base)
                 if col == C_NAME:
                     it.setData(Qt.ItemDataRole.UserRole, row.client.id)
                     it.setToolTip(row.client.name + ("" if row.saved else "\n(청구 전: 현재 기장료로 표시)"))
-                if col == C_INV:
-                    it.setText("발급" if rec.invoice_issued else ("미발급" if rec.total else ""))
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                    it.setForeground(QColor(theme.SUCCESS if rec.invoice_issued else theme.KIND_COLORS["deadline"][0]))
-                    it.setToolTip("클릭하면 발급/미발급이 바뀝니다")
                 if col in (C_UNPAID, C_CUM) and v:
                     it.setForeground(QColor(theme.DANGER))
-                if not row.saved and col not in (C_UNPAID, C_CUM, C_INV):
+                elif not row.saved and col not in EDITABLE_COLS:
                     it.setForeground(muted)
+                if col in EDITABLE_COLS:
+                    it.setToolTip("더블클릭해 입력")
                 t.setItem(i, col, it)
-        t.setSortingEnabled(True)
-        t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
+            t.setCellWidget(i, C_FEE_INV, self._inv_combo(row, adjust=False))
+            t.setCellWidget(i, C_ADJ_INV, self._inv_combo(row, adjust=True))
+        t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
+        self._filling = False
         self.count_lb.setText(f"{len(rows)}곳")
         self.empty.setVisible(not rows)
         t.setVisible(bool(rows))
 
-    def _row_at(self, table_row: int) -> Optional[R.Row]:
-        it = self.table.item(table_row, C_NAME)
-        return R.find_row(self.rows, int(it.data(Qt.ItemDataRole.UserRole))) if it else None
+    def _refresh_year(self) -> None:
+        self.year_lb.setText(f"{self.year}년")
+        yrows, s = R.build_year(self.ctx.db, self.year)
+        self.y_billed.value.setText(f"{s.billed:,}원")
+        self.y_billed.sub.setText(f"{len(yrows)}곳")
+        self.y_paid.value.setText(f"{s.paid:,}원")
+        self.y_paid.sub.setText(f"입금률 {round(s.paid * 100 / s.billed) if s.billed else 0}%")
+        self.y_unpaid.value.setText(f"{s.unpaid:,}원")
+        self.y_unpaid.sub.setText(f"미수 거래처 {s.unpaid_clients}곳")
+        base = QApplication.font()
+        bold = theme.sized(base, 0, bold=True)
+        red = QColor(theme.DANGER)
+        t = self.ytable
+        t.setRowCount(len(yrows) + 1)
+        for i, yr in enumerate(yrows):
+            name = QTableWidgetItem(yr.client.name)
+            name.setFont(bold)
+            name.setData(Qt.ItemDataRole.UserRole, yr.client.id)
+            t.setItem(i, 0, name)
+            for m in range(12):
+                v = yr.monthly_unpaid[m]
+                it = QTableWidgetItem("" if v is None else (_money(v) if v else "0"))
+                it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                it.setFont(base)
+                if v:
+                    it.setForeground(red)
+                elif v == 0:
+                    it.setForeground(QColor(theme.TEXT_MUTED))
+                t.setItem(i, m + 1, it)
+            tot = QTableWidgetItem(_money(yr.unpaid))
+            tot.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            tot.setFont(bold)
+            if yr.unpaid:
+                tot.setForeground(red)
+            t.setItem(i, 13, tot)
+        last = len(yrows)
+        head = QTableWidgetItem("합계")
+        head.setFont(bold)
+        t.setItem(last, 0, head)
+        for m in range(12):
+            it = QTableWidgetItem(_money(s.monthly_unpaid[m]))
+            it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            it.setFont(bold)
+            t.setItem(last, m + 1, it)
+        tot = QTableWidgetItem(_money(s.unpaid))
+        tot.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        tot.setFont(bold)
+        tot.setForeground(red)
+        t.setItem(last, 13, tot)
+        for c in range(14):
+            t.item(last, c).setBackground(QColor(theme.BG))
+        t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
+        self.y_count.setText(f"{len(yrows)}곳")
 
     # ================= 동작 =================
-    def _shift(self, step: int) -> None:
+    def _set_mode(self, _text: str) -> None:
+        self.refresh()
+
+    def _shift_month(self, step: int) -> None:
         self._set_month(R.shift_month(self.month, step))
 
     def _set_month(self, month: str) -> None:
         self.month = month
         self.refresh()
 
-    def _toggle_vat(self, on: bool) -> None:
-        self.vat_on = on
-        self.ctx.db.set_setting("receivable_vat", "1" if on else "0")
+    def _set_year(self, year: int) -> None:
+        self.year = year
         self.refresh()
 
+    def _year_cell_open(self, row: int, col: int) -> None:
+        if 1 <= col <= 12:
+            self.month = f"{self.year:04d}-{col:02d}"
+            self.mode_seg.set_value("월별")
+            self.refresh()
+
     def _create_month(self) -> None:
-        n = R.create_month(self.ctx.db, self.month, self.vat_on)
+        n = R.create_month(self.ctx.db, self.month)
         self.ctx.notify.emit(f"{self.month_lb.text()} 청구 {n}건을 만들었습니다.")
         self.refresh()
 
-    def _on_click(self, table_row: int, col: int) -> None:
-        if col != C_INV:
+    def _row_at(self, table_row: int) -> Optional[R.Row]:
+        it = self.table.item(table_row, C_NAME)
+        return R.find_row(self.rows, int(it.data(Qt.ItemDataRole.UserRole))) if it else None
+
+    def _save_later(self, rec: Receivable) -> None:
+        """표 편집 중 신호 안에서 표를 다시 그리지 않도록 저장 후 다음 순간에 새로 고침."""
+        self.ctx.db.save_receivable(rec)
+        QTimer.singleShot(0, self.refresh)
+
+    def _set_invoice(self, client_id: int, adjust: bool, issued: bool) -> None:
+        if self._filling:
             return
-        row = self._row_at(table_row)
-        if row is None or not row.record.total:
+        row = R.find_row(self.rows, client_id)
+        if row is None:
             return
         rec = row.record
-        rec.invoice_issued = not rec.invoice_issued
-        rec.invoice_date = date.today().isoformat() if rec.invoice_issued else ""
-        self.ctx.db.save_receivable(rec)
-        self.refresh()
+        stamp = date.today().isoformat() if issued else ""
+        if adjust:
+            rec.adjust_invoice_issued, rec.adjust_invoice_date = issued, stamp
+        else:
+            rec.invoice_issued, rec.invoice_date = issued, stamp
+        self._save_later(rec)
+
+    def _on_item_changed(self, it: QTableWidgetItem) -> None:
+        if self._filling or it.column() not in EDITABLE_COLS:
+            return
+        row = self._row_at(it.row())
+        if row is None:
+            return
+        rec, col, text = row.record, it.column(), it.text()
+        if col in (C_ADJ, C_PAID):
+            v, err = parse_fee(text.replace("-", "") if text.strip() == "-" else text)
+            if err:
+                QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+                QTimer.singleShot(0, self.refresh)
+                return
+            if col == C_ADJ:
+                rec.adjust_amount = v or 0
+                if not rec.adjust_amount:
+                    rec.adjust_invoice_issued, rec.adjust_invoice_date = False, ""
+            else:
+                rec.paid_amount = v or 0
+                if rec.paid_amount and not rec.paid_date:
+                    rec.paid_date = date.today().isoformat()
+                if not rec.paid_amount:
+                    rec.paid_date = ""
+        elif col == C_PAIDDATE:
+            d, err = parse_date_input(text, int(rec.month[:4]))
+            if err:
+                QMessageBox.warning(self, "미수관리", err)
+                QTimer.singleShot(0, self.refresh)
+                return
+            rec.paid_date = d
+        elif col == C_MEMO:
+            rec.memo = text
+        self._save_later(rec)
+
+    def _on_double_click(self, table_row: int, col: int) -> None:
+        if col in EDITABLE_COLS or col in (C_FEE_INV, C_ADJ_INV):
+            return
+        self._open_row(table_row)
 
     def _pay_full_selected(self) -> None:
         sel = self.table.selectionModel().selectedRows()
@@ -284,7 +511,7 @@ class ReceivablesPage(BasePage):
         row = self._row_at(table_row)
         if row is None:
             return
-        dlg = ReceivableDialog(row, self.vat_on, self)
+        dlg = ReceivableDialog(row, self)
         if dlg.exec():
             if dlg.deleted:
                 self.ctx.db.delete_receivable(row.client.id, self.month)
@@ -294,41 +521,29 @@ class ReceivablesPage(BasePage):
 
 
 class ReceivableDialog(QDialog):
-    def __init__(self, row: R.Row, vat_on: bool, parent=None):
+    """한 거래처의 그 달 청구 상세: 기장료·조정료와 각 세금계산서, 입금."""
+
+    def __init__(self, row: R.Row, parent=None):
         super().__init__(parent)
         self.row = row
-        self.vat_on = vat_on
         self.deleted = False
         r = row.record
-        self.rec = Receivable(id=r.id, client_id=r.client_id, month=r.month, supply=r.supply, vat=r.vat,
-                              invoice_issued=r.invoice_issued, invoice_date=r.invoice_date,
-                              paid_amount=r.paid_amount, paid_date=r.paid_date, memo=r.memo)
+        self.rec = Receivable(**{k: getattr(r, k) for k in Receivable.__dataclass_fields__})
         self.setWindowTitle("미수관리")
-        self.setMinimumWidth(460)
+        self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
         lay.setSpacing(12)
-        y, m = r.month[:4], int(r.month[5:7])
-        lay.addWidget(label(f"{row.client.name}", "cardTitle"))
-        lay.addWidget(label(f"{y}년 {m}월 청구" + ("" if row.saved else "  (아직 청구 전 · 저장하면 청구가 만들어집니다)"), "sub"))
+        lay.addWidget(label(row.client.name, "cardTitle"))
+        lay.addWidget(label(f"{r.month[:4]}년 {int(r.month[5:7])}월 청구"
+                            + ("" if row.saved else "  (아직 청구 전 · 저장하면 청구가 만들어집니다)"), "sub"))
         form = QFormLayout()
         form.setSpacing(10)
-        self.supply = QLineEdit(format_fee(r.supply))
-        self.vat = QLineEdit(format_fee(r.vat))
-        calc = QPushButton("10% 계산")
-        calc.clicked.connect(lambda: self.vat.setText(format_fee(R.vat_of(self._num(self.supply) or 0, True))))
-        vrow = QHBoxLayout()
-        vrow.addWidget(self.vat, 1)
-        vrow.addWidget(calc)
-        self.issued = QCheckBox("발급함")
-        self.issued.setChecked(r.invoice_issued)
-        self.inv_date = self._date_edit(r.invoice_date)
-        irow = QHBoxLayout()
-        irow.addWidget(self.issued)
-        irow.addWidget(self.inv_date, 1)
-        self.issued.toggled.connect(self.inv_date.setEnabled)
-        self.inv_date.setEnabled(r.invoice_issued)
-        self.paid = QLineEdit(format_fee(r.paid_amount))
+        self.fee = self._money_edit(r.fee)
+        self.fee_inv, self.fee_inv_date, fee_row = self._inv_row(r.invoice_issued, r.invoice_date)
+        self.adj = self._money_edit(r.adjust_amount)
+        self.adj_inv, self.adj_inv_date, adj_row = self._inv_row(r.adjust_invoice_issued, r.adjust_invoice_date)
+        self.paid = self._money_edit(r.paid_amount)
         full = QPushButton("전액")
         full.clicked.connect(self._fill_full)
         prow = QHBoxLayout()
@@ -337,11 +552,10 @@ class ReceivableDialog(QDialog):
         self.paid_date = self._date_edit(r.paid_date)
         self.memo = QPlainTextEdit(r.memo)
         self.memo.setFixedHeight(70)
-        for w in (self.supply, self.vat, self.paid):
-            w.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-        form.addRow("공급가액(원)", self.supply)
-        form.addRow("부가세(원)", vrow)
-        form.addRow("세금계산서", irow)
+        form.addRow("기장료(원)", self.fee)
+        form.addRow("기장료 계산서", fee_row)
+        form.addRow("조정료(원)", self.adj)
+        form.addRow("조정료 계산서", adj_row)
         form.addRow("입금액(원)", prow)
         form.addRow("입금일", self.paid_date)
         form.addRow("메모", self.memo)
@@ -364,11 +578,31 @@ class ReceivableDialog(QDialog):
         lay.addLayout(btns)
 
     @staticmethod
+    def _money_edit(v: int) -> QLineEdit:
+        e = QLineEdit(format_fee(v))
+        e.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        e.setPlaceholderText("0")
+        return e
+
+    @staticmethod
     def _date_edit(s: str) -> QDateEdit:
         de = QDateEdit(to_qdate(parse_iso(s) or date.today()))
         de.setCalendarPopup(True)
         de.setDisplayFormat("yyyy-MM-dd (ddd)")
         return de
+
+    def _inv_row(self, issued: bool, when: str):
+        cb = QComboBox()
+        cb.addItems([NOT_ISSUED, ISSUED])
+        cb.setCurrentIndex(1 if issued else 0)
+        de = self._date_edit(when)
+        de.setEnabled(issued)
+        cb.currentIndexChanged.connect(lambda i: de.setEnabled(i == 1))
+        row = QHBoxLayout()
+        row.addWidget(cb)
+        row.addWidget(label("발급일", "muted"))
+        row.addWidget(de, 1)
+        return cb, de, row
 
     @staticmethod
     def _num(w: QLineEdit) -> Optional[int]:
@@ -376,24 +610,26 @@ class ReceivableDialog(QDialog):
         return None if err else (v or 0)
 
     def _fill_full(self) -> None:
-        total = (self._num(self.supply) or 0) + (self._num(self.vat) or 0)
-        self.paid.setText(format_fee(total))
+        self.paid.setText(format_fee((self._num(self.fee) or 0) + (self._num(self.adj) or 0)))
         self.paid_date.setDate(QDate.currentDate())
 
     def _save(self) -> None:
-        supply, vat, paid = self._num(self.supply), self._num(self.vat), self._num(self.paid)
-        if supply is None or vat is None or paid is None:
+        fee, adj, paid = self._num(self.fee), self._num(self.adj), self._num(self.paid)
+        if fee is None or adj is None or paid is None:
             QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
             return
-        self.rec.supply, self.rec.vat, self.rec.paid_amount = supply, vat, paid
-        self.rec.invoice_issued = self.issued.isChecked()
-        self.rec.invoice_date = from_qdate(self.inv_date.date()).isoformat() if self.rec.invoice_issued else ""
-        self.rec.paid_date = from_qdate(self.paid_date.date()).isoformat() if paid else ""
-        self.rec.memo = self.memo.toPlainText()
+        r = self.rec
+        r.supply, r.vat, r.adjust_amount, r.paid_amount = fee, 0, adj, paid
+        r.invoice_issued = self.fee_inv.currentIndex() == 1
+        r.invoice_date = from_qdate(self.fee_inv_date.date()).isoformat() if r.invoice_issued else ""
+        r.adjust_invoice_issued = self.adj_inv.currentIndex() == 1
+        r.adjust_invoice_date = from_qdate(self.adj_inv_date.date()).isoformat() if r.adjust_invoice_issued else ""
+        r.paid_date = from_qdate(self.paid_date.date()).isoformat() if paid else ""
+        r.memo = self.memo.toPlainText()
         self.accept()
 
     def _delete(self) -> None:
-        if QMessageBox.question(self, "청구 삭제", "이 달 청구 기록(세금계산서·입금 내용 포함)을 삭제할까요?"
+        if QMessageBox.question(self, "청구 삭제", "이 달 청구 기록(조정료·세금계산서·입금 내용 포함)을 삭제할까요?"
                                 ) == QMessageBox.StandardButton.Yes:
             self.deleted = True
             self.accept()

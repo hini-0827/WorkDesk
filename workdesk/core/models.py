@@ -59,21 +59,28 @@ class Task:
 
 @dataclass
 class Receivable:
-    """거래처별 월 청구(기장료)와 세금계산서·입금 기록."""
+    """거래처별 월 청구(기장료 + 조정료)와 세금계산서·입금 기록."""
     id: Optional[int] = None
     client_id: int = 0
     month: str = ""             # YYYY-MM
-    supply: int = 0             # 공급가액
-    vat: int = 0                # 부가세
+    supply: int = 0             # 기장료 청구액 (거래처 기장료 = 총 청구액)
+    vat: int = 0                # (이전 버전 호환용, 새 청구는 0)
     invoice_issued: bool = False
-    invoice_date: str = ""      # 세금계산서 발급일
+    invoice_date: str = ""      # 기장료 세금계산서 발급일
     paid_amount: int = 0        # 입금액(누계)
     paid_date: str = ""         # 마지막 입금일
     memo: str = ""
+    adjust_amount: int = 0      # 조정료 (직접 입력)
+    adjust_invoice_issued: bool = False
+    adjust_invoice_date: str = ""
+
+    @property
+    def fee(self) -> int:
+        return self.supply + self.vat
 
     @property
     def total(self) -> int:
-        return self.supply + self.vat
+        return self.supply + self.vat + self.adjust_amount
 
     @property
     def unpaid(self) -> int:

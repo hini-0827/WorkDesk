@@ -1,4 +1,5 @@
 import os
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -18,7 +19,8 @@ def biz(p):
 class ReceivableTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.db = Database(os.path.join(self.tmp.name, "r.db"))
+        self.path = os.path.join(self.tmp.name, "r.db")
+        self.db = Database(self.path)
         self.db.set_password("pw")
         mk = lambda code, name, status="기장", fee=None: self.db.add_client(Client(  # noqa: E731
             code=code, biz_no=biz(f"1{code:0>8}"), name=name, client_type="개인", rep_name="대표",
@@ -32,55 +34,91 @@ class ReceivableTests(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
-    def test_month_rows_targets_bookkeeping_with_fee(self):
-        rows = R.build_month(self.db, "2026-12", vat_on=True)
+    def test_fee_is_total_billed(self):
+        rows = R.build_month(self.db, "2026-12")
         self.assertEqual([r.client.name for r in rows], ["가나상사", "다라상회"])
-        self.assertEqual((rows[0].record.supply, rows[0].record.vat, rows[0].record.total), (150000, 15000, 165000))
-        self.assertFalse(rows[0].saved)
-        no_vat = R.build_month(self.db, "2026-12", vat_on=False)
-        self.assertEqual(no_vat[0].record.total, 150000)
+        self.assertEqual((rows[0].record.fee, rows[0].record.total), (150000, 150000))   # 부가세 안 더함
         s = R.summarize(rows)
-        self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (407000, 0, 407000, 2, 2))
+        self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (370000, 0, 370000, 2, 2))
+
+    def test_adjustment_fee_and_separate_invoice(self):
+        R.create_month(self.db, "2026-12")
+        row = R.find_row(R.build_month(self.db, "2026-12"), self.a)
+        rec = row.record
+        rec.adjust_amount = 300000
+        rec.invoice_issued, rec.invoice_date = True, "2026-12-05"
+        self.db.save_receivable(rec)
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        self.assertEqual((rec.fee, rec.adjust_amount, rec.total), (150000, 300000, 450000))
+        self.assertEqual(R.not_issued_count(rec), 1)          # 조정료 계산서만 미발급
+        rec.adjust_invoice_issued, rec.adjust_invoice_date = True, "2026-12-06"
+        rec.paid_amount, rec.paid_date = 200000, "2026-12-20"
+        self.db.save_receivable(rec)
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        self.assertEqual((R.not_issued_count(rec), rec.unpaid), (0, 250000))
 
     def test_create_pay_and_cumulative(self):
-        self.assertEqual(R.create_month(self.db, "2026-11", True), 2)
-        self.assertEqual(R.create_month(self.db, "2026-11", True), 0)     # 중복 생성 안 함
-        nov = {r.client.name: r for r in R.build_month(self.db, "2026-11", True)}
+        self.assertEqual(R.create_month(self.db, "2026-11"), 2)
+        self.assertEqual(R.create_month(self.db, "2026-11"), 0)     # 중복 생성 안 함
+        nov = {r.client.name: r for r in R.build_month(self.db, "2026-11")}
         rec = nov["가나상사"].record
-        rec.paid_amount, rec.paid_date = 165000, "2026-11-25"
-        rec.invoice_issued, rec.invoice_date = True, "2026-11-10"
+        rec.paid_amount, rec.paid_date = 150000, "2026-11-25"
         self.db.save_receivable(rec)
-        # 12월: 다라상회는 11월 미수가 누적
-        dec = {r.client.name: r for r in R.build_month(self.db, "2026-12", True)}
+        dec = {r.client.name: r for r in R.build_month(self.db, "2026-12")}
         self.assertEqual(dec["가나상사"].prior_unpaid, 0)
-        self.assertEqual(dec["다라상회"].prior_unpaid, 242000)
-        self.assertEqual(dec["다라상회"].cumulative_unpaid, 242000 + 242000)
+        self.assertEqual(dec["다라상회"].prior_unpaid, 220000)
+        self.assertEqual(dec["다라상회"].cumulative_unpaid, 440000)
 
     def test_saved_amount_kept_after_fee_change(self):
-        R.create_month(self.db, "2026-10", True)
+        R.create_month(self.db, "2026-10")
         c = self.db.get_client(self.a)
         c.bookkeeping_fee = 300000
         self.db.update_client(c)
-        oct_rows = {r.client.name: r for r in R.build_month(self.db, "2026-10", True)}
-        self.assertEqual(oct_rows["가나상사"].record.supply, 150000)        # 지난 달 금액 유지
-        nov_rows = {r.client.name: r for r in R.build_month(self.db, "2026-11", True)}
-        self.assertEqual(nov_rows["가나상사"].record.supply, 300000)        # 새 달은 새 기장료
+        self.assertEqual(R.find_row(R.build_month(self.db, "2026-10"), self.a).record.fee, 150000)
+        self.assertEqual(R.find_row(R.build_month(self.db, "2026-11"), self.a).record.fee, 300000)
+
+    def test_year_totals(self):
+        for m in ("2026-01", "2026-02", "2026-03"):
+            R.create_month(self.db, m)
+        feb = R.find_row(R.build_month(self.db, "2026-02"), self.a).record
+        feb.paid_amount = 150000
+        feb.adjust_amount = 500000
+        self.db.save_receivable(feb)
+        R.create_month(self.db, "2025-12")                       # 다른 해는 제외
+        rows, s = R.build_year(self.db, 2026)
+        by = {r.client.name: r for r in rows}
+        self.assertEqual(by["가나상사"].monthly_unpaid[:4], [150000, 500000, 150000, None])
+        self.assertEqual(by["가나상사"].unpaid, 800000)
+        self.assertEqual(by["다라상회"].unpaid, 660000)
+        self.assertEqual((s.billed, s.paid, s.unpaid, s.unpaid_clients), (1610000, 150000, 1460000, 2))
+        self.assertEqual(s.monthly_unpaid[1], 720000)
 
     def test_prior_unpaid_shown_even_if_no_longer_target(self):
-        R.create_month(self.db, "2026-09", True)
+        R.create_month(self.db, "2026-09")
         c = self.db.get_client(self.b)
         c.status = "폐업"
         self.db.update_client(c)
-        rows = {r.client.name: r for r in R.build_month(self.db, "2026-10", True)}
-        self.assertIn("다라상회", rows)                                  # 폐업했어도 미수가 남아 표시
-        self.assertEqual(rows["다라상회"].cumulative_unpaid, 242000)
+        rows = {r.client.name: r for r in R.build_month(self.db, "2026-10")}
+        self.assertEqual(rows["다라상회"].cumulative_unpaid, 220000)
         self.db.delete_receivable(self.b, "2026-09")
-        self.assertNotIn("다라상회", {r.client.name for r in R.build_month(self.db, "2026-10", True)})
+        self.assertNotIn("다라상회", {r.client.name for r in R.build_month(self.db, "2026-10")})
+
+    def test_old_auto_vat_removed_on_upgrade(self):
+        """v1.4.0에서 자동으로 더한 부가세 10%는 업그레이드 시 없어져 기장료=총 청구액이 된다."""
+        R.create_month(self.db, "2026-12")
+        self.db.close()
+        conn = sqlite3.connect(self.path)
+        conn.execute("UPDATE receivables SET vat = supply / 10")
+        conn.execute("UPDATE meta SET value='3' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        self.db = Database(self.path)
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        self.assertEqual((rec.vat, rec.total), (0, 150000))
 
     def test_month_helpers(self):
         self.assertEqual(R.shift_month("2026-12", 1), "2027-01")
         self.assertEqual(R.shift_month("2026-01", -1), "2025-12")
-        self.assertEqual(R.vat_of(155555, True), 15555)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 """미수관리: 거래처 기장료를 기준으로 월별 청구·세금계산서 발급·입금·미수를 계산한다.
 
-- 대상: 상태가 '기장'이고 기장료가 있는 거래처 (+ 그 달 청구 기록이 있는 거래처)
+- 대상: 상태가 '기장'이고 기장료가 있는 거래처 (+ 그 달 청구 기록이 있거나 지난 미수가 남은 거래처)
+- 거래처의 기장료가 곧 그 달 총 청구액이다 (부가세를 따로 더하지 않음).
+- 조정료는 거래처·월별로 직접 입력하며, 기장료와 따로 세금계산서 발급 여부를 기록한다.
 - 청구 기록이 만들어지면 그때의 금액이 저장되어, 나중에 기장료를 바꿔도 지난 달 금액은 바뀌지 않는다.
-- 기장료는 공급가액으로 보고, 설정에 따라 부가세 10%를 더해 청구한다.
 """
 from __future__ import annotations
 
@@ -12,8 +13,6 @@ from typing import Optional
 
 from . import constants as C
 from .models import Client, Receivable
-
-VAT_RATE_DIVISOR = 10   # 부가세 = 공급가액의 10% (원 미만 버림)
 
 
 def month_str(d: date) -> str:
@@ -26,17 +25,22 @@ def shift_month(month: str, step: int) -> str:
     return f"{y:04d}-{m % 12 + 1:02d}"
 
 
-def vat_of(supply: int, vat_on: bool) -> int:
-    return supply // VAT_RATE_DIVISOR if vat_on else 0
-
-
 def is_target(c: Client) -> bool:
     return c.status == C.BOOKKEEPING_STATUS and bool(c.bookkeeping_fee)
 
 
-def new_record(c: Client, month: str, vat_on: bool) -> Receivable:
-    supply = c.bookkeeping_fee or 0
-    return Receivable(client_id=c.id, month=month, supply=supply, vat=vat_of(supply, vat_on))
+def new_record(c: Client, month: str) -> Receivable:
+    return Receivable(client_id=c.id, month=month, supply=(c.bookkeeping_fee or 0) if is_target(c) else 0)
+
+
+def not_issued_count(rec: Receivable) -> int:
+    """세금계산서 미발급 건수 (기장료·조정료 각각)."""
+    n = 0
+    if rec.fee and not rec.invoice_issued:
+        n += 1
+    if rec.adjust_amount and not rec.adjust_invoice_issued:
+        n += 1
+    return n
 
 
 @dataclass
@@ -60,10 +64,9 @@ class Summary:
     not_issued: int = 0
     not_created: int = 0
     rows: int = 0
-    names: list = field(default_factory=list)
 
 
-def build_month(db, month: str, vat_on: bool) -> list[Row]:
+def build_month(db, month: str) -> list[Row]:
     clients = {c.id: c for c in db.list_clients()}
     this_month = {r.client_id: r for r in db.list_receivables(month=month)}
     prior: dict[int, int] = {}
@@ -75,7 +78,7 @@ def build_month(db, month: str, vat_on: bool) -> list[Row]:
         if rec is not None:
             rows.append(Row(c, rec, True, prior.get(cid, 0)))
         elif is_target(c):
-            rows.append(Row(c, new_record(c, month, vat_on), False, prior.get(cid, 0)))
+            rows.append(Row(c, new_record(c, month), False, prior.get(cid, 0)))
         elif prior.get(cid, 0) > 0:     # 이번 달 대상은 아니어도 지난 미수가 남은 거래처
             rows.append(Row(c, Receivable(client_id=cid, month=month), False, prior[cid]))
     rows.sort(key=lambda r: ("".join(r.client.name.split()).casefold(), r.client.code))
@@ -86,22 +89,20 @@ def summarize(rows: list[Row]) -> Summary:
     s = Summary(rows=len(rows))
     for r in rows:
         rec = r.record
-        if r.saved or rec.total:
-            s.billed += rec.total
-            s.paid += rec.paid_amount
-            s.unpaid += rec.unpaid
+        s.billed += rec.total
+        s.paid += rec.paid_amount
+        s.unpaid += rec.unpaid
         s.cumulative_unpaid += r.cumulative_unpaid
-        if rec.total and not rec.invoice_issued:
-            s.not_issued += 1
+        s.not_issued += not_issued_count(rec)
         if not r.saved and rec.total:
             s.not_created += 1
     return s
 
 
-def create_month(db, month: str, vat_on: bool) -> int:
+def create_month(db, month: str) -> int:
     """그 달 청구 기록이 없는 대상 거래처의 청구를 만든다. 만든 건수."""
     n = 0
-    for row in build_month(db, month, vat_on):
+    for row in build_month(db, month):
         if not row.saved and row.record.total:
             db.save_receivable(row.record)
             n += 1
@@ -110,3 +111,48 @@ def create_month(db, month: str, vat_on: bool) -> int:
 
 def find_row(rows: list[Row], client_id: int) -> Optional[Row]:
     return next((r for r in rows if r.client.id == client_id), None)
+
+
+# ---------------- 연간 ----------------
+@dataclass
+class YearRow:
+    client: Client
+    monthly_unpaid: list = field(default_factory=lambda: [None] * 12)   # None = 그 달 청구 없음
+    billed: int = 0
+    paid: int = 0
+
+    @property
+    def unpaid(self) -> int:
+        return sum(v for v in self.monthly_unpaid if v)
+
+
+@dataclass
+class YearSummary:
+    billed: int = 0
+    paid: int = 0
+    unpaid: int = 0
+    unpaid_clients: int = 0
+    monthly_unpaid: list = field(default_factory=lambda: [0] * 12)
+
+
+def build_year(db, year: int) -> tuple[list[YearRow], YearSummary]:
+    """그 해 1~12월 청구 기록으로 거래처별·월별 미수와 연간 합계를 만든다."""
+    clients = {c.id: c for c in db.list_clients()}
+    rows: dict[int, YearRow] = {}
+    total = YearSummary()
+    for r in db.list_receivables(until_month=f"{year:04d}-12"):
+        if not r.month.startswith(f"{year:04d}-") or r.client_id not in clients:
+            continue
+        m = int(r.month[5:7]) - 1
+        yr = rows.setdefault(r.client_id, YearRow(clients[r.client_id]))
+        yr.monthly_unpaid[m] = (yr.monthly_unpaid[m] or 0) + r.unpaid
+        yr.billed += r.total
+        yr.paid += r.paid_amount
+        total.monthly_unpaid[m] += r.unpaid
+    out = sorted(rows.values(), key=lambda y: ("".join(y.client.name.split()).casefold(), y.client.code))
+    for y in out:
+        total.billed += y.billed
+        total.paid += y.paid
+        total.unpaid += y.unpaid
+        total.unpaid_clients += 1 if y.unpaid else 0
+    return out, total
