@@ -102,10 +102,19 @@ class UiSmokeTest(unittest.TestCase):
         win.switch_to(2)
         self.assertIs(win.stack.currentWidget(), tasks)
         tasks._go_today()
-        add_dlg = TaskDialog(ctx, None, on_date=tasks.cal.selected, parent=win)   # + 버튼으로 추가
-        add_dlg.title.setText("할일탭에서 추가")
-        add_dlg._save()
-        tasks.refresh()
+        # + 버튼: 팝업 없이 목록 맨 위 입력줄에서 바로 입력
+        from workdesk.ui.home.page import InlineTaskInput
+        tasks._start_inline_add()
+        inline = tasks.todo_list.itemAt(0).widget()
+        self.assertIsInstance(inline, InlineTaskInput)
+        inline.edit.setText("할일탭에서 추가")
+        inline._commit()
+        self.app.processEvents()
+        self.assertFalse(tasks._adding)
+        tasks._start_inline_add()                              # 빈 채로 끝내면 아무것도 저장 안 함
+        before = len(db.list_tasks())
+        tasks.todo_list.itemAt(0).widget()._cancel()
+        self.assertEqual(len(db.list_tasks()), before)
         added = next(t for t in db.list_tasks() if t.title == "할일탭에서 추가")
         self.assertEqual(added.due_date, today)
         edit = TaskDialog(ctx, added, parent=win)

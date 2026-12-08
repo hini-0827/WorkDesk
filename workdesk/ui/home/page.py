@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QProgressBar,
+from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from ...core import recurrence
@@ -110,6 +110,61 @@ class TaskRow(QFrame):
 
     def mouseDoubleClickEvent(self, _e):
         self._on_edit(self.task)
+
+
+class _InlineEdit(QLineEdit):
+    escape_pressed = Signal()
+
+    def keyPressEvent(self, e):
+        if e.key() == Qt.Key.Key_Escape:
+            self.escape_pressed.emit()
+            return
+        super().keyPressEvent(e)
+
+
+class InlineTaskInput(QFrame):
+    """할 일 목록 맨 위에 나타나는 입력 줄 (체크박스 모양 + 바로 입력).
+
+    Enter 또는 다른 곳을 누르면 저장, 비어 있으면 취소, Esc 는 취소.
+    """
+    submitted = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("TaskRow")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self._finished = False
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 5, 6, 5)
+        lay.setSpacing(10)
+        cb = QCheckBox()
+        cb.setEnabled(False)
+        lay.addWidget(cb)
+        self.edit = _InlineEdit()
+        self.edit.setPlaceholderText("할 일을 입력하고 Enter  (Esc: 취소)")
+        self.edit.returnPressed.connect(self._commit)
+        self.edit.editingFinished.connect(self._commit)
+        self.edit.escape_pressed.connect(self._cancel)
+        lay.addWidget(self.edit, 1)
+
+    def focus(self) -> None:
+        self.edit.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _commit(self) -> None:
+        if self._finished:
+            return
+        text = self.edit.text().strip()
+        self._finished = True
+        if text:
+            self.submitted.emit(text)
+        else:
+            self.cancelled.emit()
+
+    def _cancel(self) -> None:
+        if not self._finished:
+            self._finished = True
+            self.cancelled.emit()
 
 
 def _esc(s: str) -> str:
@@ -223,8 +278,8 @@ class HomePage(BasePage):
         self.progress_lb = QLabel("0%")
         self.progress_lb.setStyleSheet(f"color: {theme.PRIMARY}; font-weight: 700;")
         head.addWidget(self.progress_lb)
-        add_b = _flat_icon_button("plus", "할 일 추가")
-        add_b.clicked.connect(lambda: self._edit_task(None))
+        add_b = _flat_icon_button("plus", "할 일 추가 (목록에서 바로 입력)")
+        add_b.clicked.connect(self._start_inline_add)
         head.addWidget(add_b)
         card.body.addLayout(head)
 
@@ -360,6 +415,12 @@ class HomePage(BasePage):
 
         lay = self.todo_list
         self._clear(lay)
+        if getattr(self, "_adding", False):          # + 를 누르면 맨 위에 바로 입력하는 줄
+            row = InlineTaskInput()
+            row.submitted.connect(self._finish_inline_add)
+            row.cancelled.connect(self._cancel_inline_add)
+            lay.addWidget(row)
+            row.focus()
         show_due = self.scope == "all"
         overdue = []
         if self.scope == "date" and sel_iso == today_iso:
@@ -514,6 +575,21 @@ class HomePage(BasePage):
                                 ) == QMessageBox.StandardButton.Yes:
             self.ctx.db.delete_task(task.id)
             self.refresh()
+
+    def _start_inline_add(self) -> None:
+        self._adding = True
+        self._refresh_todo()
+
+    def _cancel_inline_add(self) -> None:
+        self._adding = False
+        self._refresh_todo()
+
+    def _finish_inline_add(self, title: str) -> None:
+        """입력줄에서 Enter: 선택한 날짜(전체 보기면 마감일 없음)의 할 일로 저장."""
+        self._adding = False
+        due = self.cal.selected.isoformat() if self.scope == "date" else ""
+        self.ctx.db.save_task(Task(title=title, due_date=due))
+        self.refresh()
 
     def _toggle_task(self, task_id: int, done: bool) -> None:
         self.ctx.db.set_task_done(task_id, done)
