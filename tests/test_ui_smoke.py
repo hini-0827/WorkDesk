@@ -93,8 +93,9 @@ class UiSmokeTest(unittest.TestCase):
         schedule.refresh()
         self.assertGreaterEqual(int(schedule.day_count.text().rstrip("건")), 2)   # 미팅 + 일정관리 일정
         win.switch_to(0)
-        self.assertIn("일정관리 탭에서 추가", [w.task.title for w in home.todo_wrap.findChildren(
-            __import__("workdesk.ui.home.page", fromlist=["TaskRow"]).TaskRow)])
+        lay = home.todo_list
+        self.assertIn("일정관리 탭에서 추가", [lay.itemAt(i).widget().task.title for i in range(lay.count())
+                                         if hasattr(lay.itemAt(i).widget(), "task")])
 
         # 할 일 탭: 추가 → HOME에 반영, 수정 창 저장 시 창이 닫혀야 함 (v1.1.2 오류 재현)
         from PySide6.QtWidgets import QDialog
@@ -124,8 +125,9 @@ class UiSmokeTest(unittest.TestCase):
         tasks._shift(1)
         tasks._shift(-1)
         win.switch_to(0)                                       # HOME에도 반영
-        titles = [w.task.title for w in home.todo_wrap.findChildren(
-            __import__("workdesk.ui.home.page", fromlist=["TaskRow"]).TaskRow) if not w.isHidden()]
+        lay = home.todo_list                                   # 지금 목록에 있는 행만 확인
+        titles = [lay.itemAt(i).widget().task.title for i in range(lay.count())
+                  if lay.itemAt(i).widget() is not None and hasattr(lay.itemAt(i).widget(), "task")]
         self.assertIn("할일탭에서 추가(수정)", titles)
 
         # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
