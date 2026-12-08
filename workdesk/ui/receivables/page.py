@@ -22,12 +22,13 @@ from ..widgets import AppContext, BasePage, Card, CenterCombo, Segment, from_qda
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
 # ---- 월별 표 열 ----
-COLS = ["", "상호명", "대표자", "기장료", "세금계산서", "조정료", "세금계산서", "청구 합계", "입금액", "입금일",
-        "미수액", "누적 미수", "메모"]
-(C_CHECK, C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
- C_MEMO) = range(13)
-MONEY_COLS = {C_FEE, C_ADJ, C_TOTAL, C_PAID, C_UNPAID, C_CUM}
-EDITABLE_COLS = {C_ADJ, C_PAID, C_PAIDDATE, C_MEMO}      # 표에서 바로 입력하는 칸
+COLS = ["", "상호명", "대표자", "월 기장료", "세금계산서", "입금일", "입금액",
+        "조정료", "세금계산서", "입금일", "입금액", "당월 미수", "누적 미수", "메모"]
+(C_CHECK, C_NAME, C_REP, C_FEE, C_FEE_INV, C_FEE_PAIDDATE, C_FEE_PAID,
+ C_ADJ, C_ADJ_INV, C_ADJ_PAIDDATE, C_ADJ_PAID, C_UNPAID, C_CUM, C_MEMO) = range(14)
+MONEY_COLS = {C_FEE, C_FEE_PAID, C_ADJ, C_ADJ_PAID, C_UNPAID, C_CUM}
+# 표에서 바로 입력하는 칸
+EDITABLE_COLS = {C_FEE_PAIDDATE, C_FEE_PAID, C_ADJ, C_ADJ_PAIDDATE, C_ADJ_PAID, C_MEMO}
 
 
 def _money(v: int) -> str:
@@ -322,7 +323,10 @@ class ReceivablesPage(BasePage):
         cb.setEnabled(bool(amount))
         color = theme.SUCCESS if issued else theme.KIND_COLORS["deadline"][0]
         cb.set_text_color(color if amount else theme.TEXT_MUTED)
-        cb.setStyleSheet("QComboBox { padding: 1px 6px; min-height: 0px; }")   # 표 칸 높이에 맞게
+        # 표 칸: 화살표를 숨기고 칸 전체의 가운데에 글자 (누르면 목록이 열림)
+        cb.setStyleSheet("QComboBox { padding: 1px 4px; min-height: 0px; }"
+                         "QComboBox::drop-down { width: 0px; border: none; }"
+                         "QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
         cb.setToolTip(cb.toolTip() + ("  (기장료)" if not adjust else "  (조정료)"))
         cb.setToolTip((f"발급일 {when}" if issued and when else "발급/미발급 선택") if amount else "금액이 없습니다")
         cb.currentIndexChanged.connect(lambda i, cid=row.client.id, a=adjust: self._set_invoice(cid, a, i == 1))
@@ -341,9 +345,10 @@ class ReceivablesPage(BasePage):
             rec = row.record
             vals = {
                 C_NAME: row.client.name, C_REP: row.client.rep_name,
-                C_FEE: rec.fee, C_ADJ: rec.adjust_amount, C_TOTAL: rec.total, C_PAID: rec.paid_amount,
+                C_FEE: rec.fee, C_ADJ: rec.adjust_amount, C_FEE_PAID: rec.paid_amount,
+                C_ADJ_PAID: rec.adjust_paid_amount, C_ADJ_PAIDDATE: _short_date(rec.adjust_paid_date),
                 C_UNPAID: rec.unpaid, C_CUM: row.cumulative_unpaid,
-                C_FEE_INV: "", C_ADJ_INV: "", C_PAIDDATE: _short_date(rec.paid_date), C_MEMO: rec.memo,
+                C_FEE_INV: "", C_ADJ_INV: "", C_FEE_PAIDDATE: _short_date(rec.paid_date), C_MEMO: rec.memo,
                 C_CHECK: "",
             }
             for col in range(len(COLS)):
@@ -507,29 +512,34 @@ class ReceivablesPage(BasePage):
         if row is None:
             return
         rec, col, text = row.record, it.column(), it.text()
-        if col in (C_ADJ, C_PAID):
-            v, err = parse_fee(text.replace("-", "") if text.strip() == "-" else text)
+        today = date.today().isoformat()
+        if col in (C_ADJ, C_FEE_PAID, C_ADJ_PAID):
+            v, err = parse_fee("" if text.strip() == "-" else text)
             if err:
                 QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
                 QTimer.singleShot(0, self.refresh)
                 return
+            v = v or 0
             if col == C_ADJ:
-                rec.adjust_amount = v or 0
-                if not rec.adjust_amount:
+                rec.adjust_amount = v
+                if not v:
                     rec.adjust_invoice_issued, rec.adjust_invoice_date = False, ""
-            else:
-                rec.paid_amount = v or 0
-                if rec.paid_amount and not rec.paid_date:
-                    rec.paid_date = date.today().isoformat()
-                if not rec.paid_amount:
-                    rec.paid_date = ""
-        elif col == C_PAIDDATE:
+            elif col == C_FEE_PAID:            # 기장료 입금액 (입금일이 비어 있으면 오늘)
+                rec.paid_amount = v
+                rec.paid_date = (rec.paid_date or today) if v else ""
+            else:                              # 조정료 입금액
+                rec.adjust_paid_amount = v
+                rec.adjust_paid_date = (rec.adjust_paid_date or today) if v else ""
+        elif col in (C_FEE_PAIDDATE, C_ADJ_PAIDDATE):
             d, err = parse_date_input(text, int(rec.month[:4]))
             if err:
                 QMessageBox.warning(self, "미수 관리", err)
                 QTimer.singleShot(0, self.refresh)
                 return
-            rec.paid_date = d
+            if col == C_FEE_PAIDDATE:
+                rec.paid_date = d
+            else:
+                rec.adjust_paid_date = d
         elif col == C_MEMO:
             rec.memo = text
         self._save_later(rec)
@@ -599,7 +609,11 @@ class ReceivablesPage(BasePage):
             return 0
         today = date.today().isoformat()
         for r in targets:
-            r.record.paid_amount, r.record.paid_date = r.record.total, today
+            rec = r.record
+            if rec.fee_unpaid:
+                rec.paid_amount, rec.paid_date = rec.fee, today
+            if rec.adjust_unpaid:
+                rec.adjust_paid_amount, rec.adjust_paid_date = rec.adjust_amount, today
             self.ctx.db.save_receivable(r.record)
         self.ctx.notify.emit(f"{len(targets)}곳 전액 입금 처리했습니다.")
         self.refresh()
@@ -641,21 +655,22 @@ class ReceivableDialog(QDialog):
         self.fee_inv, self.fee_inv_date, fee_row = self._inv_row(r.invoice_issued, r.invoice_date)
         self.adj = self._money_edit(r.adjust_amount)
         self.adj_inv, self.adj_inv_date, adj_row = self._inv_row(r.adjust_invoice_issued, r.adjust_invoice_date)
-        self.paid = self._money_edit(r.paid_amount)
-        full = QPushButton("전액")
-        full.clicked.connect(self._fill_full)
-        prow = QHBoxLayout()
-        prow.addWidget(self.paid, 1)
-        prow.addWidget(full)
+        self.paid, fee_paid_row = self._paid_row(r.paid_amount, lambda: self._fill_full(adjust=False))
         self.paid_date = self._date_edit(r.paid_date)
+        self.adj_paid, adj_paid_row = self._paid_row(r.adjust_paid_amount, lambda: self._fill_full(adjust=True))
+        self.adj_paid_date = self._date_edit(r.adjust_paid_date)
         self.memo = QPlainTextEdit(r.memo)
         self.memo.setFixedHeight(70)
-        form.addRow("기장료(원)", self.fee)
+        form.addRow(label("기장료", "sectionTitle"))
+        form.addRow("월 기장료(원)", self.fee)
         form.addRow("세금계산서", fee_row)
+        form.addRow("입금일", self.paid_date)
+        form.addRow("입금액(원)", fee_paid_row)
+        form.addRow(label("조정료", "sectionTitle"))
         form.addRow("조정료(원)", self.adj)
         form.addRow("세금계산서", adj_row)
-        form.addRow("입금액(원)", prow)
-        form.addRow("입금일", self.paid_date)
+        form.addRow("입금일", self.adj_paid_date)
+        form.addRow("입금액(원)", adj_paid_row)
         form.addRow("메모", self.memo)
         lay.addLayout(form)
         btns = QHBoxLayout()
@@ -682,6 +697,15 @@ class ReceivableDialog(QDialog):
         e.setPlaceholderText("0")
         return e
 
+    def _paid_row(self, amount: int, on_full):
+        e = self._money_edit(amount)
+        full = QPushButton("전액")
+        full.clicked.connect(on_full)
+        row = QHBoxLayout()
+        row.addWidget(e, 1)
+        row.addWidget(full)
+        return e, row
+
     @staticmethod
     def _date_edit(s: str) -> QDateEdit:
         de = QDateEdit(to_qdate(parse_iso(s) or date.today()))
@@ -707,22 +731,28 @@ class ReceivableDialog(QDialog):
         v, err = parse_fee(w.text())
         return None if err else (v or 0)
 
-    def _fill_full(self) -> None:
-        self.paid.setText(format_fee((self._num(self.fee) or 0) + (self._num(self.adj) or 0)))
-        self.paid_date.setDate(QDate.currentDate())
+    def _fill_full(self, adjust: bool = False) -> None:
+        if adjust:
+            self.adj_paid.setText(format_fee(self._num(self.adj) or 0))
+            self.adj_paid_date.setDate(QDate.currentDate())
+        else:
+            self.paid.setText(format_fee(self._num(self.fee) or 0))
+            self.paid_date.setDate(QDate.currentDate())
 
     def _save(self) -> None:
-        fee, adj, paid = self._num(self.fee), self._num(self.adj), self._num(self.paid)
-        if fee is None or adj is None or paid is None:
+        fee, adj = self._num(self.fee), self._num(self.adj)
+        paid, adj_paid = self._num(self.paid), self._num(self.adj_paid)
+        if None in (fee, adj, paid, adj_paid):
             QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
             return
         r = self.rec
-        r.supply, r.vat, r.adjust_amount, r.paid_amount = fee, 0, adj, paid
+        r.supply, r.vat, r.adjust_amount, r.paid_amount, r.adjust_paid_amount = fee, 0, adj, paid, adj_paid
         r.invoice_issued = self.fee_inv.currentIndex() == 1
         r.invoice_date = from_qdate(self.fee_inv_date.date()).isoformat() if r.invoice_issued else ""
         r.adjust_invoice_issued = self.adj_inv.currentIndex() == 1
         r.adjust_invoice_date = from_qdate(self.adj_inv_date.date()).isoformat() if r.adjust_invoice_issued else ""
         r.paid_date = from_qdate(self.paid_date.date()).isoformat() if paid else ""
+        r.adjust_paid_date = from_qdate(self.adj_paid_date.date()).isoformat() if adj_paid else ""
         r.memo = self.memo.toPlainText()
         self.accept()
 

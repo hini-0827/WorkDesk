@@ -7,7 +7,8 @@ from typing import Optional
 from PySide6.QtCore import QDate, QObject, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetrics
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBoxLayout, QLabel,
-                               QPushButton, QSizePolicy, QStyle, QStyleOptionComboBox, QStylePainter,
+                               QPushButton, QSizePolicy, QStyle, QStyledItemDelegate, QStyleOptionComboBox,
+                               QStylePainter,
                                QVBoxLayout, QWidget)
 
 from ..core.repository import Database
@@ -87,6 +88,14 @@ class BoldSafeButton(QPushButton):
         return QSize(max(s.width(), self._bold_width()), s.height())
 
 
+class _CenterItemDelegate(QStyledItemDelegate):
+    """펼친 목록의 항목도 가운데 정렬."""
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        option.displayAlignment = Qt.AlignmentFlag.AlignCenter
+
+
 class CenterCombo(QComboBox):
     """글자가 가운데 정렬되는 선택 상자 (표 안의 발급/미발급 등).
 
@@ -99,6 +108,7 @@ class CenterCombo(QComboBox):
         for i in range(self.count()):
             self.setItemData(i, Qt.AlignmentFlag.AlignCenter, Qt.ItemDataRole.TextAlignmentRole)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setItemDelegate(_CenterItemDelegate(self))
         self._color = ""
         self._bold = True
 
@@ -122,8 +132,8 @@ class CenterCombo(QComboBox):
             p.setPen(QColor(self._color))
         arrow = self.style().subControlRect(QStyle.ComplexControl.CC_ComboBox, opt,
                                             QStyle.SubControl.SC_ComboBoxArrow, self)
-        right = arrow.width() if arrow.width() > 0 else 20
-        p.drawText(self.rect().adjusted(4, 0, -right, 0), Qt.AlignmentFlag.AlignCenter, text)
+        right = max(arrow.width(), 0)          # 화살표를 숨긴 표 칸에서는 0 → 칸 전체 가운데
+        p.drawText(self.rect().adjusted(2, 0, -right - 2, 0), Qt.AlignmentFlag.AlignCenter, text)
 
 
 class Card(QFrame):

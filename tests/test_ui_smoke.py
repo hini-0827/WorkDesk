@@ -303,9 +303,11 @@ class UiSmokeTest(unittest.TestCase):
 
         recv.table.item(row_index(), RP.C_ADJ).setText("300,000")          # 조정료 입력
         self.app.processEvents()
-        recv.table.item(row_index(), RP.C_PAID).setText("200000")          # 입금액 입력
+        recv.table.item(row_index(), RP.C_FEE_PAID).setText("150000")      # 기장료 입금액
         self.app.processEvents()
-        recv.table.item(row_index(), RP.C_PAIDDATE).setText("12.5")        # 입금일 입력
+        recv.table.item(row_index(), RP.C_FEE_PAIDDATE).setText("12.5")    # 기장료 입금일
+        self.app.processEvents()
+        recv.table.item(row_index(), RP.C_ADJ_PAID).setText("50,000")      # 조정료 입금액
         self.app.processEvents()
         inv = recv.table.cellWidget(row_index(), RP.C_FEE_INV)
         # 발급/미발급 글자가 실제로 그려지는지 (글자를 지웠을 때와 화면이 달라야 함)
@@ -320,15 +322,23 @@ class UiSmokeTest(unittest.TestCase):
         inv.setItemText(cur, saved_text)
         inv.blockSignals(False)
         self.assertNotEqual(with_text, without_text)
+        # 글자가 칸 가운데에 그려지는지: 달라진 픽셀들의 가운데가 칸 가운데 근처
+        xs = [x for x in range(with_text.width()) for y in range(with_text.height())
+              if with_text.pixel(x, y) != without_text.pixel(x, y)]
+        self.assertLess(abs((min(xs) + max(xs)) / 2 - with_text.width() / 2), 8)
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE_INV).text(), "세금계산서")
         recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 세금계산서 발급
         self.app.processEvents()
         recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 세금계산서 발급
         self.app.processEvents()
         rec = next(r for r in recv.rows if r.client.id == saved.id).record
-        self.assertEqual((rec.fee, rec.adjust_amount, rec.total, rec.paid_amount, rec.unpaid),
-                         (150000, 300000, 450000, 200000, 250000))
+        self.assertEqual((rec.fee, rec.adjust_amount, rec.total, rec.paid_amount, rec.adjust_paid_amount, rec.unpaid),
+                         (150000, 300000, 450000, 150000, 50000, 250000))
         self.assertEqual(rec.paid_date, f"{recv.month[:4]}-12-05")
+        self.assertEqual(rec.adjust_paid_date, date.today().isoformat())
+        self.assertEqual([recv.table.horizontalHeaderItem(c).text() for c in range(1, recv.table.columnCount())],
+                         ["상호명", "대표자", "월 기장료", "세금계산서", "입금일", "입금액", "조정료", "세금계산서",
+                          "입금일", "입금액", "당월 미수", "누적 미수", "메모"])
         self.assertTrue(rec.invoice_issued and rec.adjust_invoice_issued)
         # 도구: 체크한 거래처 일괄 처리 (세금계산서 발급 해제 후 다시 일괄 발급, 전액 입금)
         recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(0)
@@ -341,8 +351,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).record.invoice_issued)
         self.assertEqual(recv._bulk_pay_full(confirm=False), 1)
         rec = next(r for r in recv.rows if r.client.id == saved.id).record
-        self.assertEqual((rec.paid_amount, rec.unpaid), (450000, 0))
-        rec.paid_amount = 200000
+        self.assertEqual((rec.paid_amount, rec.adjust_paid_amount, rec.unpaid), (150000, 300000, 0))
+        rec.adjust_paid_amount = 50000
         db.save_receivable(rec)
         recv.refresh()
         self.assertTrue(recv.table.item(row_index(), RP.C_CHECK).checkState() == Qt.CheckState.Checked)  # 체크 유지
@@ -353,8 +363,9 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(RP.parse_date_input("1208", 2026), ("2026-12-08", None))
         self.assertIsNotNone(RP.parse_date_input("13.40", 2026)[1])
         rd = RP.ReceivableDialog(next(r for r in recv.rows if r.client.id == saved.id), win)
-        rd._fill_full()
-        self.assertEqual(rd.paid.text(), "450,000")
+        rd._fill_full(adjust=False)
+        rd._fill_full(adjust=True)
+        self.assertEqual((rd.paid.text(), rd.adj_paid.text()), ("150,000", "300,000"))
         recv.mode_seg.set_value("연간")
         recv.refresh()
         self.assertEqual(recv.stack.currentIndex(), 1)

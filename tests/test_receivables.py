@@ -52,10 +52,29 @@ class ReceivableTests(unittest.TestCase):
         self.assertEqual((rec.fee, rec.adjust_amount, rec.total), (150000, 300000, 450000))
         self.assertEqual(R.not_issued_count(rec), 1)          # 조정료 세금계산서만 미발급
         rec.adjust_invoice_issued, rec.adjust_invoice_date = True, "2026-12-06"
-        rec.paid_amount, rec.paid_date = 200000, "2026-12-20"
+        rec.paid_amount, rec.paid_date = 150000, "2026-12-20"               # 기장료 입금
+        rec.adjust_paid_amount, rec.adjust_paid_date = 100000, "2026-12-22"  # 조정료 일부 입금
         self.db.save_receivable(rec)
         rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
-        self.assertEqual((R.not_issued_count(rec), rec.unpaid), (0, 250000))
+        self.assertEqual((R.not_issued_count(rec), rec.fee_unpaid, rec.adjust_unpaid, rec.unpaid, rec.paid_total),
+                         (0, 0, 200000, 200000, 250000))
+        self.assertEqual((rec.paid_date, rec.adjust_paid_date), ("2026-12-20", "2026-12-22"))
+
+    def test_old_combined_payment_split_on_upgrade(self):
+        """예전(하나로 합친) 입금액은 업그레이드 시 기장료 입금 + 조정료 입금으로 나뉜다."""
+        R.create_month(self.db, "2026-12")
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        rec.adjust_amount, rec.paid_amount, rec.paid_date = 300000, 200000, "2026-12-20"
+        self.db.save_receivable(rec)
+        self.db.close()
+        conn = sqlite3.connect(self.path)
+        conn.execute("UPDATE meta SET value='4' WHERE key='schema_version'")
+        conn.commit()
+        conn.close()
+        self.db = Database(self.path)
+        rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
+        self.assertEqual((rec.paid_amount, rec.adjust_paid_amount, rec.adjust_paid_date, rec.unpaid),
+                         (150000, 50000, "2026-12-20", 250000))
 
     def test_create_pay_and_cumulative(self):
         self.assertEqual(R.create_month(self.db, "2026-11"), 2)

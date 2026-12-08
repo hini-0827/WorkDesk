@@ -67,12 +67,14 @@ class Receivable:
     vat: int = 0                # (이전 버전 호환용, 새 청구는 0)
     invoice_issued: bool = False
     invoice_date: str = ""      # 기장료 세금계산서 발급일
-    paid_amount: int = 0        # 입금액(누계)
-    paid_date: str = ""         # 마지막 입금일
+    paid_amount: int = 0        # 기장료 입금액
+    paid_date: str = ""         # 기장료 입금일
     memo: str = ""
     adjust_amount: int = 0      # 조정료 (직접 입력)
     adjust_invoice_issued: bool = False
     adjust_invoice_date: str = ""
+    adjust_paid_amount: int = 0  # 조정료 입금액
+    adjust_paid_date: str = ""   # 조정료 입금일
 
     @property
     def fee(self) -> int:
@@ -84,4 +86,16 @@ class Receivable:
 
     @property
     def unpaid(self) -> int:
-        return max(self.total - self.paid_amount, 0)
+        return self.fee_unpaid + self.adjust_unpaid
+
+    @property
+    def fee_unpaid(self) -> int:
+        return max(self.fee - self.paid_amount, 0)
+
+    @property
+    def adjust_unpaid(self) -> int:
+        return max(self.adjust_amount - self.adjust_paid_amount, 0)
+
+    @property
+    def paid_total(self) -> int:
+        return self.paid_amount + self.adjust_paid_amount

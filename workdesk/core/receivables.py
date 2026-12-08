@@ -90,7 +90,7 @@ def summarize(rows: list[Row]) -> Summary:
     for r in rows:
         rec = r.record
         s.billed += rec.total
-        s.paid += rec.paid_amount
+        s.paid += rec.paid_total
         s.unpaid += rec.unpaid
         s.cumulative_unpaid += r.cumulative_unpaid
         s.not_issued += not_issued_count(rec)
@@ -147,7 +147,7 @@ def build_year(db, year: int) -> tuple[list[YearRow], YearSummary]:
         yr = rows.setdefault(r.client_id, YearRow(clients[r.client_id]))
         yr.monthly_unpaid[m] = (yr.monthly_unpaid[m] or 0) + r.unpaid
         yr.billed += r.total
-        yr.paid += r.paid_amount
+        yr.paid += r.paid_total
         total.monthly_unpaid[m] += r.unpaid
     out = sorted(rows.values(), key=lambda y: ("".join(y.client.name.split()).casefold(), y.client.code))
     for y in out:
