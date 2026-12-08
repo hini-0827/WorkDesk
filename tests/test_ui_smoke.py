@@ -209,6 +209,27 @@ class UiSmokeTest(unittest.TestCase):
                   if lay.itemAt(i).widget() is not None and hasattr(lay.itemAt(i).widget(), "task")]
         self.assertIn("할일탭에서 추가(수정)", titles)
 
+        # 할 일 옮기기: 안 한 일은 내일로 미루기, 한 일은 내일 또 하기(복사), 지난 일은 오늘 기준 내일로
+        tomorrow = (date.today() + timedelta(days=1)).isoformat()
+        undone = Task(title="미룰 일", due_date=today)
+        db.save_task(undone)
+        home._move_task(undone, "move_tomorrow")
+        self.assertEqual(db.list_tasks() and next(t for t in db.list_tasks() if t.id == undone.id).due_date, tomorrow)
+        did = Task(title="또 할 일", due_date=today, done=True)
+        db.save_task(did)
+        home._move_task(did, "copy_tomorrow")
+        copies = [t for t in db.list_tasks() if t.title == "또 할 일"]
+        self.assertEqual(sorted((t.due_date, t.done) for t in copies), [(today, True), (tomorrow, False)])
+        old = Task(title="지난 미룰 일", due_date="2020-01-01")
+        db.save_task(old)
+        home._move_task(old, "move_tomorrow")
+        self.assertEqual(next(t for t in db.list_tasks() if t.id == old.id).due_date, tomorrow)
+        home._move_task(old, "move_pick", target=date(2027, 5, 3))
+        self.assertEqual(next(t for t in db.list_tasks() if t.id == old.id).due_date, "2027-05-03")
+        from workdesk.ui.home.page import TaskRow
+        rows = [home.todo_list.itemAt(i).widget() for i in range(home.todo_list.count())]
+        self.assertTrue(any(isinstance(r, TaskRow) for r in rows))
+
         # 거래처: 신규 등록 → 저장 → 사이드바·목록 반영 → 수정
         win.switch_to(3)
         clients.new_client()

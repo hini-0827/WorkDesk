@@ -4,11 +4,11 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Optional
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QDate, Qt, Signal
 from PySide6.QtGui import QFontMetrics
-from PySide6.QtWidgets import (QApplication, QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QSizePolicy,
-                               QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
+                               QMenu, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from ...core import recurrence
 from ...core.models import Task
@@ -64,7 +64,8 @@ class ClickRow(QFrame):
 class TaskRow(QFrame):
     def __init__(self, task: Task, client_name: str, show_due: bool,
                  on_toggle: Callable[[int, bool], None], on_edit: Callable[[Task], None],
-                 on_delete: Callable[[Task], None], parent=None):
+                 on_delete: Callable[[Task], None],
+                 on_move: Optional[Callable[[Task, str], None]] = None, parent=None):
         super().__init__(parent)
         self.setObjectName("TaskRow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -106,6 +107,27 @@ class TaskRow(QFrame):
             pill = QLabel(f"{due.month}.{due.day} ({'월화수목금토일'[due.weekday()]})")
             pill.setProperty("pill", "date")
             lay.addWidget(pill)
+        if on_move is not None:
+            # 내일로: 안 한 일은 내일로 미루고, 한 일은 내일 또 하도록 복사 (화살표로 다른 날 선택)
+            mv = QToolButton()
+            mv.setProperty("flat", True)
+            mv.setCursor(Qt.CursorShape.PointingHandCursor)
+            mv.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+            if task.done:
+                mv.setIcon(icons.icon("copy", theme.TEXT_SUB))
+                mv.setToolTip("내일 또 하기 (내일 할 일로 복사)")
+                items = (("내일 또 하기", "copy_tomorrow"), ("다른 날에 또 하기…", "copy_pick"))
+            else:
+                mv.setIcon(icons.icon("arrow-right", theme.TEXT_SUB))
+                mv.setToolTip("내일로 미루기")
+                items = (("내일로 미루기", "move_tomorrow"), ("다른 날로 옮기기…", "move_pick"))
+            menu = QMenu(mv)
+            for text, mode in items:
+                act = menu.addAction(text)
+                act.triggered.connect(lambda _c=False, m=mode: on_move(task, m))
+            mv.setMenu(menu)
+            mv.clicked.connect(lambda: on_move(task, items[0][1]))
+            lay.addWidget(mv)
         edit = _flat_icon_button("edit", "수정")
         edit.clicked.connect(lambda: on_edit(task))
         delete = _flat_icon_button("trash", "삭제")
@@ -456,7 +478,58 @@ class HomePage(BasePage):
 
     def _task_row(self, t: Task, show_due: bool) -> TaskRow:
         return TaskRow(t, self.ctx.client_name(t.client_id), show_due,
-                       self._toggle_task, self._edit_task, self._delete_task)
+                       self._toggle_task, self._edit_task, self._delete_task, self._move_task)
+
+    def _move_target_base(self, task: Task) -> date:
+        """옮길 기준일: 할 일의 날짜와 오늘 중 늦은 날 (지난 일을 미루면 내일로)."""
+        due = parse_iso(task.due_date)
+        today = date.today()
+        return max(due, today) if due else today
+
+    def _move_task(self, task: Task, mode: str, target: Optional[date] = None) -> None:
+        """mode: move_tomorrow / move_pick (안 한 일 옮기기), copy_tomorrow / copy_pick (한 일 또 하기)."""
+        if target is None:
+            if mode.endswith("_pick"):
+                target = self._pick_date(self._move_target_base(task) + timedelta(days=1))
+                if target is None:
+                    return
+            else:
+                target = self._move_target_base(task) + timedelta(days=1)
+        if mode.startswith("copy"):
+            self.ctx.db.save_task(Task(title=task.title, due_date=target.isoformat(), client_id=task.client_id,
+                                       memo=task.memo))
+            self.ctx.notify.emit(f"‘{task.title}’을(를) {kr_date(target)} 할 일로 추가했습니다.")
+        else:
+            task.due_date = target.isoformat()
+            self.ctx.db.save_task(task)
+            self.ctx.notify.emit(f"‘{task.title}’을(를) {kr_date(target)}로 옮겼습니다.")
+        self.refresh()
+
+    def _pick_date(self, initial: date) -> Optional[date]:
+        """작은 달력 창에서 날짜를 고른다."""
+        dlg = QDialog(self)
+        dlg.setWindowTitle("날짜 선택")
+        v = QVBoxLayout(dlg)
+        cal = QCalendarWidget()
+        cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        cal.setFirstDayOfWeek(Qt.DayOfWeek.Sunday)
+        cal.setSelectedDate(QDate(initial.year, initial.month, initial.day))
+        cal.activated.connect(lambda _d: dlg.accept())
+        v.addWidget(cal)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        cancel = QPushButton("취소")
+        cancel.clicked.connect(dlg.reject)
+        ok = QPushButton("선택")
+        ok.setProperty("primary", True)
+        ok.clicked.connect(dlg.accept)
+        row.addWidget(cancel)
+        row.addWidget(ok)
+        v.addLayout(row)
+        if not dlg.exec():
+            return None
+        qd = cal.selectedDate()
+        return date(qd.year(), qd.month(), qd.day())
 
     def _event_tooltip(self, o) -> str:
         ev = o.event
