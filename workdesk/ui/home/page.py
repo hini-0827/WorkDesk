@@ -5,13 +5,13 @@ from datetime import date, timedelta
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
+from PySide6.QtWidgets import (QCheckBox, QFrame, QHBoxLayout, QLabel, QProgressBar,
                                QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget)
 
 from ...core import recurrence
 from ...core.models import Task
 from .. import icons, theme
-from ..widgets import AppContext, BasePage, Card, ClientPicker, Segment, kr_date, label, parse_iso
+from ..widgets import AppContext, BasePage, Card, Segment, kr_date, label, parse_iso
 from .calendar_view import CalendarView, CalItem, week_start
 from .dialogs import EventDialog, TaskDialog
 
@@ -202,7 +202,7 @@ class HomePage(BasePage):
         return cal_card
 
     # ================= 할 일 카드 =================
-    def _build_todo_card(self, compact: bool = False) -> Card:
+    def _build_todo_card(self, compact: bool = False) -> Card:  # noqa: ARG002 (호출부 호환)
         card = Card(margins=(20, 16, 20, 12), spacing=10)
         head = QHBoxLayout()
         head.setSpacing(10)
@@ -211,6 +211,10 @@ class HomePage(BasePage):
         head.addWidget(self.todo_title)
         self.todo_count = label("", "count")
         head.addWidget(self.todo_count)
+        head.addSpacing(10)
+        self.scope_seg = Segment(["선택한 날짜", "전체"], "선택한 날짜")
+        self.scope_seg.changed.connect(self._set_scope)
+        head.addWidget(self.scope_seg)
         head.addStretch(1)
         self.progress = QProgressBar()
         self.progress.setTextVisible(False)
@@ -219,34 +223,10 @@ class HomePage(BasePage):
         self.progress_lb = QLabel("0%")
         self.progress_lb.setStyleSheet(f"color: {theme.PRIMARY}; font-weight: 700;")
         head.addWidget(self.progress_lb)
-        add_b = _flat_icon_button("plus", "할 일 추가 (자세히)")
+        add_b = _flat_icon_button("plus", "할 일 추가")
         add_b.clicked.connect(lambda: self._edit_task(None))
         head.addWidget(add_b)
         card.body.addLayout(head)
-
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.scope_seg = Segment(["선택한 날짜", "전체"], "선택한 날짜")
-        self.scope_seg.changed.connect(self._set_scope)
-        row.addWidget(self.scope_seg)
-        self.quick = QLineEdit()
-        self.quick.returnPressed.connect(self._quick_add)
-        self.quick_client = ClientPicker(self.ctx)
-        self.quick_client.setMaximumWidth(220)
-        qa = QPushButton("추가")
-        qa.clicked.connect(self._quick_add)
-        if compact:
-            row.addStretch(1)
-            card.body.addLayout(row)
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            self.quick_client.hide()
-            row.addWidget(self.quick, 1)
-        else:
-            row.addWidget(self.quick, 1)
-            row.addWidget(self.quick_client)
-        row.addWidget(qa)
-        card.body.addLayout(row)
 
         self.todo_area = QScrollArea()
         self.todo_area.setWidgetResizable(True)
@@ -367,11 +347,9 @@ class HomePage(BasePage):
         if self.scope == "date":
             scoped = [t for t in self._tasks if t.due_date == sel_iso]
             self.todo_title.setText(f"{kr_date(sel)} 할 일" if sel_iso != today_iso else "오늘 할 일")
-            self.quick.setPlaceholderText(f"{sel.month}월 {sel.day}일 할 일을 입력하고 Enter")
         else:
             scoped = list(self._tasks)
             self.todo_title.setText("전체 할 일")
-            self.quick.setPlaceholderText("할 일을 입력하고 Enter (마감일 없음)")
         done = [t for t in scoped if t.done]
         todo = [t for t in scoped if not t.done]
         total = len(scoped)
@@ -398,10 +376,6 @@ class HomePage(BasePage):
                 self._section(lay, f"완료  {len(done)}", theme.TEXT_MUTED)
                 for t in done:
                     lay.addWidget(self._task_row(t, show_due))
-        elif not overdue:
-            empty = label("할 일이 없습니다. 위 입력칸에 적고 Enter를 누르면 추가됩니다.", "empty")
-            empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            lay.addWidget(empty)
         lay.addStretch(1)
 
     def _task_row(self, t: Task, show_due: bool) -> TaskRow:
@@ -545,18 +519,5 @@ class HomePage(BasePage):
         self.ctx.db.set_task_done(task_id, done)
         self.refresh()
 
-    def _quick_add(self) -> None:
-        title = self.quick.text().strip()
-        if not title:
-            self.quick.setFocus()
-            return
-        due = self.cal.selected.isoformat() if self.scope == "date" else ""
-        self.ctx.db.save_task(Task(title=title, due_date=due, client_id=self.quick_client.selected_id()))
-        self.quick.clear()
-        self.quick_client.set_selected(None)
-        self.refresh()
-        self.quick.setFocus()
-
     def _on_clients_changed(self) -> None:
-        self.quick_client.reload()
         self.refresh()

@@ -86,8 +86,8 @@ class UiSmokeTest(unittest.TestCase):
         schedule._set_mode("주")
         self.assertEqual(schedule.cal.mode, "week")
         schedule._set_mode("월")
-        schedule.quick.setText("일정관리 탭에서 추가")
-        schedule._quick_add()
+        db.save_task(Task(title="일정관리 탭에서 추가", due_date=today))
+        schedule.refresh()
         self.assertIn("일정관리 탭에서 추가", [t.title for t in db.list_tasks()])
         db.save_event(Event(date=today, title="일정관리 일정"))
         schedule.refresh()
@@ -102,8 +102,10 @@ class UiSmokeTest(unittest.TestCase):
         win.switch_to(2)
         self.assertIs(win.stack.currentWidget(), tasks)
         tasks._go_today()
-        tasks.quick.setText("할일탭에서 추가")
-        tasks._quick_add()
+        add_dlg = TaskDialog(ctx, None, on_date=tasks.cal.selected, parent=win)   # + 버튼으로 추가
+        add_dlg.title.setText("할일탭에서 추가")
+        add_dlg._save()
+        tasks.refresh()
         added = next(t for t in db.list_tasks() if t.title == "할일탭에서 추가")
         self.assertEqual(added.due_date, today)
         edit = TaskDialog(ctx, added, parent=win)
@@ -151,6 +153,7 @@ class UiSmokeTest(unittest.TestCase):
         tasks._shift(1)
         tasks._shift(-1)
         win.switch_to(0)                                       # HOME에도 반영
+        self.assertFalse(hasattr(home, "quick"))                # 빠른 입력줄 제거됨
         lay = home.todo_list                                   # 지금 목록에 있는 행만 확인
         titles = [lay.itemAt(i).widget().task.title for i in range(lay.count())
                   if lay.itemAt(i).widget() is not None and hasattr(lay.itemAt(i).widget(), "task")]
