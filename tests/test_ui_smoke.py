@@ -288,6 +288,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(f.save())
         # 공익법인: 구분은 법인/개인, 공익법인은 부가세 구분 옆 체크
         self.assertEqual(list(f.client_type.buttons), ["법인", "개인"])
+        self.assertTrue(f.public_cb.isCheckable())
+        self.assertTrue(f.public_cb.property("choice"))                       # 일반/간이/면세와 같은 버튼 모양
         f.public_cb.setChecked(True)
         self.assertTrue(f.save())
         self.assertEqual(db.get_client(saved.id).client_type, "공익법인")

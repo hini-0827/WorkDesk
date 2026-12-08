@@ -5,7 +5,7 @@ from typing import Optional
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from ...core import constants as C
@@ -14,7 +14,7 @@ from ...core.repository import DuplicateError
 from ...core.validators import (digits, format_biz_no, format_corp_no, format_fee, format_rrn, mask_rrn,
                                 parse_fee, validate_client)
 from .. import icons, theme
-from ..widgets import AppContext, Card, ChoiceButtons, label
+from ..widgets import AppContext, BoldSafeButton, Card, ChoiceButtons, label
 
 RRN_AUTO_HIDE_MS = 30_000
 
@@ -107,8 +107,11 @@ class ClientForm(QWidget):
         # 구분은 법인/개인, 공익법인은 부가세 구분 옆 체크로 (저장 값은 기존과 같이 '공익법인')
         self.client_type = ChoiceButtons(["법인", "개인"])
         self.client_type.changed.connect(self._update_corp_fields)
-        self.public_cb = QCheckBox("공익법인")
-        self.public_cb.setToolTip("공익법인이면 체크하세요 (구분이 ‘법인’일 때 선택 가능)")
+        # 일반/간이/면세와 같은 모양의 클릭 버튼 (누르면 켜짐/꺼짐)
+        self.public_cb = BoldSafeButton("공익법인")
+        self.public_cb.setCheckable(True)
+        self.public_cb.setProperty("choice", True)
+        self.public_cb.setToolTip("공익법인이면 누르세요 (구분이 ‘법인’일 때 선택 가능)")
         self.public_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         self.address = QLineEdit()
         self.address.setPlaceholderText("‘주소 검색’으로 찾은 뒤 동·호수 등 나머지 주소를 입력")
@@ -139,7 +142,7 @@ class ClientForm(QWidget):
         vat_box = QWidget()
         vl = QHBoxLayout(vat_box)
         vl.setContentsMargins(0, 0, 0, 0)
-        vl.setSpacing(14)
+        vl.setSpacing(6)
         vl.addWidget(self.vat_type)
         vl.addWidget(self.public_cb)
         vl.addStretch(1)
