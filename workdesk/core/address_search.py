@@ -43,10 +43,15 @@ PAGE = """<!DOCTYPE html>
     fetch('/result?token={token}', {{method: 'POST', headers: {{'Content-Type': 'application/json'}},
       body: JSON.stringify({{zonecode: data.zonecode, address: addr, roadAddress: data.roadAddress,
                             jibunAddress: data.jibunAddress, buildingName: data.buildingName}})}})
-      .then(function () {{
+      .then(function (r) {{
+        if (!r.ok) {{ throw new Error('bad'); }}
         document.body.innerHTML = '<div class="done"><h2>주소가 입력되었습니다</h2>' +
           '<p>[' + data.zonecode + '] ' + addr + '</p><p>이 창은 자동으로 닫힙니다. 업무데스크에서 동·호수를 이어서 입력하세요.</p></div>';
         setTimeout(function () {{ window.close(); }}, 700);
+      }})
+      .catch(function () {{
+        document.body.innerHTML = '<div class="done"><h2>업무데스크에 전달하지 못했습니다</h2>' +
+          '<p>이 창을 닫고 업무데스크에서 ‘주소 검색’을 다시 눌러 주세요.</p></div>';
       }});
   }}
   var Postcode = (window.kakao && window.kakao.Postcode) || (window.daum && window.daum.Postcode);

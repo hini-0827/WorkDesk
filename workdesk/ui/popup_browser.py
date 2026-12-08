@@ -61,7 +61,7 @@ def open_popup(url: str, width: int = 520, height: int = 640, parent=None) -> Op
         g = screen.availableGeometry()
         x = g.x() + max((g.width() - width) // 2, 0)
         y = g.y() + max((g.height() - height) // 2, 0)
-    profile = Path(config_dir()) / "popup_browser"
+    profile = profile_dir()
     profile.mkdir(parents=True, exist_ok=True)
     args = [f"--app={url}", f"--window-size={width},{height}", f"--window-position={x},{y}",
             f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
@@ -76,10 +76,23 @@ def open_popup(url: str, width: int = 520, height: int = 640, parent=None) -> Op
     return proc
 
 
+def profile_dir() -> Path:
+    return Path(config_dir()) / "popup_browser"
+
+
 def close_popup(proc: Optional[QProcess]) -> None:
-    if proc is None:
-        return
-    if proc.state() != QProcess.ProcessState.NotRunning:
+    """검색 창을 닫는다. 처음 실행한 프로그램이 이미 끝났어도, 이 창 전용 프로필로 실행 중인
+    브라우저 창만 골라 닫는다 (사용자가 쓰는 다른 Edge/Chrome 창에는 영향 없음)."""
+    if proc is not None and proc.state() != QProcess.ProcessState.NotRunning:
         proc.terminate()
-        if not proc.waitForFinished(1500):
-            proc.kill()
+        if proc.waitForFinished(1200):
+            return
+        proc.kill()
+    if not sys.platform.startswith("win"):
+        return
+    marker = str(profile_dir()).replace("'", "''")
+    script = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" | "
+              f"Where-Object {{ $_.CommandLine -like '*{marker}*' }} | "
+              "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+    QProcess.startDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                                             "-Command", script])

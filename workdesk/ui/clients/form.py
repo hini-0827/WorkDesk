@@ -325,21 +325,11 @@ class ClientForm(QWidget):
         self._addr_timer.start()
         from ..popup_browser import open_popup
         self._addr_proc = open_popup(self._addr_server.url, 520, 640, self)   # 작은 별도 창
-        if self._addr_proc is not None:
-            # 사용자가 주소를 고르지 않고 검색 창을 닫으면 기다리기를 끝냄
-            self._addr_proc.finished.connect(lambda *_a, p=self._addr_proc: self._on_popup_closed(p))
+        # 주의: Edge는 창을 띄운 뒤 처음 실행한 프로그램이 바로 끝날 수 있어, 그것으로 '창 닫힘'을 판단하지 않는다.
+        # 결과를 받거나(최대 10분), 다시 검색하거나, 다른 화면으로 갈 때까지 기다린다.
         self.addr_btn.setText(" 검색 중…")
         self.addr_btn.setToolTip("브라우저에서 주소를 고르면 자동으로 입력됩니다. 다시 누르면 검색 창을 새로 엽니다.")
         self.ctx.notify.emit("브라우저에서 주소를 검색해 고르면 우편번호와 주소가 자동으로 입력됩니다.")
-
-    def _on_popup_closed(self, proc) -> None:
-        if proc is self._addr_proc:
-            QTimer.singleShot(1500, self._finish_if_no_result)
-
-    def _finish_if_no_result(self) -> None:
-        if self._addr_server is not None and self._addr_server.results.empty():
-            self._addr_proc = None
-            self._stop_address_search(close_window=False)
 
     def _poll_address(self) -> None:
         if self._addr_server is None:
@@ -355,9 +345,8 @@ class ClientForm(QWidget):
         # '주소가 입력되었습니다' 안내가 잠깐 보인 뒤 검색 창을 닫는다
         proc = getattr(self, "_addr_proc", None)
         self._addr_proc = None
-        if proc is not None:
-            from ..popup_browser import close_popup
-            QTimer.singleShot(900, lambda p=proc: close_popup(p))
+        from ..popup_browser import close_popup
+        QTimer.singleShot(900, lambda p=proc: close_popup(p))
         self._stop_address_search(close_window=False)
 
     def apply_address(self, res: dict) -> None:
@@ -376,7 +365,7 @@ class ClientForm(QWidget):
 
     def _stop_address_search(self, close_window: bool = True) -> None:
         self._addr_timer.stop()
-        if close_window and getattr(self, "_addr_proc", None) is not None:
+        if close_window and self._addr_server is not None:
             from ..popup_browser import close_popup
             close_popup(self._addr_proc)
             self._addr_proc = None
