@@ -272,9 +272,9 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         recv.table.item(row_index(), RP.C_PAIDDATE).setText("12.5")        # 입금일 입력
         self.app.processEvents()
-        recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 계산서 발급
+        recv.table.cellWidget(row_index(), RP.C_FEE_INV).setCurrentIndex(1)  # 기장료 세금계산서 발급
         self.app.processEvents()
-        recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 계산서 발급
+        recv.table.cellWidget(row_index(), RP.C_ADJ_INV).setCurrentIndex(1)  # 조정료 세금계산서 발급
         self.app.processEvents()
         rec = next(r for r in recv.rows if r.client.id == saved.id).record
         self.assertEqual((rec.fee, rec.adjust_amount, rec.total, rec.paid_amount, rec.unpaid),

@@ -50,7 +50,7 @@ class ReceivableTests(unittest.TestCase):
         self.db.save_receivable(rec)
         rec = R.find_row(R.build_month(self.db, "2026-12"), self.a).record
         self.assertEqual((rec.fee, rec.adjust_amount, rec.total), (150000, 300000, 450000))
-        self.assertEqual(R.not_issued_count(rec), 1)          # 조정료 계산서만 미발급
+        self.assertEqual(R.not_issued_count(rec), 1)          # 조정료 세금계산서만 미발급
         rec.adjust_invoice_issued, rec.adjust_invoice_date = True, "2026-12-06"
         rec.paid_amount, rec.paid_date = 200000, "2026-12-20"
         self.db.save_receivable(rec)

@@ -21,7 +21,7 @@ from ..widgets import AppContext, BasePage, Card, Segment, from_qdate, label, pa
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
 # ---- 월별 표 열 ----
-COLS = ["상호명", "대표자", "기장료", "기장료 계산서", "조정료", "조정료 계산서", "청구 합계", "입금액", "입금일",
+COLS = ["상호명", "대표자", "기장료", "기장료 세금계산서", "조정료", "조정료 세금계산서", "청구 합계", "입금액", "입금일",
         "미수액", "누적 미수", "메모"]
 (C_NAME, C_REP, C_FEE, C_FEE_INV, C_ADJ, C_ADJ_INV, C_TOTAL, C_PAID, C_PAIDDATE, C_UNPAID, C_CUM,
  C_MEMO) = range(12)
@@ -553,9 +553,9 @@ class ReceivableDialog(QDialog):
         self.memo = QPlainTextEdit(r.memo)
         self.memo.setFixedHeight(70)
         form.addRow("기장료(원)", self.fee)
-        form.addRow("기장료 계산서", fee_row)
+        form.addRow("기장료 세금계산서", fee_row)
         form.addRow("조정료(원)", self.adj)
-        form.addRow("조정료 계산서", adj_row)
+        form.addRow("조정료 세금계산서", adj_row)
         form.addRow("입금액(원)", prow)
         form.addRow("입금일", self.paid_date)
         form.addRow("메모", self.memo)
