@@ -55,3 +55,26 @@ class Task:
     memo: str = ""
     created_at: str = ""
     done_at: str = ""
+
+
+@dataclass
+class Receivable:
+    """거래처별 월 청구(기장료)와 세금계산서·입금 기록."""
+    id: Optional[int] = None
+    client_id: int = 0
+    month: str = ""             # YYYY-MM
+    supply: int = 0             # 공급가액
+    vat: int = 0                # 부가세
+    invoice_issued: bool = False
+    invoice_date: str = ""      # 세금계산서 발급일
+    paid_amount: int = 0        # 입금액(누계)
+    paid_date: str = ""         # 마지막 입금일
+    memo: str = ""
+
+    @property
+    def total(self) -> int:
+        return self.supply + self.vat
+
+    @property
+    def unpaid(self) -> int:
+        return max(self.total - self.paid_amount, 0)

@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 try:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QMessageBox
     HAVE_QT = True
 except ImportError:  # pragma: no cover
@@ -64,7 +65,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db.path))
         win.show()
         self.app.processEvents()
-        home, schedule, tasks, clients = win.pages
+        home, schedule, tasks, clients, recv = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -196,7 +197,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수관리"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -226,6 +227,33 @@ class UiSmokeTest(unittest.TestCase):
         clients.search.setText("")
         clients.apply_view()
         clients.show_list()
+
+        # 미수관리: 기장료 150,000 → 부가세 포함 165,000 청구, 세금계산서 클릭 토글, 전액 입금
+        win.switch_to(4)
+        self.assertIs(win.stack.currentWidget(), recv)
+        target = next(r for r in recv.rows if r.client.id == saved.id)
+        self.assertEqual(target.record.total, 165000)
+        self.assertFalse(target.saved)
+        recv._create_month()
+        self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).saved)
+        row_i = next(i for i in range(recv.table.rowCount())
+                     if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id)
+        recv._on_click(row_i, 5)                                     # 세금계산서 발급
+        recv.table.selectRow(next(i for i in range(recv.table.rowCount())
+                                  if recv.table.item(i, 0).data(Qt.ItemDataRole.UserRole) == saved.id))
+        recv._pay_full_selected()
+        rec = next(r for r in recv.rows if r.client.id == saved.id).record
+        self.assertTrue(rec.invoice_issued)
+        self.assertEqual((rec.paid_amount, rec.unpaid), (165000, 0))
+        from workdesk.ui.receivables.page import ReceivableDialog
+        rd = ReceivableDialog(next(r for r in recv.rows if r.client.id == saved.id), True, win)
+        rd.paid.setText("100,000")
+        rd._save()
+        self.assertEqual(rd.rec.paid_amount, 100000)
+        recv._shift(-1)
+        recv._shift(1)
+        recv.view_seg.set_value("미수만")
+        recv._fill()
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")

@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from . import crypto, recurrence
-from .models import Client, Event, Task
+from .models import Client, Event, Receivable, Task
 
 SCHEMA_VERSION = 3
 
@@ -73,6 +73,23 @@ CREATE TABLE IF NOT EXISTS tasks (
     done_at    TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_tasks_due ON tasks(due_date);
+
+CREATE TABLE IF NOT EXISTS receivables (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_id      INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    month          TEXT NOT NULL,
+    supply         INTEGER NOT NULL DEFAULT 0,
+    vat            INTEGER NOT NULL DEFAULT 0,
+    invoice_issued INTEGER NOT NULL DEFAULT 0,
+    invoice_date   TEXT NOT NULL DEFAULT '',
+    paid_amount    INTEGER NOT NULL DEFAULT 0,
+    paid_date      TEXT NOT NULL DEFAULT '',
+    memo           TEXT NOT NULL DEFAULT '',
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    UNIQUE(client_id, month)
+);
+CREATE INDEX IF NOT EXISTS idx_recv_month ON receivables(month);
 """
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, rep_name, vat_type, status, "
@@ -372,3 +389,41 @@ class Database:
     def delete_task(self, task_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM tasks WHERE id=?", (task_id,))
+
+    # ---------------- 미수관리 ----------------
+    @staticmethod
+    def _row_to_recv(r) -> Receivable:
+        return Receivable(id=r["id"], client_id=r["client_id"], month=r["month"], supply=r["supply"], vat=r["vat"],
+                          invoice_issued=bool(r["invoice_issued"]), invoice_date=r["invoice_date"],
+                          paid_amount=r["paid_amount"], paid_date=r["paid_date"], memo=r["memo"])
+
+    def list_receivables(self, month: str = "", until_month: str = "") -> list[Receivable]:
+        """month 를 주면 그 달만, until_month 를 주면 그 달까지(포함) 전부."""
+        if month:
+            rows = self.conn.execute("SELECT * FROM receivables WHERE month=? ORDER BY id", (month,))
+        elif until_month:
+            rows = self.conn.execute("SELECT * FROM receivables WHERE month<=? ORDER BY month, id", (until_month,))
+        else:
+            rows = self.conn.execute("SELECT * FROM receivables ORDER BY month, id")
+        return [self._row_to_recv(r) for r in rows.fetchall()]
+
+    def save_receivable(self, r: Receivable) -> int:
+        now = _now()
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO receivables(client_id, month, supply, vat, invoice_issued, invoice_date, paid_amount,"
+                " paid_date, memo, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(client_id, month) DO UPDATE SET supply=excluded.supply, vat=excluded.vat,"
+                " invoice_issued=excluded.invoice_issued, invoice_date=excluded.invoice_date,"
+                " paid_amount=excluded.paid_amount, paid_date=excluded.paid_date, memo=excluded.memo,"
+                " updated_at=excluded.updated_at",
+                (r.client_id, r.month, r.supply, r.vat, int(r.invoice_issued), r.invoice_date, r.paid_amount,
+                 r.paid_date, r.memo, now, now))
+            row = self.conn.execute("SELECT id FROM receivables WHERE client_id=? AND month=?",
+                                    (r.client_id, r.month)).fetchone()
+        r.id = int(row["id"])
+        return r.id
+
+    def delete_receivable(self, client_id: int, month: str) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM receivables WHERE client_id=? AND month=?", (client_id, month))
