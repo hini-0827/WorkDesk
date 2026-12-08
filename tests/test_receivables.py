@@ -41,6 +41,34 @@ class ReceivableTests(unittest.TestCase):
         s = R.summarize(rows)
         self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (370000, 0, 370000, 2, 2))
 
+    def test_status_groups(self):
+        e = self.db.add_client(Client(code="5", biz_no=biz("100000005"), name="폐업상사", client_type="개인",
+                                      rep_name="대표", vat_type="일반", status="폐업"))
+        self.assertEqual(R.GROUP_NAMES, ["기장", "신고대리", "폐업/이관"])
+        # 기장: 상태가 기장인 곳만 (기장료 없는 곳은 청구 기록이 없으면 안 보임)
+        self.assertEqual([r.client.name for r in R.build_month(self.db, "2026-12", "기장")], ["가나상사", "다라상회"])
+        # 신고대리: 청구 기록이 없어도 상태가 신고대리면 모두 보임 (금액 0)
+        rows = R.build_month(self.db, "2026-12", "신고대리")
+        self.assertEqual([(r.client.name, r.record.total, r.saved) for r in rows], [("신고대리업체", 0, False)])
+        self.assertEqual(R.create_month(self.db, "2026-12", "신고대리"), 0)
+        rec = rows[0].record
+        rec.supply = 330000
+        self.db.save_receivable(rec)
+        self.assertEqual(R.find_row(R.build_month(self.db, "2026-12", "신고대리"), self.c).record.unpaid, 330000)
+        self.assertIsNone(R.find_row(R.build_month(self.db, "2026-12", "기장"), self.c))
+        # 폐업/이관: 청구 기록이나 남은 미수가 있을 때만
+        self.assertEqual(R.build_month(self.db, "2026-12", "폐업/이관"), [])
+        from workdesk.core.models import Receivable
+        self.db.save_receivable(Receivable(client_id=e, month="2026-11", supply=100000))
+        rows = R.build_month(self.db, "2026-12", "폐업/이관")
+        self.assertEqual([(r.client.name, r.cumulative_unpaid) for r in rows], [("폐업상사", 100000)])
+        yrows, ys = R.build_year(self.db, 2026, "폐업/이관")
+        self.assertEqual((len(yrows), ys.unpaid), (1, 100000))
+        irows, _ = R.build_year_invoices(self.db, 2026, "신고대리")
+        self.assertEqual([r.client.name for r in irows], ["신고대리업체"])
+        # 전체(None)는 예전과 같음
+        self.assertEqual(len(R.build_month(self.db, "2026-12")), 4)
+
     def test_adjustment_fee_and_separate_invoice(self):
         R.create_month(self.db, "2026-12")
         row = R.find_row(R.build_month(self.db, "2026-12"), self.a)

@@ -1,4 +1,7 @@
-"""미수관리 탭: 거래처 기장료(=총 청구액) 기준 월별 청구 · 조정료 · 세금계산서 · 입금 · 미수, 연간 미수 총액."""
+"""미수관리 탭: 거래처 기장료(=총 청구액) 기준 월별 청구 · 조정료 · 세금계산서 · 입금 · 미수, 연간 미수 총액.
+
+거래처 상태별 하위 페이지(기장 / 신고대리 / 폐업·이관)를 제목 옆 선택 상자로 고른다.
+"""
 from __future__ import annotations
 
 import re
@@ -29,6 +32,24 @@ COLS = ["", "상호명", "대표자", "월 기장료", "세금계산서", "입�
 MONEY_COLS = {C_FEE, C_FEE_PAID, C_ADJ, C_ADJ_PAID, C_UNPAID, C_CUM}
 # 표에서 바로 입력하는 칸
 EDITABLE_COLS = {C_FEE_PAIDDATE, C_FEE_PAID, C_ADJ, C_ADJ_PAIDDATE, C_ADJ_PAID, C_MEMO}
+
+# 하위 페이지별 문구
+GROUP_DESC = {
+    "기장": "상태가 ‘기장’인 거래처의 기장료를 그 달 총 청구액으로 보고, 조정료·세금계산서·입금·미수를 관리합니다.",
+    "신고대리": "상태가 ‘신고대리’인 거래처의 신고대리 수수료·조정료·세금계산서·입금·미수를 관리합니다. "
+               "수수료 칸을 더블클릭해 금액을 입력합니다.",
+    "폐업/이관": "상태가 ‘폐업’ 또는 ‘이관’인 거래처 중 청구 기록이나 남은 미수가 있는 곳을 보여줍니다.",
+}
+GROUP_EMPTY = {
+    "기장": "이 달 미수관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
+    "신고대리": "상태가 ‘신고대리’인 거래처가 없습니다.",
+    "폐업/이관": "폐업·이관 거래처 중 이 달 청구 기록이나 남은 미수가 있는 곳이 없습니다.",
+}
+
+
+def fee_label(group: str) -> str:
+    """기장료 칸 이름: 기장 페이지는 ‘월 기장료’, 나머지는 ‘수수료’."""
+    return "월 기장료" if group == "기장" else "수수료"
 
 
 def _money(v: int) -> str:
@@ -112,7 +133,14 @@ class ReceivablesPage(BasePage):
         root.setSpacing(14)
         top = QHBoxLayout()
         top.addWidget(label("미수관리", "pageTitle"))
-        top.addSpacing(12)
+        top.addSpacing(10)
+        self.group_cb = CenterCombo(R.GROUP_NAMES)
+        self.group_cb.setMinimumWidth(130)
+        self.group_cb.setToolTip("거래처 상태별 페이지")
+        self.group_cb.set_text_color(theme.ON_PRIMARY)
+        self.group_cb.currentIndexChanged.connect(self._set_group)
+        top.addWidget(self.group_cb, 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addSpacing(10)
         self.mode_seg = Segment(["월별", "연간"], "월별")
         self.mode_seg.changed.connect(self._set_mode)
         top.addWidget(self.mode_seg, 0, Qt.AlignmentFlag.AlignVCenter)
@@ -191,6 +219,7 @@ class ReceivablesPage(BasePage):
         self.tools_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         self.tools_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         tools = QMenu(self.tools_btn)
+        self._fee_actions: list[QAction] = []
         for text, fn in (("체크한 거래처 기장료 세금계산서 발급", lambda: self._bulk_issue(adjust=False)),
                          ("체크한 거래처 조정료 세금계산서 발급", lambda: self._bulk_issue(adjust=True)),
                          (None, None),
@@ -204,6 +233,8 @@ class ReceivablesPage(BasePage):
             act = QAction(text, tools)
             act.triggered.connect(fn)
             tools.addAction(act)
+            if "기장료" in text:
+                self._fee_actions.append(act)
         self.tools_btn.setMenu(tools)
         head.addWidget(self.tools_btn)
         card.body.addLayout(head)
@@ -220,8 +251,7 @@ class ReceivablesPage(BasePage):
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.itemChanged.connect(self._on_item_changed)
         card.body.addWidget(self.table, 1)
-        self.empty = label("이 달 미수관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
-                           "empty")
+        self.empty = label(GROUP_EMPTY["기장"], "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.empty.setWordWrap(True)
         card.body.addWidget(self.empty)
@@ -249,7 +279,7 @@ class ReceivablesPage(BasePage):
         bar.addSpacing(6)
         bar.addWidget(this_b)
         bar.addSpacing(14)
-        self.year_view_seg = Segment(["미수", "청구·세금계산서 대조"], "미수")
+        self.year_view_seg = Segment(["미수", "세금계산서 대조"], "미수")
         self.year_view_seg.changed.connect(lambda _v: self._refresh_year())
         bar.addWidget(self.year_view_seg)
         bar.addStretch(1)
@@ -271,6 +301,10 @@ class ReceivablesPage(BasePage):
         head.addWidget(self.y_title)
         self.y_count = label("", "count")
         head.addWidget(self.y_count)
+        head.addSpacing(10)
+        self.inv_filter = Segment(["전체", "미발급 있는 곳"], "전체")
+        self.inv_filter.changed.connect(lambda _v: self._refresh_year())
+        head.addWidget(self.inv_filter)
         head.addStretch(1)
         self.y_hint = label("월 칸을 더블클릭하면 그 달 화면으로 이동합니다", "muted")
         head.addWidget(self.y_hint)
@@ -278,7 +312,7 @@ class ReceivablesPage(BasePage):
         self.year_stack = QStackedWidget()
         self.ytable = self._year_table(["상호명"] + [f"{m}월" for m in range(1, 13)] + ["연간 미수"])
         self.itable = self._year_table(["상호명"] + [f"{m}월" for m in range(1, 13)]
-                                       + ["연간 청구액", "발급 금액", "미발급 금액"])
+                                       + ["청구액", "발급액", "미발급액"])
         self.year_stack.addWidget(self.ytable)
         self.year_stack.addWidget(self.itable)
         card.body.addWidget(self.year_stack, 1)
@@ -305,26 +339,40 @@ class ReceivablesPage(BasePage):
     def on_activated(self) -> None:
         self.refresh()
 
+    @property
+    def group(self) -> str:
+        return self.group_cb.currentText() or "기장"
+
+    def _edit_cols(self) -> set:
+        """표에서 바로 입력하는 칸 (기장 외 페이지는 수수료도 바로 입력)."""
+        return EDITABLE_COLS if self.group == "기장" else EDITABLE_COLS | {C_FEE}
+
     def refresh(self) -> None:
+        g = self.group
+        what = "기장료" if g == "기장" else "수수료"
+        self.table.horizontalHeaderItem(C_FEE).setText(fee_label(g))
+        for act in self._fee_actions:
+            act.setText(f"체크한 거래처 {what} 세금계산서 발급")
+        self.empty.setText(GROUP_EMPTY[g])
         if self.mode_seg.value() == "연간":
-            self.desc.setText("그 해 1~12월 청구 기록을 기준으로 거래처별·월별 미수와 연간 미수 총액을 보여줍니다.")
+            self.desc.setText(f"[{g}] 그 해 1~12월 청구 기록을 기준으로 거래처별·월별 미수와 세금계산서 발급을 보여줍니다.")
             self.stack.setCurrentIndex(1)
             self._refresh_year()
             return
-        self.desc.setText("상태가 ‘기장’인 거래처의 기장료를 그 달 총 청구액으로 보고, 조정료·세금계산서·입금·미수를 관리합니다.")
+        self.desc.setText(GROUP_DESC[g])
         self.stack.setCurrentIndex(0)
         y, m = int(self.month[:4]), int(self.month[5:7])
         self.month_lb.setText(f"{y}년 {m}월")
-        self.rows = R.build_month(self.ctx.db, self.month)
+        self.rows = R.build_month(self.ctx.db, self.month, g)
         s = R.summarize(self.rows)
         self.st_billed.value.setText(f"{s.billed:,}원")
-        self.st_billed.sub.setText(f"{sum(1 for r in self.rows if r.record.total)}곳 · 기장료+조정료")
+        self.st_billed.sub.setText(f"{sum(1 for r in self.rows if r.record.total)}곳 · {what}+조정료")
         self.st_paid.value.setText(f"{s.paid:,}원")
         self.st_paid.sub.setText(f"입금률 {round(s.paid * 100 / s.billed) if s.billed else 0}%")
         self.st_unpaid.value.setText(f"{s.unpaid:,}원")
         self.st_unpaid.sub.setText(f"누적 미수 {s.cumulative_unpaid:,}원")
         self.st_inv.value.setText(f"{s.not_issued}건")
-        self.st_inv.sub.setText("기장료·조정료 각각")
+        self.st_inv.sub.setText(f"{what}·조정료 각각")
         self.create_btn.setText(f" 이 달 청구 만들기 ({s.not_created}곳)")
         self.create_btn.setVisible(s.not_created > 0)
         self._fill()
@@ -368,6 +416,7 @@ class ReceivablesPage(BasePage):
         bold = theme.sized(base, 0, bold=True)
         muted = QColor(theme.TEXT_MUTED)
         t = self.table
+        edit_cols = self._edit_cols()
         self._filling = True
         t.setRowCount(0)
         t.setRowCount(len(rows))
@@ -397,18 +446,18 @@ class ReceivablesPage(BasePage):
                 else:
                     it = QTableWidgetItem(str(v))
                 flags = it.flags() & ~Qt.ItemFlag.ItemIsEditable
-                if col in EDITABLE_COLS:
+                if col in edit_cols:
                     flags |= Qt.ItemFlag.ItemIsEditable
                 it.setFlags(flags)
                 it.setFont(bold if col == C_NAME or (col in (C_UNPAID, C_CUM) and v) else base)
                 if col == C_NAME:
                     it.setData(Qt.ItemDataRole.UserRole, row.client.id)
-                    it.setToolTip(row.client.name + ("" if row.saved else "\n(청구 전: 현재 기장료로 표시)"))
+                    it.setToolTip(row.client.name + ("" if row.saved else "\n(청구 전)"))
                 if col in (C_UNPAID, C_CUM) and v:
                     it.setForeground(QColor(theme.DANGER))
-                elif not row.saved and col not in EDITABLE_COLS:
+                elif not row.saved and col not in edit_cols:
                     it.setForeground(muted)
-                if col in EDITABLE_COLS:
+                if col in edit_cols:
                     it.setToolTip("더블클릭해 입력")
                 t.setItem(i, col, it)
             t.setCellWidget(i, C_FEE_INV, self._inv_combo(row, adjust=False))
@@ -422,7 +471,9 @@ class ReceivablesPage(BasePage):
 
     def _refresh_year(self) -> None:
         self.year_lb.setText(f"{self.year}년")
-        if self.year_view_seg.value() == "청구·세금계산서 대조":
+        inv = self.year_view_seg.value() == "세금계산서 대조"
+        self.inv_filter.setVisible(inv)
+        if inv:
             self._refresh_year_invoices()
             return
         self.year_stack.setCurrentIndex(0)
@@ -431,7 +482,7 @@ class ReceivablesPage(BasePage):
         self.y_billed.title_lb.setText("연간 청구액")
         self.y_paid.title_lb.setText("연간 입금액")
         self.y_unpaid.title_lb.setText("연간 미수 총액")
-        yrows, s = R.build_year(self.ctx.db, self.year)
+        yrows, s = R.build_year(self.ctx.db, self.year, self.group)
         self.y_billed.value.setText(f"{s.billed:,}원")
         self.y_billed.sub.setText(f"{len(yrows)}곳")
         self.y_paid.value.setText(f"{s.paid:,}원")
@@ -485,26 +536,29 @@ class ReceivablesPage(BasePage):
         self.y_count.setText(f"{len(yrows)}곳")
 
     def _refresh_year_invoices(self) -> None:
-        """연간 청구액 ↔ 세금계산서 발급 대조: 월 칸에 청구액, 발급 여부를 색으로."""
+        """연간 세금계산서 대조: 월 칸은 발급 상태(발급/일부/미발급)만 간단히, 금액은 끝 칸과 툴팁으로."""
         self.year_stack.setCurrentIndex(1)
-        self.y_title.setText("거래처별 청구·세금계산서 대조")
-        self.y_hint.setText("● 전액 발급  ◐ 일부 미발급  ○ 미발급 · 월 칸을 더블클릭하면 그 달 화면으로 이동")
-        rows, s = R.build_year_invoices(self.ctx.db, self.year)
+        self.y_title.setText("거래처별 세금계산서 발급")
+        self.y_hint.setText("발급 · 일부 · 미발급  |  칸에 마우스를 올리면 금액, 더블클릭하면 그 달로 이동")
+        rows, s = R.build_year_invoices(self.ctx.db, self.year, self.group)
         self.y_billed.title_lb.setText("연간 청구액")
         self.y_billed.value.setText(f"{s.billed:,}원")
         self.y_billed.sub.setText(f"{len(rows)}곳")
-        self.y_paid.title_lb.setText("세금계산서 발급 금액")
+        self.y_paid.title_lb.setText("세금계산서 발급액")
         self.y_paid.value.setText(f"{s.issued:,}원")
         self.y_paid.sub.setText(f"발급률 {round(s.issued * 100 / s.billed) if s.billed else 0}%")
-        self.y_unpaid.title_lb.setText("미발급 금액")
+        self.y_unpaid.title_lb.setText("미발급액")
         self.y_unpaid.value.setText(f"{s.unissued:,}원")
-        self.y_unpaid.sub.setText(f"미발급 {s.unissued_count}건 (기장료·조정료 각각)")
+        self.y_unpaid.sub.setText(f"미발급 {s.unissued_count}건")
+        if self.inv_filter.value() == "미발급 있는 곳":
+            rows = [r for r in rows if r.unissued]
         base = QApplication.font()
         bold = theme.sized(base, 0, bold=True)
-        ok_c, warn_c = QColor(theme.SUCCESS), QColor(theme.WARN)
-        t = self.itable
-        t.setRowCount(len(rows) + 1)
+        ok_c, warn_c, bad_c = QColor(theme.SUCCESS), QColor(theme.WARN), QColor(theme.DANGER)
+        muted = QColor(theme.TEXT_MUTED)
         right = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        center = Qt.AlignmentFlag.AlignCenter
+        left = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 
         def cell(text, font=base, color=None, align=right, tip=""):
             it = QTableWidgetItem(text)
@@ -516,40 +570,57 @@ class ReceivablesPage(BasePage):
                 it.setToolTip(tip)
             return it
 
+        t = self.itable
+        t.setRowCount(0)
+        t.setRowCount(len(rows) + 1)
         for i, yr in enumerate(rows):
-            name = cell(yr.client.name, bold, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+            name = cell(yr.client.name, bold, align=left)
             name.setData(Qt.ItemDataRole.UserRole, yr.client.id)
             t.setItem(i, 0, name)
             for m in range(12):
                 c = yr.months[m]
                 if c is None:
-                    t.setItem(i, m + 1, cell(""))
+                    t.setItem(i, m + 1, cell("", align=center))
                     continue
-                mark = "●" if not c.unissued else ("○" if not c.issued else "◐")
                 tip = f"{m + 1}월 청구 {c.billed:,}원\n세금계산서 발급 {c.issued:,}원"
-                if c.unissued:
-                    tip += f"\n미발급 {c.unissued:,}원"
-                t.setItem(i, m + 1, cell(f"{mark} {c.billed:,}", color=ok_c if not c.unissued else warn_c, tip=tip))
-            t.setItem(i, 13, cell(_money(yr.billed), bold))
-            t.setItem(i, 14, cell(_money(yr.issued), base, ok_c))
-            t.setItem(i, 15, cell(_money(yr.unissued), bold if yr.unissued else base, warn_c if yr.unissued else None))
+                if not c.unissued:
+                    t.setItem(i, m + 1, cell("발급", color=ok_c, align=center, tip=tip))
+                elif c.issued:
+                    t.setItem(i, m + 1, cell("일부", bold, warn_c, center, tip + f"\n미발급 {c.unissued:,}원"))
+                else:
+                    t.setItem(i, m + 1, cell("미발급", bold, bad_c, center, tip + f"\n미발급 {c.unissued:,}원"))
+            t.setItem(i, 13, cell(_money(yr.billed)))
+            t.setItem(i, 14, cell(_money(yr.issued), color=muted if not yr.issued else None))
+            t.setItem(i, 15, cell(_money(yr.unissued) if yr.unissued else "-", bold if yr.unissued else base,
+                                  bad_c if yr.unissued else muted))
         last = len(rows)
-        t.setItem(last, 0, cell("합계", bold, align=Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter))
+        t.setItem(last, 0, cell("미발급 합계", bold, align=left))
         for m in range(12):
-            b, iss = s.monthly_billed[m], s.monthly_issued[m]
-            t.setItem(last, m + 1, cell(_money(b), bold, warn_c if b > iss else None,
-                                        tip=f"청구 {b:,}원 / 발급 {iss:,}원" if b else ""))
+            b, x = s.monthly_billed[m], s.monthly_unissued(m)
+            text = "" if not b else (_money(x) if x else "-")
+            t.setItem(last, m + 1, cell(text, bold if x else base, bad_c if x else muted, center,
+                                        f"{m + 1}월 청구 {b:,}원 / 발급 {s.monthly_issued[m]:,}원" if b else ""))
         t.setItem(last, 13, cell(_money(s.billed), bold))
-        t.setItem(last, 14, cell(_money(s.issued), bold, ok_c))
-        t.setItem(last, 15, cell(_money(s.unissued), bold, warn_c if s.unissued else None))
+        t.setItem(last, 14, cell(_money(s.issued), bold))
+        t.setItem(last, 15, cell(_money(s.unissued) if s.unissued else "-", bold, bad_c if s.unissued else muted))
         for c in range(t.columnCount()):
             t.item(last, c).setBackground(QColor(theme.BG if theme.BG != "#FFFFFF" else theme.HOVER))
         t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
         self._fit_name_column(t)
+        hh = t.horizontalHeader()
+        for c in (13, 14, 15):
+            t.resizeColumnToContents(c)
+            t.setColumnWidth(c, max(t.columnWidth(c), 96))
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         self.y_count.setText(f"{len(rows)}곳")
 
     # ================= 동작 =================
     def _set_mode(self, _text: str) -> None:
+        self.refresh()
+
+    def _set_group(self, _i: int) -> None:
+        self._checked.clear()
+        self.search.clear()
         self.refresh()
 
     def _shift_month(self, step: int) -> None:
@@ -571,7 +642,7 @@ class ReceivablesPage(BasePage):
             self.refresh()
 
     def _create_month(self) -> None:
-        n = R.create_month(self.ctx.db, self.month)
+        n = R.create_month(self.ctx.db, self.month, self.group)
         self.ctx.notify.emit(f"{self.month_lb.text()} 청구 {n}건을 만들었습니다.")
         self.refresh()
 
@@ -610,25 +681,29 @@ class ReceivablesPage(BasePage):
                     self._checked.discard(row.client.id)
                 self._update_tools_label()
             return
-        if it.column() not in EDITABLE_COLS:
+        if it.column() not in self._edit_cols():
             return
         row = self._row_at(it.row())
         if row is None:
             return
         rec, col, text = row.record, it.column(), it.text()
         today = date.today().isoformat()
-        if col in (C_ADJ, C_FEE_PAID, C_ADJ_PAID):
+        if col in (C_FEE, C_ADJ, C_FEE_PAID, C_ADJ_PAID):
             v, err = parse_fee("" if text.strip() == "-" else text)
             if err:
                 QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
                 QTimer.singleShot(0, self.refresh)
                 return
             v = v or 0
-            if col == C_ADJ:
+            if col == C_FEE:                   # 수수료 (기장 외 페이지)
+                rec.supply, rec.vat = v, 0
+                if not v:
+                    rec.invoice_issued, rec.invoice_date = False, ""
+            elif col == C_ADJ:
                 rec.adjust_amount = v
                 if not v:
                     rec.adjust_invoice_issued, rec.adjust_invoice_date = False, ""
-            elif col == C_FEE_PAID:            # 기장료 입금액 (입금일이 비어 있으면 오늘)
+            elif col == C_FEE_PAID:            # 기장료(수수료) 입금액 (입금일이 비어 있으면 오늘)
                 rec.paid_amount = v
                 rec.paid_date = (rec.paid_date or today) if v else ""
             else:                              # 조정료 입금액
@@ -649,7 +724,7 @@ class ReceivablesPage(BasePage):
         self._save_later(rec)
 
     def _on_double_click(self, table_row: int, col: int) -> None:
-        if col in EDITABLE_COLS or col in (C_FEE_INV, C_ADJ_INV, C_CHECK):
+        if col in self._edit_cols() or col in (C_FEE_INV, C_ADJ_INV, C_CHECK):
             return
         self._open_row(table_row)
 
@@ -678,7 +753,7 @@ class ReceivablesPage(BasePage):
         rows = self._checked_rows()
         if not rows:
             return 0
-        what = "조정료" if adjust else "기장료"
+        what = "조정료" if adjust else ("기장료" if self.group == "기장" else "수수료")
         targets = [r for r in rows if (r.record.adjust_amount if adjust else r.record.fee)
                    and not (r.record.adjust_invoice_issued if adjust else r.record.invoice_issued)]
         if not targets:
@@ -727,7 +802,7 @@ class ReceivablesPage(BasePage):
         row = self._row_at(table_row)
         if row is None:
             return
-        dlg = ReceivableDialog(row, self)
+        dlg = ReceivableDialog(row, self, fee_name="기장료" if self.group == "기장" else "수수료")
         if dlg.exec():
             if dlg.deleted:
                 self.ctx.db.delete_receivable(row.client.id, self.month)
@@ -739,7 +814,7 @@ class ReceivablesPage(BasePage):
 class ReceivableDialog(QDialog):
     """한 거래처의 그 달 청구 상세: 기장료·조정료와 각 세금계산서, 입금."""
 
-    def __init__(self, row: R.Row, parent=None):
+    def __init__(self, row: R.Row, parent=None, fee_name: str = "기장료"):
         super().__init__(parent)
         self.row = row
         self.deleted = False
@@ -765,8 +840,8 @@ class ReceivableDialog(QDialog):
         self.adj_paid_date = self._date_edit(r.adjust_paid_date)
         self.memo = QPlainTextEdit(r.memo)
         self.memo.setFixedHeight(70)
-        form.addRow(label("기장료", "sectionTitle"))
-        form.addRow("월 기장료(원)", self.fee)
+        form.addRow(label(fee_name, "sectionTitle"))
+        form.addRow("월 기장료(원)" if fee_name == "기장료" else "수수료(원)", self.fee)
         form.addRow("세금계산서", fee_row)
         form.addRow("입금일", self.paid_date)
         form.addRow("입금액(원)", fee_paid_row)

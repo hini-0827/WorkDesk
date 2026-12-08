@@ -4,6 +4,7 @@
 - 거래처의 기장료가 곧 그 달 총 청구액이다 (부가세를 따로 더하지 않음).
 - 조정료는 거래처·월별로 직접 입력하며, 기장료와 따로 세금계산서 발급 여부를 기록한다.
 - 청구 기록이 만들어지면 그때의 금액이 저장되어, 나중에 기장료를 바꿔도 지난 달 금액은 바뀌지 않는다.
+- 화면은 거래처의 현재 상태로 나눈다: 기장 / 신고대리 / 폐업·이관 (GROUPS).
 """
 from __future__ import annotations
 
@@ -23,6 +24,26 @@ def shift_month(month: str, step: int) -> str:
     y, m = int(month[:4]), int(month[5:7]) - 1 + step
     y += m // 12
     return f"{y:04d}-{m % 12 + 1:02d}"
+
+
+# 미수관리 하위 페이지: (이름, 포함할 거래처 상태)
+GROUPS: list[tuple[str, tuple[str, ...]]] = [
+    ("기장", ("기장",)),
+    ("신고대리", ("신고대리",)),
+    ("폐업/이관", ("폐업", "이관")),
+]
+GROUP_NAMES = [g for g, _ in GROUPS]
+# 청구 기록이 없어도 상태만 맞으면 목록에 보여 줄 페이지 (수수료를 바로 입력할 수 있게)
+LIST_ALL_GROUPS = ("신고대리",)
+
+
+def group_statuses(group: Optional[str]) -> Optional[tuple[str, ...]]:
+    """페이지 이름 → 포함할 상태들. None 이면 전체."""
+    return dict(GROUPS).get(group) if group else None
+
+
+def _in(c: Client, statuses: Optional[tuple[str, ...]]) -> bool:
+    return statuses is None or c.status in statuses
 
 
 def is_target(c: Client) -> bool:
@@ -66,8 +87,10 @@ class Summary:
     rows: int = 0
 
 
-def build_month(db, month: str) -> list[Row]:
-    clients = {c.id: c for c in db.list_clients()}
+def build_month(db, month: str, group: Optional[str] = None) -> list[Row]:
+    statuses = group_statuses(group)
+    list_all = group in LIST_ALL_GROUPS
+    clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
     this_month = {r.client_id: r for r in db.list_receivables(month=month)}
     prior: dict[int, int] = {}
     for r in db.list_receivables(until_month=shift_month(month, -1)):
@@ -79,8 +102,8 @@ def build_month(db, month: str) -> list[Row]:
             rows.append(Row(c, rec, True, prior.get(cid, 0)))
         elif is_target(c):
             rows.append(Row(c, new_record(c, month), False, prior.get(cid, 0)))
-        elif prior.get(cid, 0) > 0:     # 이번 달 대상은 아니어도 지난 미수가 남은 거래처
-            rows.append(Row(c, Receivable(client_id=cid, month=month), False, prior[cid]))
+        elif prior.get(cid, 0) > 0 or list_all:     # 지난 미수가 남은 거래처 (신고대리는 모두)
+            rows.append(Row(c, Receivable(client_id=cid, month=month), False, prior.get(cid, 0)))
     rows.sort(key=lambda r: ("".join(r.client.name.split()).casefold(), r.client.code))
     return rows
 
@@ -99,10 +122,10 @@ def summarize(rows: list[Row]) -> Summary:
     return s
 
 
-def create_month(db, month: str) -> int:
+def create_month(db, month: str, group: Optional[str] = None) -> int:
     """그 달 청구 기록이 없는 대상 거래처의 청구를 만든다. 만든 건수."""
     n = 0
-    for row in build_month(db, month):
+    for row in build_month(db, month, group):
         if not row.saved and row.record.total:
             db.save_receivable(row.record)
             n += 1
@@ -135,9 +158,10 @@ class YearSummary:
     monthly_unpaid: list = field(default_factory=lambda: [0] * 12)
 
 
-def build_year(db, year: int) -> tuple[list[YearRow], YearSummary]:
+def build_year(db, year: int, group: Optional[str] = None) -> tuple[list[YearRow], YearSummary]:
     """그 해 1~12월 청구 기록으로 거래처별·월별 미수와 연간 합계를 만든다."""
-    clients = {c.id: c for c in db.list_clients()}
+    statuses = group_statuses(group)
+    clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
     rows: dict[int, YearRow] = {}
     total = YearSummary()
     for r in db.list_receivables(until_month=f"{year:04d}-12"):
@@ -158,7 +182,7 @@ def build_year(db, year: int) -> tuple[list[YearRow], YearSummary]:
     return out, total
 
 
-# ---------------- 연간 청구·세금계산서 대조 ----------------
+# ---------------- 연간 세금계산서 대조 ----------------
 @dataclass
 class InvoiceCell:
     billed: int = 0       # 그 달 청구액 (기장료 + 조정료)
@@ -196,14 +220,19 @@ class InvoiceYearSummary:
     monthly_billed: list = field(default_factory=lambda: [0] * 12)
     monthly_issued: list = field(default_factory=lambda: [0] * 12)
 
+    def monthly_unissued(self, m: int) -> int:
+        return max(self.monthly_billed[m] - self.monthly_issued[m], 0)
+
 
 def issued_amount(r: Receivable) -> int:
     return (r.fee if r.invoice_issued else 0) + (r.adjust_amount if r.adjust_invoice_issued else 0)
 
 
-def build_year_invoices(db, year: int) -> tuple[list[InvoiceYearRow], InvoiceYearSummary]:
+def build_year_invoices(db, year: int, group: Optional[str] = None
+                        ) -> tuple[list[InvoiceYearRow], InvoiceYearSummary]:
     """그 해 거래처별·월별 청구액과 세금계산서 발급 금액을 대조한다."""
-    clients = {c.id: c for c in db.list_clients()}
+    statuses = group_statuses(group)
+    clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
     rows: dict[int, InvoiceYearRow] = {}
     s = InvoiceYearSummary()
     for r in db.list_receivables(until_month=f"{year:04d}-12"):
