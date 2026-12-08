@@ -296,6 +296,10 @@ class UiSmokeTest(unittest.TestCase):
         f.public_cb.setChecked(False)
         self.assertTrue(f.save())
         self.assertEqual(db.get_client(saved.id).client_type, "법인")
+        # 주소 검색 작은 창: Windows에서는 Edge/Chrome 앱 모드 브라우저를 찾아야 함
+        from workdesk.ui.popup_browser import find_app_browser
+        if sys.platform.startswith("win"):
+            self.assertIsNotNone(find_app_browser())
         # 주소 검색 결과 입력 → 우편번호·주소 저장
         f.apply_address({"zonecode": "06236", "address": "서울 강남구 테헤란로 1 (역삼동)"})
         f.address.setText(f.address.text() + "101호")

@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QKeySequence, QShortcut
+from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -130,6 +130,7 @@ class ClientForm(QWidget):
         al.addWidget(self.address, 1)
         al.addWidget(self.addr_btn)
         self._addr_server = None
+        self._addr_proc = None
         self._addr_timer = QTimer(self)
         self._addr_timer.setInterval(400)
         self._addr_timer.timeout.connect(self._poll_address)
@@ -322,10 +323,23 @@ class ClientForm(QWidget):
             return
         self._addr_left = int(10 * 60 * 1000 / self._addr_timer.interval())   # 최대 10분 대기
         self._addr_timer.start()
-        QDesktopServices.openUrl(QUrl(self._addr_server.url))
+        from ..popup_browser import open_popup
+        self._addr_proc = open_popup(self._addr_server.url, 520, 640, self)   # 작은 별도 창
+        if self._addr_proc is not None:
+            # 사용자가 주소를 고르지 않고 검색 창을 닫으면 기다리기를 끝냄
+            self._addr_proc.finished.connect(lambda *_a, p=self._addr_proc: self._on_popup_closed(p))
         self.addr_btn.setText(" 검색 중…")
         self.addr_btn.setToolTip("브라우저에서 주소를 고르면 자동으로 입력됩니다. 다시 누르면 검색 창을 새로 엽니다.")
         self.ctx.notify.emit("브라우저에서 주소를 검색해 고르면 우편번호와 주소가 자동으로 입력됩니다.")
+
+    def _on_popup_closed(self, proc) -> None:
+        if proc is self._addr_proc:
+            QTimer.singleShot(1500, self._finish_if_no_result)
+
+    def _finish_if_no_result(self) -> None:
+        if self._addr_server is not None and self._addr_server.results.empty():
+            self._addr_proc = None
+            self._stop_address_search(close_window=False)
 
     def _poll_address(self) -> None:
         if self._addr_server is None:
@@ -338,7 +352,13 @@ class ClientForm(QWidget):
                 self._stop_address_search()
             return
         self.apply_address(res)
-        self._stop_address_search()
+        # '주소가 입력되었습니다' 안내가 잠깐 보인 뒤 검색 창을 닫는다
+        proc = getattr(self, "_addr_proc", None)
+        self._addr_proc = None
+        if proc is not None:
+            from ..popup_browser import close_popup
+            QTimer.singleShot(900, lambda p=proc: close_popup(p))
+        self._stop_address_search(close_window=False)
 
     def apply_address(self, res: dict) -> None:
         self.zip_code.setText(res.get("zonecode", ""))
@@ -354,8 +374,12 @@ class ClientForm(QWidget):
             w.raise_()
             w.activateWindow()
 
-    def _stop_address_search(self) -> None:
+    def _stop_address_search(self, close_window: bool = True) -> None:
         self._addr_timer.stop()
+        if close_window and getattr(self, "_addr_proc", None) is not None:
+            from ..popup_browser import close_popup
+            close_popup(self._addr_proc)
+            self._addr_proc = None
         if self._addr_server is not None:
             self._addr_server.stop()
             self._addr_server = None

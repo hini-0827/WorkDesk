@@ -45,8 +45,8 @@ PAGE = """<!DOCTYPE html>
                             jibunAddress: data.jibunAddress, buildingName: data.buildingName}})}})
       .then(function () {{
         document.body.innerHTML = '<div class="done"><h2>주소가 입력되었습니다</h2>' +
-          '<p>[' + data.zonecode + '] ' + addr + '</p><p>이 창을 닫고 업무데스크에서 나머지 주소(동·호수)를 입력하세요.</p></div>';
-        setTimeout(function () {{ window.close(); }}, 1200);
+          '<p>[' + data.zonecode + '] ' + addr + '</p><p>이 창은 자동으로 닫힙니다. 업무데스크에서 동·호수를 이어서 입력하세요.</p></div>';
+        setTimeout(function () {{ window.close(); }}, 700);
       }});
   }}
   var Postcode = (window.kakao && window.kakao.Postcode) || (window.daum && window.daum.Postcode);
