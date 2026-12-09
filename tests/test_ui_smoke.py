@@ -921,7 +921,27 @@ class UiSmokeTest(unittest.TestCase):
                          ["", "상호명", "대표자", "근로", "일용", "사업", "기타", "근로내용"])   # 구분선 · 메모 없음
         prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
         self.assertTrue(pp.shown[prow].derived)
-        self.assertEqual(pp.table.item(prow, FP.P_KIND0).checkState(), Qt.CheckState.Checked)   # 근로
+        # 원천세에서 체크한 소득 칸만 활성화, 체크하면 그 소득 제출 · 신고 대상은 소득별로 셈
+        targets = pp.shown[prow].kinds
+        self.assertIn("근로", targets)
+        for k, kind in enumerate(WH.PS_KINDS):
+            enabled = bool(pp.table.item(prow, FP.P_KIND0 + k).flags() & Qt.ItemFlag.ItemIsEnabled)
+            self.assertEqual(enabled, kind in targets, kind)
+        self.assertEqual(pp.table.item(prow, FP.P_KIND0).checkState(), Qt.CheckState.Unchecked)  # 아직 제출 전
+        self.assertEqual([t.title.text() for t in pp.t_kinds.values()], ["근로", "일용", "사업", "기타"])
+        n_work = WH.ps_summarize(pp.rows).kind_total["근로"]
+        self.assertEqual(pp.t_kinds["근로"].value.text(), f"0 / {n_work}")
+        pp.table.item(prow, FP.P_KIND0).setCheckState(Qt.CheckState.Checked)       # 근로 제출
+        self.app.processEvents()
+        self.assertEqual(pp.t_kinds["근로"].value.text(), f"1 / {n_work}")
+        off = next((k for k in WH.PS_KINDS if k not in targets), None)
+        if off is not None:                                                         # 비활성 칸은 바뀌지 않음
+            col = FP.P_KIND0 + WH.PS_KINDS.index(off)
+            pp.table.item(prow, col).setCheckState(Qt.CheckState.Checked)
+            self.app.processEvents()
+            pp.refresh()
+            prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
+            self.assertNotIn(off, pp.shown[prow].submitted)
         pp.table.item(prow, FP.P_FILED).setCheckState(Qt.CheckState.Checked)       # 근로내용
         self.app.processEvents()
         self.assertIn("1 /", pp.t_filed.value.text())
@@ -999,6 +1019,14 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(FP.due_text(date(2027, 1, 11)), "01/11 (월)")
         self.assertEqual(WH.payday_text("말일"), "말일")
         filing_page.select_tax("원천세")
+        # 반기 신고 업체: 매달 리스트에 보이되 1 · 7월 신고분이 아니면 신고 · 전달 · 납부 칸 비활성, 집계 안 함
+        for i, row in enumerate(wp.shown):
+            if row.half_off:
+                self.assertIn("(반기)", wp.table.item(i, FP.C_NAME).text())
+                self.assertFalse(wp.table.item(i, FP.C_STEP0).flags() & Qt.ItemFlag.ItemIsEnabled)
+                self.assertTrue(wp.table.item(i, FP.C_KIND0).flags() & Qt.ItemFlag.ItemIsEnabled)
+        self.assertEqual(int(wp.t_total.value.text().split("곳")[0]),
+                         len([r for r in wp.rows if not r.excluded and not r.half_off]))
         # 모든 신고 리스트: 맨 앞 체크 칸 + 도구모음 일괄 처리, 상호명 두 번 누르면 집계 제외(제외 줄은 아래로)
         r = ridx()
         wp.table.item(r, FP.C_SEL).setCheckState(Qt.CheckState.Checked)

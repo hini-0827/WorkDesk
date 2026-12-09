@@ -659,6 +659,11 @@ class ListToolsMixin:
         rows = self.checked_rows()
         if not rows:
             return 0
+        if set(changes) & {"filed", "delivered", "paid"}:        # 반기 업체는 신고 달(1·7월)에만 신고·전달·납부
+            rows = [r for r in rows if not getattr(r, "half_off", False)]
+            if not rows:
+                QMessageBox.information(self, "신고 리스트", "체크한 곳은 반기 신고 업체라 이 달은 신고 · 전달 · 납부가 없습니다.")
+                return 0
         for r in rows:
             for k, v in changes.items():
                 setattr(r.record, k, v)
@@ -941,7 +946,11 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
 
     def _update_stats(self) -> None:
         s = W.summarize(self.rows)
-        self.t_total.set(s.total, s.total, f"{s.total}곳" + (f"  (제외 {s.excluded})" if s.excluded else ""))
+        extra = [f"제외 {s.excluded}"] if s.excluded else []
+        if s.half_off:
+            extra.append(f"반기 {s.half_off}")
+        self.t_total.set(s.total, s.total, f"{s.total}곳" + (f"  ({' · '.join(extra)})" if extra else ""))
+        self.t_total.setToolTip("반기 신고 업체는 1월 · 7월 신고분에만 집계합니다" if s.half_off else "")
         self.t_filed.set(s.filed, s.total)
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
@@ -951,7 +960,8 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
         q = "".join(self.search.text().split()).casefold()
         out = []
         for r in self.rows:
-            if (mode == "미완료" and (r.done or r.excluded)) or (mode == "완료" and not r.done):
+            if ((mode == "미완료" and (r.done or r.excluded or getattr(r, "half_off", False)))
+                    or (mode == "완료" and not r.done)):
                 continue
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
@@ -974,7 +984,7 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
         check = fixed | Qt.ItemFlag.ItemIsUserCheckable
         for i, row in enumerate(rows):
             c, rec = row.client, row.record
-            name = QTableWidgetItem(row.name + ("  (집계 제외)" if row.excluded else ""))
+            name = QTableWidgetItem(row.name + ("  (집계 제외)" if row.excluded else "  (반기)" if row.half_off else ""))
             name.setFlags(fixed)
             name.setFont(bold)
             tip = f"{row.name}\n대표자 {row.rep_name}"
@@ -982,6 +992,8 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
                 tip += f"\n원천신고유형 {c.wht_type}"
             else:
                 tip += "\n(직접 추가한 업체)"
+            if row.half_off:
+                tip += "\n반기 신고: 1월 · 7월 신고분에만 신고 · 전달 · 납부 (이 달은 소득 체크만, 집계 안 함)"
             if row.target.memo:
                 tip += "\n\n" + row.target.memo
             name.setToolTip(tip + "\n\n누르면 상세 · 급여일 / 두 번 누르면 집계 " + ("포함" if row.excluded else "제외"))
@@ -1017,11 +1029,15 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
             t.setItem(i, C_SEP, sep_item())
             for k, (attr, text) in enumerate(W.STEPS):
                 it = QTableWidgetItem("")
-                it.setFlags(check)
+                if row.half_off:             # 반기 업체: 1월 · 7월 신고분에만 신고 · 전달 · 납부
+                    it.setFlags(Qt.ItemFlag.ItemIsSelectable)
+                    it.setToolTip(f"{text} — 반기 신고 업체는 1월 · 7월 신고분에만")
+                else:
+                    it.setFlags(check)
+                    it.setToolTip(text)
                 it.setCheckState(Qt.CheckState.Checked if getattr(rec, attr) else Qt.CheckState.Unchecked)
-                it.setToolTip(text)
                 t.setItem(i, C_STEP0 + k, it)
-            if row.done or row.excluded:
+            if row.done or row.excluded or row.half_off:
                 for col in (C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY):
                     t.item(i, col).setForeground(muted)
         self._filling = False
@@ -1086,7 +1102,7 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
             on = _checked(it.checkState())
             kinds = [k for k in rec.kinds if k != kind] + ([kind] if on else [])
             rec.kinds = [k for k in W.KINDS if k in kinds]
-        elif C_STEP0 <= col < C_END:
+        elif C_STEP0 <= col < C_END and not row.half_off:      # 반기 업체는 신고 달에만
             setattr(rec, W.STEPS[col - C_STEP0][0], _checked(it.checkState()))
         else:
             return
@@ -1186,8 +1202,9 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
         stats.setContentsMargins(4, 2, 4, 2)
         stats.setSpacing(0)
         self.t_total = StatTile("신고 대상")
+        self.t_kinds = {k: StatTile(k) for k in W.PS_KINDS}      # 소득별 제출 / 신고 대상
         self.t_filed = StatTile("근로내용")
-        for i, t in enumerate((self.t_total, self.t_filed)):
+        for i, t in enumerate([self.t_total] + list(self.t_kinds.values()) + [self.t_filed]):
             if i:
                 line = QFrame()
                 line.setObjectName("StatDivider")
@@ -1226,6 +1243,9 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(lambda: self.add_target())
         self._init_list_tools(head, [
+            ("체크한 곳 신고 대상 소득 모두 제출 체크", lambda: self.bulk_submit(True)),
+            ("체크한 곳 소득 제출 체크 모두 해제", lambda: self.bulk_submit(False)),
+            None,
             ("체크한 곳 근로내용 체크", lambda: self.bulk_set({"filed": True}, "근로내용 체크")),
             ("체크한 곳 근로내용 해제", lambda: self.bulk_set({"filed": False}, "근로내용 해제")),
             None,
@@ -1234,7 +1254,8 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
         card.body.addWidget(label("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
-                                  "체크한 업체가 자동으로 올라옵니다. 상호명을 누르면 상세, 두 번 누르면 집계 제외.", "muted"))
+                                  "체크한 업체가 자동으로 올라오고, 원천세에서 체크한 소득 칸만 눌러서 제출 체크할 수 있습니다. "
+                                  "상호명을 누르면 상세, 두 번 누르면 집계 제외.", "muted"))
         self.table = make_check_table(PCOLS, [P_NAME, P_REP], list(range(P_KIND0, P_FILED)) + [P_FILED], [],
                                       select_col=P_SEL)
         self.table.itemChanged.connect(self._on_item_changed)
@@ -1258,7 +1279,13 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
 
     def _update_stats(self) -> None:
         s = W.ps_summarize(self.rows)
-        self.t_total.set(s.total, s.total, f"{s.total}곳" + (f"  (제외 {s.excluded})" if s.excluded else ""))
+        self.t_total.set(s.submitted, s.targets, f"{s.targets}건 · {s.total}곳"
+                         + (f"  (제외 {s.excluded})" if s.excluded else ""))
+        self.t_total.setToolTip("신고 대상 = 근로 · 일용 · 사업 · 기타를 모두 더한 수\n"
+                                + " · ".join(f"{k} {s.kind_total[k]}" for k in W.PS_KINDS))
+        for k, tile in self.t_kinds.items():
+            tile.set(s.kind_done[k], s.kind_total[k])
+            tile.setToolTip(f"{k}: 제출 체크 {s.kind_done[k]} / 신고 대상 {s.kind_total[k]}")
         self.t_filed.set(s.filed, s.total)
 
     def visible(self) -> list[W.PsRow]:
@@ -1266,7 +1293,8 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
         q = "".join(self.search.text().split()).casefold()
         out = []
         for r in self.rows:
-            if (mode == "미완료" and (r.done or r.excluded)) or (mode == "완료" and not r.done):
+            if ((mode == "미완료" and (r.done or r.excluded or getattr(r, "half_off", False)))
+                    or (mode == "완료" and not r.done)):
                 continue
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
@@ -1297,11 +1325,17 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
             t.setItem(i, P_REP, rep)
+            targets = row.kinds
             for k, kind in enumerate(W.PS_KINDS):
                 it = QTableWidgetItem("")
-                it.setFlags(fixed if row.derived else check)   # 자동 줄은 원천세 체크를 따름
-                it.setCheckState(Qt.CheckState.Checked if kind in row.kinds else Qt.CheckState.Unchecked)
-                it.setToolTip(f"{kind}" + (" (원천세 리스트에서 체크)" if row.derived else ""))
+                active = kind in targets or not row.derived     # 자동 줄: 원천세에서 체크한 소득만 활성화
+                it.setFlags(check if active else Qt.ItemFlag.ItemIsSelectable)
+                it.setCheckState(Qt.CheckState.Checked if kind in row.record.kinds and active
+                                 else Qt.CheckState.Unchecked)
+                if not active:
+                    it.setToolTip(f"{kind} — 원천세 리스트에서 체크하지 않은 소득")
+                else:
+                    it.setToolTip(f"{kind} 제출 체크" + (" (원천세 리스트에서 체크한 소득)" if row.derived else ""))
                 t.setItem(i, P_KIND0 + k, it)
             f = QTableWidgetItem("")
             f.setFlags(check)
@@ -1328,8 +1362,10 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
             return
         row = self.shown[it.row()]
         col = it.column()
-        if P_KIND0 <= col < P_FILED and not row.derived:
+        if P_KIND0 <= col < P_FILED:
             kind = W.PS_KINDS[col - P_KIND0]
+            if row.derived and kind not in row.kinds:          # 원천세에서 체크하지 않은 소득은 비활성
+                return
             kinds = [k for k in row.record.kinds if k != kind] + ([kind] if _checked(it.checkState()) else [])
             row.record.kinds = [k for k in W.PS_KINDS if k in kinds]
         elif col == P_FILED:
@@ -1356,6 +1392,18 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
     def save_row(self, row: W.PsRow) -> None:
         W.ensure_ps_target(self.ctx.db, row)        # 자동으로 올라온 줄은 처음 고칠 때 대상을 만든다
         self.ctx.db.save_filing_record(row.record)
+
+    def bulk_submit(self, on: bool) -> int:
+        """체크한 업체의 신고 대상 소득(원천세에서 체크한 소득)을 모두 제출 체크 / 해제."""
+        rows = self.checked_rows()
+        if not rows:
+            return 0
+        for r in rows:
+            r.record.kinds = list(r.kinds) if on else []
+            self.save_row(r)
+        self.ctx.notify.emit(f"체크한 {len(rows)}곳의 소득 제출 체크를 " + ("모두 했습니다." if on else "해제했습니다."))
+        self.refresh()
+        return len(rows)
 
     def apply_detail(self, dlg: "PsDetailDialog") -> None:
         row = dlg.row
@@ -1774,7 +1822,8 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
         q = "".join(self.search.text().split()).casefold()
         out = []
         for r in self.rows:
-            if (mode == "미완료" and (r.done or r.excluded)) or (mode == "완료" and not r.done):
+            if ((mode == "미완료" and (r.done or r.excluded or getattr(r, "half_off", False)))
+                    or (mode == "완료" and not r.done)):
                 continue
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue

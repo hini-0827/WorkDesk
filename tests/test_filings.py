@@ -121,7 +121,7 @@ class WhtTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_list_from_client_info_and_manual(self):
-        """거래처 정보로 자동: 원천세는 신고안함이 아니면(반기는 1·7월만), 폐업·이관은 제외 + 직접 추가."""
+        """거래처 정보로 자동: 원천세는 신고안함이 아니면(반기는 1·7월만 집계), 폐업·이관은 제외 + 직접 추가."""
         W = self.W
         from workdesk.core.models import FilingTarget
         rows = W.rows_for_month(self.db, "2027-01")
@@ -131,9 +131,14 @@ class WhtTests(unittest.TestCase):
         self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
         self.assertEqual(rows[0].record.kinds, ["근로", "사업"])               # 거래처 소득 종류로 미리 체크
         self.assertTrue(rows[2].manual and rows[2].rep_name == "박")
-        # 반기 업체(다라)는 1월·7월 신고분에만 원천세 리스트에 올라온다 (2·4월엔 빠짐)
-        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-07")], ["가나", "다라", "수동상회"])
-        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-04")], ["가나", "수동상회"])
+        # 반기 업체(다라)는 매달 리스트에 보이지만 1월·7월 신고분이 아니면 신고·전달·납부 없음 · 집계 안 함 (아래로)
+        jul = W.rows_for_month(self.db, "2027-07")
+        self.assertEqual([(r.name, r.half_off) for r in jul], [("가나", False), ("다라", False), ("수동상회", False)])
+        apr = W.rows_for_month(self.db, "2027-04")
+        self.assertEqual([(r.name, r.half_off) for r in apr], [("가나", False), ("수동상회", False), ("다라", True)])
+        s = W.summarize(apr)
+        self.assertEqual((s.total, s.half_off), (2, 1))
+        self.assertEqual(W.summarize(jul).total, 3)
         self.assertEqual(len(W.rows_for_month(self.db, "2027-04", half_filter=False)), 3)
         self.assertEqual(len(self.db.list_filing_targets("원천세")), 3)          # 여러 번 불러도 대상은 한 번만
         # 기록 · 급여일 · 집계 제외
@@ -235,6 +240,18 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(len([r for r in ps if r.name == "다라"]), 1)               # 중복 없음
         s = W.ps_summarize(ps)
         self.assertEqual((s.total, s.filed), (2, 1))
+        # 신고 대상은 소득별로 센다 (가나: 근로·사업, 다라: 일용), 제출 체크는 원천세에서 체크한 소득에만
+        self.assertEqual(s.kind_total, {"근로": 1, "일용": 1, "사업": 1, "기타": 0})
+        self.assertEqual((s.targets, s.submitted), (3, 0))
+        dara_ps = next(r for r in ps if r.name == "다라")
+        self.assertFalse(dara_ps.done)
+        dara_ps.record.kinds = ["일용", "근로"]                                       # 근로는 원천세에 없음
+        self.db.save_filing_record(dara_ps.record)
+        ps = W.ps_rows_for_month(self.db, "2027-01")
+        dara_ps = next(r for r in ps if r.name == "다라")
+        self.assertEqual((dara_ps.kinds, dara_ps.submitted, dara_ps.done), (["일용"], ["일용"], True))
+        s = W.ps_summarize(ps)
+        self.assertEqual((s.kind_done["일용"], s.kind_done["근로"], s.submitted), (1, 0, 1))
         # 직접 추가(원천세 없음)
         self.db.save_filing_target(FilingTarget(tax="지급명세서", name="지급만상회", rep_name="최"))
         ps = W.ps_rows_for_month(self.db, "2027-01")

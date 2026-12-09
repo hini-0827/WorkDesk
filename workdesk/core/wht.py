@@ -1,7 +1,7 @@
 """신고 관리 · 원천세: 신고 리스트(거래처에서 체크 + 직접 추가)와 그 달 기록, 세목별 그 달 마감일."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Optional
 
@@ -51,6 +51,7 @@ class WhtRow:
     client: Optional[Client]
     record: FilingRecord
     saved: bool               # 이 달 기록이 저장돼 있는지 (아니면 거래처 정보로 미리 채운 상태)
+    half_off: bool = False    # 반기 신고 업체의 신고 달(1·7월)이 아닌 달: 소득 체크만, 신고·전달·납부 없음 · 집계 안 함
 
     @property
     def name(self) -> str:
@@ -129,7 +130,9 @@ def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = T
     """그 세목 신고 리스트와 그 달 기록. 집계 제외 줄은 맨 뒤로.
 
     - 원천세 · 부가가치세 · 법인세 · 종합소득세: 거래처 정보로 자동 (auto_eligible) + 직접 추가한 업체
-    - 원천세: 신고유형이 반기인 거래처는 1월·7월 신고분에만 리스트에 올린다 (half_filter=False 면 모든 달).
+    - 원천세: 신고유형이 반기인 거래처도 매달 리스트에 올라오지만(소득 체크 → 지급명세서),
+      1월·7월이 아닌 달은 half_off 로 표시해 신고·전달·납부를 받지 않고 집계에서 뺀다. 이런 줄은 집계되는 줄 아래로.
+      (half_filter 는 예전 호출과의 호환을 위해 남겨 둔 인자로, 이제 줄을 거르지 않는다)
     """
     client_list = db.list_clients()
     clients = {c.id: c for c in client_list}
@@ -145,14 +148,12 @@ def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = T
             if not auto_eligible(c, tax) or c.id in seen:
                 continue
             seen.add(c.id)
-        if tax == "원천세" and half_filter and is_half_off_month(c, month):
-            continue
         rec = recs.get(t.id)
         saved = rec is not None
         if rec is None:
             rec = FilingRecord(target_id=t.id, month=month, kinds=default_kinds(c) if c else [])
-        out.append(WhtRow(t, c, rec, saved))
-    out.sort(key=lambda r: (r.excluded, "".join(r.name.split()).casefold()))
+        out.append(WhtRow(t, c, rec, saved, half_off=tax == "원천세" and is_half_off_month(c, month)))
+    out.sort(key=lambda r: (r.excluded, r.half_off, "".join(r.name.split()).casefold()))
     return out
 
 
@@ -164,14 +165,18 @@ class WhtSummary:
     paid: int = 0
     done: int = 0
     excluded: int = 0
+    half_off: int = 0         # 반기 업체 (신고 달이 아니라 집계 안 함)
 
 
 def summarize(rows: list[WhtRow]) -> WhtSummary:
-    """집계에서 제외한 줄은 세지 않는다."""
+    """집계에서 제외한 줄과 반기 업체의 신고 달이 아닌 줄은 세지 않는다."""
     s = WhtSummary()
     for r in rows:
         if r.excluded:
             s.excluded += 1
+            continue
+        if r.half_off:
+            s.half_off += 1
             continue
         s.total += 1
         s.filed += r.record.filed
@@ -229,6 +234,7 @@ class PsRow:
 
     derived: 원천세 리스트에서 근로·일용·사업·기타를 체크해 자동으로 올라온 줄 (소득 종류는 원천세 체크를 따름)
     target: 지급명세서 리스트의 대상 (자동으로 올라온 줄은 처음 체크할 때 만들어짐)
+    kinds: 신고 대상 소득 (자동 줄은 원천세에서 체크한 소득) / record.kinds: 그중 제출을 체크한 소득
     """
     name: str
     rep_name: str
@@ -240,7 +246,16 @@ class PsRow:
 
     @property
     def kinds(self) -> list:
-        return self.wht_kinds if self.derived else [k for k in self.record.kinds if k in PS_KINDS]
+        """신고 대상 소득: 자동 줄은 원천세에서 체크한 소득, 직접 넣은 줄은 거래처 소득 종류 + 체크한 소득."""
+        if self.derived:
+            return list(self.wht_kinds)
+        have = set(self.record.kinds) | set(default_kinds(self.client) if self.client else [])
+        return [k for k in PS_KINDS if k in have]
+
+    @property
+    def submitted(self) -> list:
+        """신고 대상 소득 중 제출을 체크한 것."""
+        return [k for k in self.kinds if k in self.record.kinds]
 
     @property
     def excluded(self) -> bool:
@@ -248,7 +263,9 @@ class PsRow:
 
     @property
     def done(self) -> bool:
-        return self.record.filed
+        """신고 대상 소득을 모두 제출 체크 (대상 소득이 없으면 근로내용 체크)."""
+        ks = self.kinds
+        return set(ks) <= set(self.record.kinds) if ks else self.record.filed
 
 
 def ps_rows_for_month(db, month: str) -> list[PsRow]:
@@ -279,8 +296,7 @@ def ps_rows_for_month(db, month: str) -> list[PsRow]:
             continue
         rec = recs.get(t.id)
         if rec is None:
-            rec = FilingRecord(target_id=t.id, month=month,
-                               kinds=[x for x in (default_kinds(c) if c else []) if x in PS_KINDS])
+            rec = FilingRecord(target_id=t.id, month=month)
         out.append(PsRow(c.name if c else t.name, c.rep_name if c else t.rep_name, c, t, rec, False, []))
     out.sort(key=lambda r: (r.excluded, "".join(r.name.split()).casefold()))
     return out
@@ -299,9 +315,20 @@ def ensure_ps_target(db, row: PsRow) -> FilingTarget:
 
 @dataclass
 class PsSummary:
-    total: int = 0
-    filed: int = 0
+    total: int = 0            # 업체 수
+    filed: int = 0            # 근로내용 체크
     excluded: int = 0
+    kind_total: dict = field(default_factory=lambda: {k: 0 for k in PS_KINDS})   # 소득별 신고 대상 수
+    kind_done: dict = field(default_factory=lambda: {k: 0 for k in PS_KINDS})    # 소득별 제출 체크 수
+
+    @property
+    def targets(self) -> int:
+        """신고 대상 건수 (근로 · 일용 · 사업 · 기타를 모두 더한 수)."""
+        return sum(self.kind_total.values())
+
+    @property
+    def submitted(self) -> int:
+        return sum(self.kind_done.values())
 
 
 def ps_summarize(rows: list[PsRow]) -> PsSummary:
@@ -312,6 +339,9 @@ def ps_summarize(rows: list[PsRow]) -> PsSummary:
             continue
         s.total += 1
         s.filed += r.record.filed
+        for k in r.kinds:
+            s.kind_total[k] += 1
+            s.kind_done[k] += k in r.record.kinds
     return s
 
 

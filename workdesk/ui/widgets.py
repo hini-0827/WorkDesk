@@ -349,13 +349,18 @@ class CenterCheckDelegate(QStyledItemDelegate):
         style = o.widget.style() if o.widget is not None else QApplication.style()
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, o, p, o.widget)
         on = _check_on(index.data(Qt.ItemDataRole.CheckStateRole))
+        enabled = bool(index.flags() & Qt.ItemFlag.ItemIsEnabled)      # 비활성 칸은 흐리게 (누를 수 없음)
         s = 18
         c = option.rect.center()
         r = QRectF(c.x() - s / 2 + 0.5, c.y() - s / 2 + 0.5, s, s)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setPen(QPen(QColor(theme.PRIMARY if on else theme.BORDER_STRONG), 1.2))
-        p.setBrush(QColor(theme.PRIMARY_FILL if on else theme.SURFACE))
+        if not enabled:
+            p.setPen(QPen(QColor(theme.BORDER), 1.0, Qt.PenStyle.DashLine))
+            p.setBrush(QColor(theme.TEXT_MUTED if on else theme.HOVER))
+        else:
+            p.setPen(QPen(QColor(theme.PRIMARY if on else theme.BORDER_STRONG), 1.2))
+            p.setBrush(QColor(theme.PRIMARY_FILL if on else theme.SURFACE))
         p.drawRoundedRect(r, 5, 5)
         if on:
             pm = icons.icon("check", theme.ON_PRIMARY, 14).pixmap(14, 14)
@@ -363,7 +368,7 @@ class CenterCheckDelegate(QStyledItemDelegate):
         p.restore()
 
     def editorEvent(self, event, model, option, index):
-        if not (index.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+        if not (index.flags() & Qt.ItemFlag.ItemIsUserCheckable) or not (index.flags() & Qt.ItemFlag.ItemIsEnabled):
             return False
         t = event.type()
         if t == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
