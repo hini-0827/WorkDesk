@@ -153,13 +153,11 @@ class ReceivablesPage(BasePage):
         self.group_cb.setToolTip("거래처 상태별 페이지")
         self.group_cb.set_text_color(theme.ON_PRIMARY)
         self.group_cb.currentIndexChanged.connect(self._set_group)
-        # 하위 페이지는 왼쪽 탭 바의 '미수관리' 아래 항목으로 고른다 (선택 상자는 숨기고 상태만 보관)
-        self.group_cb.setVisible(False)
+        # 펼침 화살표 아이콘은 이 상자에서 빼고, 왼쪽 탭 바의 '미수관리' 옆에 둔다 (상자를 누르면 그대로 펼쳐짐)
+        self.group_cb.setStyleSheet("QComboBox::drop-down { width: 0px; border: none; }"
+                                    "QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
+        self.group_cb.setToolTip("기장 · 신고대리 · 폐업/이관 (눌러서 선택)")
         top.addWidget(self.group_cb, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.group_lb = QLabel()
-        self.group_lb.setObjectName("PageBadge")
-        self.group_lb.setToolTip("왼쪽 탭 바의 미수관리 아래에서 기장 · 신고대리 · 폐업/이관을 고릅니다")
-        top.addWidget(self.group_lb, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addSpacing(10)
         self.mode_seg = Segment(["월별", "연간"], "월별")
         self.mode_seg.changed.connect(self._set_mode)
@@ -411,7 +409,6 @@ class ReceivablesPage(BasePage):
 
     def refresh(self) -> None:
         g = self.group
-        self.group_lb.setText(g)
         what = "기장료" if g == "기장" else "수수료"
         self.table.horizontalHeaderItem(C_FEE).setText(fee_label(g))
         for act in self._fee_actions:
