@@ -399,7 +399,8 @@ SEP_W = 16
 
 def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int], sep_cols: list[int],
                      memo_col: Optional[int] = None, amount_cols: Optional[list] = None) -> QTableWidget:
-    """신고 리스트 표: 글자 칸은 내용 폭, 체크 칸은 남는 폭을 고르게 나눔, 구분선 칸, (있으면) 메모 칸."""
+    """신고 리스트 표: 상호명 칸이 남는 폭을 차지하고, 나머지 글자 칸은 내용 폭, 체크 칸은 모두 같은 폭으로
+    오른쪽에 모아 둔다 (칸이 화면 폭에 따라 흩어지지 않게). 구분선 칸, (있으면) 메모 · 금액 칸."""
     t = QTableWidget(0, len(cols))
     hh = SepHeader(set(sep_cols), t)
     t.setHorizontalHeader(hh)
@@ -414,10 +415,15 @@ def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int
     hh.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
     for c in text_cols:
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
+    if text_cols:
+        hh.setSectionResizeMode(text_cols[0], QHeaderView.ResizeMode.Stretch)   # 상호명이 남는 폭
+    hh.setStretchLastSection(False)
     check = CenterCheckDelegate(t)
     for c in check_cols:
-        hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
         t.setItemDelegateForColumn(c, check)
+    t._check_cols = list(check_cols)
+    t._text_cols = list(text_cols)
     sep = SeparatorDelegate(t)
     for c in sep_cols:
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
@@ -439,6 +445,13 @@ def apply_table_font(t: QTableWidget) -> None:
     t.setFont(base)
     t.horizontalHeader().setFont(theme.sized(base, 0, bold=True))
     t.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
+    # 체크 칸: 가장 긴 머리글에 맞춘 같은 폭 (글꼴 크기를 바꿔도 맞게)
+    hf = QFontMetrics(t.horizontalHeader().font())
+    cols = getattr(t, "_check_cols", [])
+    if cols:
+        w = max(58, max(hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) for c in cols) + 26)
+        for c in cols:
+            t.setColumnWidth(c, w)
 
 
 def sep_item() -> QTableWidgetItem:
