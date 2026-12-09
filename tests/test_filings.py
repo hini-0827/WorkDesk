@@ -216,6 +216,32 @@ class WhtTests(unittest.TestCase):
         self.db.save_filing_record(gana.record)
         self.assertNotIn("가나", [r.name for r in W.ps_rows_for_month(self.db, "2027-01")])
 
+    def test_payment_statements_annual(self):
+        """월별에 한 번이라도 신고내역이 있으면 연간에, 연간 체크는 소득별로 저장."""
+        W = self.W
+        self.assertEqual(W.PS_ANNUAL_KINDS, ["근로", "의료비", "사업", "기타", "퇴직", "이자배당"])
+        self.assertEqual(W.annual_months(2027)[0], "2027-02")
+        self.assertEqual(W.annual_months(2027)[-1], "2028-01")
+        self.assertEqual((W.default_annual_year("2028-02"), W.default_annual_year("2027-08")), (2027, 2027))
+        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2028-01"), [])
+        self.db.set_client_filing_taxes(self.b, ["원천세"])           # 다라: 소득 종류 없음 → 월별에 안 나옴
+        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2028-01"), [])
+        dara = next(r for r in W.rows_for_month(self.db, "2027-05", half_filter=False) if r.name == "다라")
+        dara.record.kinds = ["일용"]                                  # 5월 신고분(4월 지급)에만 일용
+        self.db.save_filing_record(dara.record)
+        rows = W.ps_annual_rows(self.db, 2027, upto="2028-01")
+        self.assertEqual([(r.name, r.months, r.monthly_kinds) for r in rows], [("다라", ["2027-05"], ["일용"])])
+        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2027-04"), [])     # 아직 오지 않은 달은 안 셈
+        self.assertEqual(W.ps_annual_rows(self.db, 2026, upto="2028-01"), [])     # 다른 귀속연도
+        row = rows[0]
+        row.record.kinds = ["퇴직", "근로"]
+        W.save_annual(self.db, row)
+        again = W.ps_annual_rows(self.db, 2027, upto="2028-01")[0]
+        self.assertEqual(again.record.kinds, ["근로", "퇴직"])
+        self.assertEqual(again.record.month, "2027-AN")
+        self.assertEqual(len([r for r in W.ps_annual_rows(self.db, 2027, upto="2028-01") if r.name == "다라"]), 1)
+        self.assertEqual(W.ps_rows_for_month(self.db, "2027-05")[0].record.kinds, [])   # 월별 기록은 그대로
+
     def test_board_deadlines(self):
         W = self.W
         dl = W.deadlines("2027-03")

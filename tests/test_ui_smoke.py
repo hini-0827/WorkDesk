@@ -748,7 +748,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIs(filing_page.stack.currentWidget(), wp)
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
                          ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
-                          "납부", "메모"])
+                          "납부"])                                                  # 메모 칸 없음
         # 거래처 화면에서 '신고 대상 → 원천세'를 체크한 거래처가 리스트에 올라옴
         from workdesk.core.models import Client as _WC
         wid = db.add_client(_WC(code="W100", biz_no=biz("513456789"), name="원천상사", client_type="개인",
@@ -776,10 +776,9 @@ class UiSmokeTest(unittest.TestCase):
         tid = wp.shown[r].target.id
         wp.table.item(r, FP.C_STEP0).setCheckState(Qt.CheckState.Checked)          # 신고
         wp.table.item(r, FP.C_KIND0 + 3).setCheckState(Qt.CheckState.Checked)      # 퇴직
-        wp.table.item(r, FP.C_MEMO).setText("3월분 확인")
         self.app.processEvents()
         rec = db.filing_records("2027-03")[tid]
-        self.assertEqual((rec.filed, rec.kinds, rec.memo), (True, ["근로", "퇴직"], "3월분 확인"))
+        self.assertEqual((rec.filed, rec.kinds), (True, ["근로", "퇴직"]))
         self.assertIn("1 /", wp.t_filed.value.text())                              # 현황 보드
         self.assertFalse(hasattr(wp, "t_done"))                                    # 모두 완료 칸 없음
         self.assertIs(wp.t_filed.parent(), wp.stat_board)                          # 한 칸 안에 4구역
@@ -816,24 +815,42 @@ class UiSmokeTest(unittest.TestCase):
         # 원천세 표: 설정 글꼴, 기타 칸, 이자배당 | 신고 사이 구분선, 체크 칸 고르게
         self.assertEqual(wp.table.font().family(), self.app.font().family())
         heads = [wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())]
-        self.assertEqual(heads[FP.C_KIND0:FP.C_MEMO], ["근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달", "납부"])
+        self.assertEqual(heads[FP.C_KIND0:FP.C_END], ["근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달", "납부"])
         self.assertEqual(wp.table.columnWidth(FP.C_SEP), FP.SEP_W)
         wp.table.resize(1200, 400)
         self.app.processEvents()
-        widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_MEMO))]
+        widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_END))]
         self.assertLessEqual(max(widths) - min(widths), 2)                         # 체크 칸 폭이 고름
         # 지급명세서 월별: 원천세에서 근로를 체크한 '원천상사'가 자동으로
         filing_page.select_tax("지급명세서")
-        pp = filing_page.panels["지급명세서"]
-        self.assertIs(filing_page.stack.currentWidget(), pp)
+        ps_panel = filing_page.panels["지급명세서"]
+        self.assertIs(filing_page.stack.currentWidget(), ps_panel)
+        pp = ps_panel.monthly
+        self.assertIs(ps_panel.inner.currentWidget(), pp)                          # 처음엔 월별
+        self.assertEqual([pp.table.horizontalHeaderItem(c).text() for c in range(pp.table.columnCount())],
+                         ["상호명", "대표자", "근로", "일용", "사업", "기타", "근로내용"])   # 구분선 · 메모 없음
         prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
         self.assertTrue(pp.shown[prow].derived)
         self.assertEqual(pp.table.item(prow, FP.P_KIND0).checkState(), Qt.CheckState.Checked)   # 근로
-        pp.table.item(prow, FP.P_FILED).setCheckState(Qt.CheckState.Checked)       # 제출
+        pp.table.item(prow, FP.P_FILED).setCheckState(Qt.CheckState.Checked)       # 근로내용
         self.app.processEvents()
         self.assertIn("1 /", pp.t_filed.value.text())
         pp.refresh()
         self.assertTrue(next(row for row in pp.rows if row.client and row.client.id == wid).record.filed)
+        # 지급명세서 연간: 월별에 신고내역이 있던 '원천상사'가 2027년 귀속에
+        ps_panel.set_mode("연간")
+        ap = ps_panel.annual
+        self.assertIs(ps_panel.inner.currentWidget(), ap)
+        ap.set_year(2027)
+        self.assertEqual([ap.table.horizontalHeaderItem(c).text() for c in range(ap.table.columnCount())],
+                         ["상호명", "대표자", "근로", "의료비", "사업", "기타", "퇴직", "이자배당"])
+        ai = next((i for i, row in enumerate(ap.shown) if row.client and row.client.id == wid), None)
+        if ai is not None:                         # 오늘 날짜가 2027-03 이전이면 아직 세지 않음
+            ap.table.item(ai, FP.A_KIND0 + 1).setCheckState(Qt.CheckState.Checked)     # 의료비
+            self.app.processEvents()
+            ap.refresh()
+            self.assertIn("의료비", next(r for r in ap.rows if r.client and r.client.id == wid).record.kinds)
+        ps_panel.set_mode("월별")
         # 부가가치세 · 법인세 · 종합소득세에도 신고 리스트 + 추가
         for tax in ("부가가치세", "법인세", "종합소득세"):
             filing_page.select_tax(tax)

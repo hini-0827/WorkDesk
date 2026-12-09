@@ -249,3 +249,96 @@ def ps_summarize(rows: list[PsRow]) -> PsSummary:
         s.total += 1
         s.filed += r.record.filed
     return s
+
+
+# ---------------- 지급명세서 (연간) ----------------
+PS_ANNUAL_KINDS = ["근로", "의료비", "사업", "기타", "퇴직", "이자배당"]
+
+
+def annual_key(year: int) -> str:
+    """연간 지급명세서 기록을 저장하는 month 칸 값 (월별 기록 'YYYY-MM' 과 겹치지 않게)."""
+    return f"{year}-AN"
+
+
+def annual_months(year: int) -> list[str]:
+    """그 귀속연도의 월별 신고 달: 2월(1월 지급분) ~ 다음 해 1월(12월 지급분)."""
+    return [f"{year}-{m:02d}" for m in range(2, 13)] + [f"{year + 1}-01"]
+
+
+@dataclass
+class PsAnnualRow:
+    """연간 지급명세서 리스트의 한 줄: 그 귀속연도 월별 리스트에 한 번이라도 신고내역이 있던 업체."""
+    name: str
+    rep_name: str
+    client: Optional[Client]
+    target: Optional[FilingTarget]
+    record: FilingRecord        # kinds = 연간 제출을 체크한 소득 (근로·의료비·사업·기타·퇴직·이자배당)
+    months: list                # 신고내역이 있던 월별 신고 달 ('YYYY-MM')
+    monthly_kinds: list         # 월별에서 나온 소득 종류 (근로·일용·사업·기타)
+
+
+def _has_history(r: PsRow) -> bool:
+    return not r.excluded and bool(r.kinds or r.record.filed)
+
+
+def ps_annual_rows(db, year: int, upto: Optional[str] = None) -> list[PsAnnualRow]:
+    """year 귀속 연간 지급명세서 리스트. 월별(2월~다음 해 1월 신고분)에 한 번이라도 신고내역이 있으면 올라온다.
+
+    upto: 이 달('YYYY-MM')까지의 월별만 본다 (기본: 이번 달). 아직 오지 않은 달은 세지 않는다.
+    """
+    if upto is None:
+        upto = f"{date.today():%Y-%m}"
+    found: dict = {}
+    for month in annual_months(year):
+        if month > upto:
+            break
+        for r in ps_rows_for_month(db, month):
+            if not _has_history(r):
+                continue
+            k = _key(r.client, r.name)
+            e = found.setdefault(k, {"row": r, "months": [], "kinds": set()})
+            if e["row"].target is None and r.target is not None:
+                e["row"] = r
+            e["months"].append(month)
+            e["kinds"].update(r.kinds)
+    # 연간 기록이 이미 있는 대상도 남겨 둔다 (월별 체크를 나중에 풀었어도)
+    recs = db.filing_records(annual_key(year))
+    clients = {c.id: c for c in db.list_clients()}
+    targets = {}
+    for t in db.list_filing_targets("지급명세서"):
+        c = clients.get(t.client_id) if t.client_id else None
+        if t.client_id and c is None:
+            continue
+        targets[_key(c, t.name)] = (t, c)
+    for k, (t, c) in targets.items():
+        if k not in found and t.id in recs and recs[t.id].kinds:
+            found[k] = {"row": PsRow(c.name if c else t.name, c.rep_name if c else t.rep_name, c, t,
+                                     FilingRecord(target_id=t.id), False, []), "months": [], "kinds": set()}
+    out = []
+    for k, e in found.items():
+        r = e["row"]
+        t = r.target or targets.get(k, (None, None))[0]
+        rec = recs.get(t.id) if t else None
+        rec = rec or FilingRecord(target_id=t.id if t else 0, month=annual_key(year))
+        out.append(PsAnnualRow(r.name, r.rep_name, r.client, t, rec, e["months"],
+                               [x for x in PS_KINDS if x in e["kinds"]]))
+    out.sort(key=lambda r: "".join(r.name.split()).casefold())
+    return out
+
+
+def save_annual(db, row: PsAnnualRow) -> None:
+    """연간 체크 저장 (대상이 없으면 지급명세서 리스트 대상을 만든다)."""
+    if row.target is None:
+        t = FilingTarget(tax="지급명세서", client_id=row.client.id if row.client else None,
+                         name="" if row.client else row.name, rep_name="" if row.client else row.rep_name)
+        db.save_filing_target(t)
+        row.target = t
+    row.record.target_id = row.target.id
+    row.record.kinds = [k for k in PS_ANNUAL_KINDS if k in row.record.kinds]
+    db.save_filing_record(row.record)
+
+
+def default_annual_year(month: str) -> int:
+    """연간 화면을 처음 열 때 보여줄 귀속연도: 1~3월이면 전년(제출 시기), 그 밖에는 그 해."""
+    y, m = int(month[:4]), int(month[5:7])
+    return y - 1 if m <= 3 else y
