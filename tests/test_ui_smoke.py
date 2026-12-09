@@ -1070,6 +1070,9 @@ class UiSmokeTest(unittest.TestCase):
                 h, _l, sat = colorsys.rgb_to_hls(r, g, b)
                 self.assertFalse(0.45 <= h <= 0.75 and sat > 0.08, f"{name} {hexc} 푸른색")
         self.assertNotIn("color: white; font-weight: 700", css)   # 파스텔 바탕 위 흰 글씨 없음
+        # 미수 관리 체크 칸도 다른 탭과 같은 둥근 체크 상자
+        from workdesk.ui.widgets import CenterCheckDelegate
+        self.assertIsInstance(recv.table.itemDelegateForColumn(0), CenterCheckDelegate)
         # 업데이트 알림 창
         from workdesk.core.updater import ReleaseInfo
         from workdesk.ui.update import UpdateDialog

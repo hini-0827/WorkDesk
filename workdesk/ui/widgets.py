@@ -323,3 +323,58 @@ def hline() -> QFrame:
     f.setFixedHeight(1)
     f.setStyleSheet(f"background: {theme.BORDER}; border: none;")
     return f
+
+
+# ---------------- 표 안의 둥근 체크 상자 ----------------
+from PySide6.QtCore import QEvent, QRect, QRectF
+from PySide6.QtGui import QPainter, QPen
+from PySide6.QtWidgets import QApplication, QStyle, QStyledItemDelegate, QStyleOptionViewItem
+
+from . import icons
+
+
+def _check_on(v) -> bool:
+    v = getattr(v, "value", v)
+    return int(v or 0) == 2
+
+
+class CenterCheckDelegate(QStyledItemDelegate):
+    """칸 가운데에 체크 상자를 그리고, 누르면 체크/해제."""
+
+    def paint(self, p: QPainter, option, index):
+        o = QStyleOptionViewItem(option)
+        self.initStyleOption(o, index)
+        o.features &= ~QStyleOptionViewItem.ViewItemFeature.HasCheckIndicator
+        o.text = ""
+        style = o.widget.style() if o.widget is not None else QApplication.style()
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, o, p, o.widget)
+        on = _check_on(index.data(Qt.ItemDataRole.CheckStateRole))
+        s = 18
+        c = option.rect.center()
+        r = QRectF(c.x() - s / 2 + 0.5, c.y() - s / 2 + 0.5, s, s)
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setPen(QPen(QColor(theme.PRIMARY if on else theme.BORDER_STRONG), 1.2))
+        p.setBrush(QColor(theme.PRIMARY_FILL if on else theme.SURFACE))
+        p.drawRoundedRect(r, 5, 5)
+        if on:
+            pm = icons.icon("check", theme.ON_PRIMARY, 14).pixmap(14, 14)
+            p.drawPixmap(QRect(int(c.x() - 7), int(c.y() - 7), 14, 14), pm)
+        p.restore()
+
+    def editorEvent(self, event, model, option, index):
+        if not (index.flags() & Qt.ItemFlag.ItemIsUserCheckable):
+            return False
+        t = event.type()
+        if t == QEvent.Type.MouseButtonRelease and event.button() == Qt.MouseButton.LeftButton:
+            if not option.rect.contains(event.position().toPoint()):
+                return False
+        elif t == QEvent.Type.KeyPress and event.key() in (Qt.Key.Key_Space, Qt.Key.Key_Select):
+            pass
+        elif t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
+            return True                     # 누를 때는 아무것도 안 함 (뗄 때 한 번만 바뀜)
+        else:
+            return False
+        on = _check_on(index.data(Qt.ItemDataRole.CheckStateRole))
+        return model.setData(index, Qt.CheckState.Unchecked if on else Qt.CheckState.Checked,
+                             Qt.ItemDataRole.CheckStateRole)

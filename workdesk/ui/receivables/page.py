@@ -22,7 +22,7 @@ from ...core.models import AgencyFee, Receivable
 from ...core.validators import format_fee, parse_fee
 from .. import icons, theme
 from ..home.page import _flat_icon_button
-from ..widgets import AppContext, BasePage, Card, CenterCombo, Segment, from_qdate, label, parse_iso, to_qdate
+from ..widgets import AppContext, BasePage, Card, CenterCheckDelegate, CenterCombo, Segment, from_qdate, label, parse_iso, to_qdate
 
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
@@ -293,6 +293,8 @@ class ReceivablesPage(BasePage):
         self.table.horizontalHeader().setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
         self.table.horizontalHeader().setSectionResizeMode(C_CHECK, QHeaderView.ResizeMode.Fixed)
         self.table.setColumnWidth(C_CHECK, 40)
+        self._check_delegate = CenterCheckDelegate(self)            # 다른 탭과 같은 둥근 체크 상자
+        self.table.setItemDelegateForColumn(C_CHECK, self._check_delegate)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                    | QAbstractItemView.EditTrigger.EditKeyPressed)
         self._dash_clear = _DashClearDelegate(self)
@@ -306,6 +308,7 @@ class ReceivablesPage(BasePage):
         ah.setSectionResizeMode(A_MEMO, QHeaderView.ResizeMode.Stretch)
         ah.setSectionResizeMode(A_CHECK, QHeaderView.ResizeMode.Fixed)
         self.atable.setColumnWidth(A_CHECK, 40)
+        self.atable.setItemDelegateForColumn(A_CHECK, self._check_delegate)
         self.atable.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                     | QAbstractItemView.EditTrigger.EditKeyPressed)
         self.atable.setItemDelegate(self._dash_clear)
