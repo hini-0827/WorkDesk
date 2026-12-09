@@ -765,6 +765,9 @@ class UiSmokeTest(unittest.TestCase):
         rec = db.wht_records("2027-03")[wid]
         self.assertEqual((rec.filed, rec.kinds, rec.memo), (True, ["근로", "퇴직"], "3월분 확인"))
         self.assertIn("1 /", wp.t_filed.value.text())                              # 현황 보드
+        self.assertFalse(hasattr(wp, "t_done"))                                    # 모두 완료 칸 없음
+        self.assertIs(wp.t_filed.parent(), wp.stat_board)                          # 한 칸 안에 4구역
+        self.assertLessEqual(filing_page.cards["원천세"].width(), 160)
         # 가운데 체크 상자를 누르면 바뀜
         rect = wp.table.visualItemRect(wp.table.item(r, FP.C_STEP0 + 1))
         from PySide6.QtTest import QTest

@@ -49,8 +49,7 @@ class BoardCard(QFrame):
         self.setProperty("selected", False)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setMinimumWidth(130)
-        self.setFixedHeight(56)
+        self.setFixedSize(156, 56)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 6, 14, 6)
         lay.setSpacing(0)
@@ -154,15 +153,13 @@ class CenterCheckDelegate(QStyledItemDelegate):
                              Qt.ItemDataRole.CheckStateRole)
 
 
-class StatTile(QFrame):
-    """현황 보드 칸: 제목 · n/전체 · 진행 막대."""
+class StatTile(QWidget):
+    """현황 보드 안의 한 구역: 제목 · n/전체 · 진행 막대."""
 
     def __init__(self, title: str, parent=None):
         super().__init__(parent)
-        self.setObjectName("StatTile")
-        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(14, 8, 14, 10)
+        lay.setContentsMargins(16, 10, 16, 12)
         lay.setSpacing(4)
         top = QHBoxLayout()
         self.title = label(title, "muted")
@@ -242,17 +239,26 @@ class WithholdingPanel(TaxPanel):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(12)
 
-        # ---- 신고 · 전달 · 납부 현황 (목록 위 보드) ----
-        stats = QHBoxLayout()
-        stats.setSpacing(10)
+        # ---- 신고 대상 · 신고 · 전달 · 납부 현황 (목록 위 큰 한 칸) ----
+        board = QFrame()
+        board.setObjectName("StatTile")
+        board.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        stats = QHBoxLayout(board)
+        stats.setContentsMargins(4, 2, 4, 2)
+        stats.setSpacing(0)
         self.t_total = StatTile("신고 대상")
         self.t_filed = StatTile("신고")
         self.t_delivered = StatTile("전달")
         self.t_paid = StatTile("납부")
-        self.t_done = StatTile("모두 완료")
-        for t in (self.t_total, self.t_filed, self.t_delivered, self.t_paid, self.t_done):
+        for i, t in enumerate((self.t_total, self.t_filed, self.t_delivered, self.t_paid)):
+            if i:
+                line = QFrame()
+                line.setObjectName("StatDivider")
+                line.setFixedWidth(1)
+                stats.addWidget(line)
             stats.addWidget(t, 1)
-        lay.addLayout(stats)
+        self.stat_board = board
+        lay.addWidget(board)
 
         card = Card(margins=(8, 14, 8, 8), spacing=8)
         head = QHBoxLayout()
@@ -316,7 +322,6 @@ class WithholdingPanel(TaxPanel):
         self.t_filed.set(s.filed, s.total)
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
-        self.t_done.set(s.done, s.total)
 
     def visible(self) -> list[W.WhtRow]:
         mode = self.view_seg.value()
@@ -472,8 +477,9 @@ class FilingPage(BasePage):
         for t in F.TAXES:
             c = BoardCard(t)
             c.clicked.connect(self.select_tax)
-            board.addWidget(c, 1)
+            board.addWidget(c)
             self.cards[t] = c
+        board.addStretch(1)
         root.addLayout(board)
 
         self.stack = QStackedWidget()

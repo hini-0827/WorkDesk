@@ -101,6 +101,7 @@ QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent
 QToolButton#NavFold:hover {{ background: {PRIMARY_FILL}; }}
 QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
 QFrame#StatTile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
+QFrame#StatDivider {{ background: {BORDER}; margin: 10px 0px; }}
 QFrame#BoardCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#BoardCard:hover {{ border: 1px solid {PRIMARY_FILL}; }}
 QFrame#BoardCard[selected="true"] {{ background: {PRIMARY_TINT}; border: 2px solid {PRIMARY}; }}
