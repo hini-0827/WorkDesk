@@ -36,6 +36,27 @@ class UiSmokeTest(unittest.TestCase):
     def tearDownClass(cls):
         QMessageBox.question, QMessageBox.warning, QMessageBox.information = cls._orig
 
+    def test_single_instance(self):
+        """이미 켜져 있으면 새 실행은 신호만 보내고, 기존 쪽에서 창을 앞으로."""
+        import time as _t
+        from workdesk.ui import single_instance as SI
+        name = "WorkDeskTest-" + str(os.getpid())
+        self.assertFalse(SI.notify_running(name, 200))            # 아무것도 안 켜져 있음
+        srv = SI.InstanceServer(name)
+        self.assertTrue(srv.start())
+        got = []
+        srv.activated.connect(lambda: got.append(1))
+        self.assertTrue(SI.notify_running(name, 1000))
+        end = _t.monotonic() + 3
+        while not got and _t.monotonic() < end:
+            self.app.processEvents()
+            _t.sleep(0.02)
+        self.assertEqual(got, [1])
+        srv.close()
+        self.assertTrue(SI.wait_until_closed(name, 2))
+        self.assertFalse(SI.notify_running(name, 200))
+        self.assertTrue(SI.server_name().startswith("WorkDesk-"))
+
     def test_full_window(self):
         from workdesk.core import excel_io
         from workdesk.core import validators as V

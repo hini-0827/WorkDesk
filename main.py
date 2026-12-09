@@ -60,6 +60,9 @@ def main() -> int:
 
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    from workdesk.ui import single_instance
+    if not single_instance.claim(sys.argv):     # 이미 켜져 있으면 그 창을 앞으로 띄우고 끝
+        return 0
     from workdesk.ui.appearance import load_appearance
 
     apply_theme(app, load_appearance())  # 이 컴퓨터에 저장된 글꼴·배경색

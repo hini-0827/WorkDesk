@@ -185,7 +185,9 @@ class UpdateDialog(QDialog):
                 "‘아니요’를 누르면 다음에 실행할 때부터 새 버전이 열립니다.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if r == QMessageBox.StandardButton.Yes and win is not None and win.close():
-                launch_independent(str(installed))
+                from .single_instance import RESTART_ARG, release
+                release()
+                launch_independent(str(installed), [RESTART_ARG])
             return
         QMessageBox.information(win, "다운로드 완료", f"새 버전을 내려받았습니다.\n{path}")
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
