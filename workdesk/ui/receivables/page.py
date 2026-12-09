@@ -10,7 +10,7 @@ from datetime import date
 from typing import Optional
 
 from PySide6.QtCore import QDate, QEvent, QStandardPaths, Qt, QTimer, QUrl, Signal
-from PySide6.QtGui import QAction, QColor, QDesktopServices
+from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout,
                                QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QMenu, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
@@ -373,17 +373,50 @@ class ReceivablesPage(BasePage):
         t = _table(cols)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         hh = t.horizontalHeader()
-        # 상호명은 내용 폭(최대 200px)만, 월 칸이 남는 폭을 나눠 씀
+        # 상호명은 내용 폭(최대 240px), 월 칸은 '가장 긴 금액이 다 보이는 폭'과 '남는 폭 ÷ 12' 중 큰 쪽.
+        # 창이 좁아 다 안 들어가면 글자를 자르지 않고 표를 옆으로 밀어 봄
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
         for c in range(1, 13):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Stretch)
+            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        t.setProperty("monthNeed", 60)
+        t.viewport().installEventFilter(self)
         t.cellDoubleClicked.connect(self._year_cell_open)
         return t
 
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Type.Resize:
+            for t in (getattr(self, "ytable", None), getattr(self, "itable", None)):
+                if t is not None and obj is t.viewport():
+                    self._fit_month_columns(t)
+        return super().eventFilter(obj, e)
+
     @staticmethod
-    def _fit_name_column(t: QTableWidget) -> None:
+    def _fit_month_columns(t: QTableWidget) -> None:
+        need = int(t.property("monthNeed") or 60)
+        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if not 1 <= c <= 12)
+        avail = (t.viewport().width() - others) // 12
+        w = max(need, avail)
+        for c in range(1, 13):
+            t.setColumnWidth(c, w)
+
+    def _fit_name_column(self, t: QTableWidget) -> None:
+        """상호명·합계 칸은 내용 폭, 월 칸은 가장 긴 글자(굵은 합계 포함)가 다 보이게."""
         t.resizeColumnToContents(0)
-        t.setColumnWidth(0, min(max(t.columnWidth(0), 110), 200))
+        t.setColumnWidth(0, min(max(t.columnWidth(0), 110), 240))
+        for c in range(13, t.columnCount()):
+            t.resizeColumnToContents(c)
+        bold = QFontMetrics(theme.sized(QApplication.font(), 0, bold=True))
+        need = 0
+        for c in range(1, 13):
+            head = t.horizontalHeaderItem(c)
+            if head is not None:
+                need = max(need, bold.horizontalAdvance(head.text()))
+            for r in range(t.rowCount()):
+                it = t.item(r, c)
+                if it is not None and it.text():
+                    need = max(need, bold.horizontalAdvance(it.text()))
+        t.setProperty("monthNeed", need + 22)
+        self._fit_month_columns(t)
 
     # ================= 새로 고침 =================
     def on_activated(self) -> None:

@@ -46,17 +46,24 @@ class MemoTests(unittest.TestCase):
         self.assertEqual([M.section(m) for m in M.sort_memos(self.db.list_memos(self.a))],
                          ["고정", "중요", "중요", "메모", "메모"])
 
-    def test_only_one_pinned_per_client(self):
-        p1 = self.add(self.a, "2026-12-01", "첫 고정", pinned=True)
+    def test_up_to_three_pinned_per_client(self):
+        p1 = self.add(self.a, "2026-12-01", "고정1", pinned=True)
+        p2 = self.add(self.a, "2026-12-03", "고정2", pinned=True)
+        p3 = self.add(self.a, "2026-12-02", "고정3", pinned=True)
         other = self.add(self.b, "2026-12-01", "다른 거래처 고정", pinned=True)
-        p2 = self.add(self.a, "2026-12-02", "새 고정", pinned=True)
-        pinned = [m.id for m in self.db.list_memos(self.a) if m.pinned]
-        self.assertEqual(pinned, [p2.id])
-        self.assertTrue(next(m for m in self.db.list_memos(self.b) if m.id == other.id).pinned)
-        p1.pinned = True                       # 예전 것을 다시 고정하면 새 것은 해제
+        with self.assertRaises(M.PinLimitError):                 # 4번째는 안 됨
+            self.add(self.a, "2026-12-04", "고정4", pinned=True)
+        self.assertEqual(len(self.db.list_memos(self.a)), 3)      # 실패한 메모는 저장 안 됨
+        order = [m.id for m in M.sort_memos(self.db.list_memos(self.a))]
+        self.assertEqual(order, [p2.id, p3.id, p1.id])            # 고정끼리도 최신순
+        p1.pinned = False
         self.db.save_memo(p1)
-        self.assertEqual([m.id for m in self.db.list_memos(self.a) if m.pinned], [p1.id])
-        self.assertEqual(self.db.memo_counts(), {self.a: 2, self.b: 1})
+        self.add(self.a, "2026-12-04", "고정4", pinned=True)       # 하나 풀면 다시 가능
+        p2.content = "고정2 수정"                                  # 이미 고정된 것을 수정 저장은 그대로 가능
+        self.db.save_memo(p2)
+        self.assertEqual(sum(1 for m in self.db.list_memos(self.a) if m.pinned), 3)
+        self.assertTrue(next(m for m in self.db.list_memos(self.b) if m.id == other.id).pinned)
+        self.assertEqual(self.db.memo_counts(), {self.a: 4, self.b: 1})
 
     def test_search(self):
         self.add(self.a, "2026-12-01", "부가세 신고 자료 요청함")

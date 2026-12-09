@@ -124,7 +124,7 @@ class AgencyFee:
 
 @dataclass
 class ClientMemo:
-    """거래처별 메모. 거래처마다 고정 메모는 1건만 (맨 위), 중요 메모는 별표."""
+    """거래처별 메모. 거래처마다 고정 메모는 3개까지 (맨 위), 중요 메모는 별표."""
     id: Optional[int] = None
     client_id: int = 0
     memo_date: str = ""         # YYYY-MM-DD

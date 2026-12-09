@@ -470,7 +470,20 @@ class UiSmokeTest(unittest.TestCase):
         recv.refresh()
         self.assertEqual(recv.stack.currentIndex(), 1)
         self.assertIn("250,000", recv.y_unpaid.value.text())
-        self.assertLessEqual(recv.ytable.columnWidth(0), 200)                 # 상호명 칸 너무 넓지 않게
+        self.assertLessEqual(recv.ytable.columnWidth(0), 240)                 # 상호명 칸 너무 넓지 않게
+        # 연간 미수: 월 칸 금액(굵은 합계 포함)이 잘리지 않게 → 칸 폭 ≥ 글자 폭
+        from PySide6.QtGui import QFontMetrics as _YFM
+        yt = recv.ytable
+        bfm = _YFM(__import__("workdesk.ui.theme", fromlist=["sized"]).sized(self.app.font(), 0, bold=True))
+        for narrow in (False, True):
+            if narrow:
+                yt.resize(500, yt.height())
+                self.app.processEvents()
+            for c in range(1, 13):
+                for r in range(yt.rowCount()):
+                    it = yt.item(r, c)
+                    if it is not None and it.text():
+                        self.assertGreaterEqual(yt.columnWidth(c), bfm.horizontalAdvance(it.text()) + 8)
         recv.year_view_seg.set_value("세금계산서 대조")
         recv._refresh_year()
         self.assertEqual(recv.year_stack.currentIndex(), 1)
@@ -653,20 +666,24 @@ class UiSmokeTest(unittest.TestCase):
         p1 = add("첫 고정 메모", "2026-01-01", pinned=True)
         p2 = add("새 고정 메모 부가세", "2026-02-01", pinned=True)
         order = [c.memo.content for c in memo_page.cards]
-        self.assertEqual(order, ["새 고정 메모 부가세", "중요한 메모", "일반 최신 메모 부가세", "일반 오래된 메모",
-                                 "첫 고정 메모"])                              # 고정은 1건만 → 예전 고정은 일반으로
-        self.assertTrue(memo_page.cards[0].property("pinned"))
-        self.assertFalse(any(m.pinned for m in db.list_memos(saved.id) if m.id == p1.id))
+        self.assertEqual(order, ["새 고정 메모 부가세", "첫 고정 메모", "중요한 메모", "일반 최신 메모 부가세",
+                                 "일반 오래된 메모"])                          # 고정 여러 개 (최신순)
+        self.assertTrue(memo_page.cards[0].property("pinned") and memo_page.cards[1].property("pinned"))
+        self.assertTrue(next(m for m in db.list_memos(saved.id) if m.id == p1.id).pinned)
         # 별 단추로 중요 표시 → 중요 묶음으로 이동 (중요 안에서도 날짜 최신순)
-        memo_page.cards[3].star_btn.click()
+        memo_page.cards[4].star_btn.click()
         self.app.processEvents()
-        self.assertEqual([c.memo.content for c in memo_page.cards][1:3], ["일반 오래된 메모", "중요한 메모"])
-        self.assertTrue(memo_page.cards[1].memo.important)
-        # 고정 단추: 다른 메모를 고정하면 예전 고정은 풀림
-        memo_page.cards[1].pin_btn.click()
+        self.assertEqual([c.memo.content for c in memo_page.cards][2:4], ["일반 오래된 메모", "중요한 메모"])
+        self.assertTrue(memo_page.cards[2].memo.important)
+        # 고정 단추: 3개까지 고정, 4번째는 안 됨 (안내 후 그대로)
+        memo_page.cards[2].pin_btn.click()
         self.app.processEvents()
         self.assertEqual(memo_page.cards[0].memo.content, "일반 오래된 메모")
-        self.assertEqual(sum(1 for m in db.list_memos(saved.id) if m.pinned), 1)
+        self.assertEqual(sum(1 for m in db.list_memos(saved.id) if m.pinned), 3)
+        memo_page.cards[3].pin_btn.click()                                    # 중요한 메모 → 4번째 고정 시도
+        self.app.processEvents()
+        self.assertEqual(sum(1 for m in db.list_memos(saved.id) if m.pinned), 3)
+        self.assertFalse(next(m for m in db.list_memos(saved.id) if m.content == "중요한 메모").pinned)
         self.assertGreaterEqual(memo_page.cards[0].star_btn.contentsRect().width(), 16)   # 별·압정 아이콘 보임
         self.assertTrue(icon_drawn(memo_page.cards[0].pin_btn))
         # 이 페이지 안 검색
@@ -691,7 +708,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual([h.client.id for h in adv.run()], [other.id])
         adv.client_cb.setCurrentIndex(0)
         adv.important_only.setChecked(True)
-        self.assertEqual(len(adv.run()), 0)
+        self.assertEqual(len(adv.run()), 1)                                  # 고정된 '새 고정 메모 부가세'
         adv.important_only.setChecked(False)
         adv.use_period.setChecked(True)
         adv.d_from.setDate(QDate(2026, 12, 3))

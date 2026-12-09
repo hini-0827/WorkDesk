@@ -1,6 +1,6 @@
 """메모 탭: 왼쪽 거래처 목록에서 거래처를 고르고, 오른쪽에 그 거래처 메모를 카드로 보여준다.
 
-- 순서: 고정 메모 1건(맨 위) → 중요(별표) → 일반, 각 묶음은 날짜 최신순
+- 순서: 고정 메모(최대 3개, 맨 위) → 중요(별표) → 일반, 각 묶음은 날짜 최신순
 - 오른쪽 위: 이 거래처 메모 검색 · 상세 검색(모든 거래처) · + (메모 추가)
 """
 from __future__ import annotations
@@ -97,7 +97,7 @@ class MemoCard(QFrame):
                               STAR_COLOR if memo.important else theme.TEXT_MUTED)
         self.star_btn.clicked.connect(lambda: self.star_toggled.emit(self.memo))
         self.pin_btn = _tool("pin-fill" if memo.pinned else "pin",
-                             "고정 해제" if memo.pinned else "맨 위에 고정 (거래처마다 1건)",
+                             "고정 해제" if memo.pinned else f"맨 위에 고정 (거래처마다 {M.MAX_PINNED}개까지)",
                              theme.PRIMARY if memo.pinned else theme.TEXT_MUTED)
         self.pin_btn.clicked.connect(lambda: self.pin_toggled.emit(self.memo))
         edit_b = _tool("edit", "수정")
@@ -317,14 +317,16 @@ class MemoPage(BasePage):
             self.ctx.db.delete_memo(dlg.memo.id)
             self.ctx.notify.emit("메모를 삭제했습니다.")
         else:
-            had_pinned = any(m.pinned and m.id != dlg.memo.id for m in self.memos)
             new = dlg.memo.id is None
-            self.ctx.db.save_memo(dlg.memo)
+            try:
+                self.ctx.db.save_memo(dlg.memo)
+            except M.PinLimitError as e:
+                QMessageBox.information(self, "메모", f"{e}\n다른 고정 메모의 고정을 먼저 풀어 주세요.\n"
+                                                    "(이 메모는 고정하지 않고 저장합니다)")
+                dlg.memo.pinned = False
+                self.ctx.db.save_memo(dlg.memo)
             self._flash_id = dlg.memo.id
-            msg = "메모를 추가했습니다." if new else "메모를 저장했습니다."
-            if dlg.memo.pinned and had_pinned:
-                msg += " (예전 고정 메모는 고정이 풀렸습니다)"
-            self.ctx.notify.emit(msg)
+            self.ctx.notify.emit("메모를 추가했습니다." if new else "메모를 저장했습니다.")
         self.refresh()
 
     def delete_memo(self, memo: ClientMemo, confirm: bool = True) -> None:
@@ -337,10 +339,12 @@ class MemoPage(BasePage):
 
     def toggle_pin(self, memo: ClientMemo) -> None:
         memo.pinned = not memo.pinned
-        had = any(m.pinned and m.id != memo.id for m in self.memos)
-        self.ctx.db.save_memo(memo)
-        if memo.pinned and had:
-            self.ctx.notify.emit("이 메모를 맨 위에 고정했습니다. (예전 고정 메모는 고정이 풀렸습니다)")
+        try:
+            self.ctx.db.save_memo(memo)
+        except M.PinLimitError as e:
+            memo.pinned = False
+            QMessageBox.information(self, "메모", f"{e}\n다른 고정 메모의 고정을 먼저 풀어 주세요.")
+            return
         self.refresh()
 
     def toggle_star(self, memo: ClientMemo) -> None:
@@ -390,7 +394,7 @@ class MemoDialog(QDialog):
         row.addSpacing(12)
         self.important = _toggle(" 중요", "star", "star-fill", memo.important, "중요 메모로 표시 (별표)")
         self.pinned = _toggle(" 맨 위 고정", "pin", "pin-fill", memo.pinned,
-                              "거래처마다 1건만 고정됩니다. 고정하면 예전 고정 메모는 풀립니다.")
+                              f"맨 위에 고정합니다. 거래처마다 {M.MAX_PINNED}개까지 고정할 수 있습니다.")
         row.addWidget(self.important)
         row.addWidget(self.pinned)
         row.addStretch(1)

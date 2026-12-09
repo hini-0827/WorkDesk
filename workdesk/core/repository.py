@@ -555,12 +555,15 @@ class Database:
             "SELECT client_id, COUNT(*) FROM client_memos GROUP BY client_id").fetchall()}
 
     def save_memo(self, m: ClientMemo) -> int:
-        """저장. 고정 메모로 저장하면 같은 거래처의 다른 고정 메모는 해제된다 (거래처마다 1건)."""
+        """저장. 고정 메모는 거래처마다 3개까지 (넘으면 PinLimitError, 저장하지 않음)."""
+        from .memos import MAX_PINNED, PinLimitError
         now = _now()
+        if m.pinned:
+            n = self.conn.execute("SELECT COUNT(*) FROM client_memos WHERE client_id=? AND pinned=1 AND id IS NOT ?",
+                                  (m.client_id, m.id)).fetchone()[0]
+            if n >= MAX_PINNED:
+                raise PinLimitError(f"고정 메모는 거래처마다 {MAX_PINNED}개까지 둘 수 있습니다.")
         with self.conn:
-            if m.pinned:
-                self.conn.execute("UPDATE client_memos SET pinned=0 WHERE client_id=? AND pinned=1 AND id IS NOT ?",
-                                  (m.client_id, m.id))
             if m.id is None:
                 cur = self.conn.execute(
                     "INSERT INTO client_memos(client_id, memo_date, content, pinned, important, created_at, updated_at)"

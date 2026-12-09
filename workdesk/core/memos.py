@@ -7,8 +7,15 @@ from typing import Optional
 from .models import Client, ClientMemo
 
 
+MAX_PINNED = 3          # 거래처마다 고정 메모는 3개까지
+
+
+class PinLimitError(ValueError):
+    """고정 메모가 이미 MAX_PINNED 개인 거래처에 또 고정하려 할 때."""
+
+
 def sort_memos(memos: list[ClientMemo]) -> list[ClientMemo]:
-    """고정 메모가 맨 위, 그다음 중요(별표), 그다음 일반. 같은 묶음 안에서는 날짜 최신순."""
+    """고정 메모(최대 3개)가 맨 위, 그다음 중요(별표), 그다음 일반. 같은 묶음 안에서는 날짜 최신순."""
     def key(m: ClientMemo):
         rank = 0 if m.pinned else (1 if m.important else 2)
         return (rank, _desc(m.memo_date), -(m.id or 0))
