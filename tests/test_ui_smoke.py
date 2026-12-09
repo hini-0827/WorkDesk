@@ -219,6 +219,9 @@ class UiSmokeTest(unittest.TestCase):
         tasks._go_today()
         # 할 일 탭 주간 캘린더: 할 일만, 날짜를 누르면 목록이 그 날로
         self.assertEqual(tasks.cal.mode, "week")
+        lay = tasks.layout()
+        idx = {lay.itemAt(i).widget(): i for i in range(lay.count()) if lay.itemAt(i).widget()}
+        self.assertLess(idx[tasks.cal.parentWidget()], idx[tasks.day_lb.parentWidget()])   # 날짜 선택 칸은 캘린더 아래
         self.assertFalse(tasks.cal.isHidden())
         tasks.refresh()
         self.assertTrue(all(it.kind == "task" for lst in tasks.cal.items.values() for it in lst))

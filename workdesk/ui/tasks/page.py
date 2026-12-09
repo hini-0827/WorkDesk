@@ -54,7 +54,6 @@ class TasksPage(HomePage):
         row.addWidget(self.cal_btn)
         row.addStretch(1)
         nav.body.addLayout(row)
-        root.addWidget(nav)
 
         # ---- 주간 캘린더 (할 일만, 날짜를 누르면 아래 목록이 그 날로) ----
         week = Card(margins=(18, 12, 18, 12), spacing=8)
@@ -81,6 +80,7 @@ class TasksPage(HomePage):
         self.cal.day_open_requested.connect(self._open_day)
         week.body.addWidget(self.cal, 1)
         root.addWidget(week, 2)
+        root.addWidget(nav)                    # 날짜 선택 칸은 주간 캘린더 아래
 
         root.addWidget(self._build_todo_card(), 3)
         ctx.clients_changed.connect(self._on_clients_changed)
