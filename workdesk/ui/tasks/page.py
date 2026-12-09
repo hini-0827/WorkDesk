@@ -17,6 +17,8 @@ from ..widgets import AppContext, BasePage, Card, from_qdate, kr_date, label, to
 
 
 class TasksPage(HomePage):
+    blank_add = True           # 할 일 목록 맨 아래 빈 줄 · 빈 곳을 누르면 새 할 일
+
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
         self.scope = "date"
@@ -29,9 +31,7 @@ class TasksPage(HomePage):
         root.addWidget(label("HOME·일정 관리와 같은 할 일 목록입니다. 여기서 추가·완료·수정·삭제하면 모든 탭에 바로 반영됩니다.",
                              "sub"))
 
-        nav = Card(margins=(16, 10, 16, 10), spacing=0)
-        row = QHBoxLayout()
-        row.setSpacing(6)
+        # 날짜 조절(◀ 날짜 ▶ · 오늘 · 달력): 아래 할 일 칸의 제목 자리에 둔다
         prev_b = _flat_icon_button("chev-left", "전날")
         next_b = _flat_icon_button("chev-right", "다음날")
         prev_b.clicked.connect(lambda: self._shift(-1))
@@ -46,14 +46,6 @@ class TasksPage(HomePage):
         self.cal_btn.setToolTip("달력에서 날짜 선택")
         self.cal_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cal_btn.clicked.connect(self._open_calendar)
-        row.addWidget(prev_b)
-        row.addWidget(self.day_lb)
-        row.addWidget(next_b)
-        row.addSpacing(8)
-        row.addWidget(today_b)
-        row.addWidget(self.cal_btn)
-        row.addStretch(1)
-        nav.body.addLayout(row)
 
         # ---- 주간 캘린더 (할 일만, 날짜를 누르면 아래 목록이 그 날로) ----
         week = Card(margins=(18, 12, 18, 12), spacing=8)
@@ -80,9 +72,18 @@ class TasksPage(HomePage):
         self.cal.day_open_requested.connect(self._open_day)
         week.body.addWidget(self.cal, 1)
         root.addWidget(week, 2)
-        root.addWidget(nav)                    # 날짜 선택 칸은 주간 캘린더 아래
 
-        root.addWidget(self._build_todo_card(), 3)
+        todo = self._build_todo_card()
+        head = self.todo_head                  # 할 일 칸 제목 = 날짜 조절 (할 일 추가 + 단추는 오른쪽 그대로)
+        i = head.indexOf(self.todo_title)
+        self.todo_title.hide()
+        for w in (prev_b, self.day_lb, next_b):
+            head.insertWidget(i, w, 0, Qt.AlignmentFlag.AlignVCenter)
+            i += 1
+        head.insertSpacing(i, 4)
+        head.insertWidget(i + 1, today_b, 0, Qt.AlignmentFlag.AlignVCenter)
+        head.insertWidget(i + 2, self.cal_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+        root.addWidget(todo, 3)
         ctx.clients_changed.connect(self._on_clients_changed)
         self.refresh()
 

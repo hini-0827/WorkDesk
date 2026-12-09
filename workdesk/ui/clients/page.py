@@ -86,12 +86,25 @@ class ClientsPage(BasePage):
         self.add_btn.setMenu(menu)
         self.add_btn.clicked.connect(self.new_client)
         bar.addWidget(self.add_btn)
+
+        # 거래처 추가 옆: 목록에서 체크한 거래처 삭제
+        self.del_btn = QToolButton()
+        self.del_btn.setText(" 삭제")
+        self.del_btn.setIcon(icons.icon("trash", theme.DANGER))
+        self.del_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.del_btn.setMinimumHeight(38)
+        self.del_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.del_btn.setToolTip("목록 맨 앞 체크 상자로 체크한 거래처를 삭제합니다")
+        self.del_btn.setStyleSheet(f"QToolButton {{ color: {theme.DANGER}; }}")
+        self.del_btn.clicked.connect(lambda: self.delete_checked())
+        bar.addWidget(self.del_btn)
         mlay.addLayout(bar)
 
         # ---- 목록 / 상세 ----
         self.stack = QStackedWidget()
         self.table = ClientTable()
         self.table.client_activated.connect(self.open_client)
+        self.table.checked_changed.connect(self._on_checked_changed)
         self.form = ClientForm(ctx)
         self.form.saved.connect(self._on_saved)
         self.form.back_requested.connect(self.show_list)
@@ -171,6 +184,40 @@ class ClientsPage(BasePage):
         self.sidebar.select_client(client_id)
         self.ctx.clients_changed.emit()
         self.ctx.notify.emit("저장했습니다.")
+
+    # ================= 체크한 거래처 삭제 =================
+    def _on_checked_changed(self, n: int) -> None:
+        self.del_btn.setText(f" 삭제 ({n})" if n else " 삭제")
+
+    def delete_checked(self, confirm: bool = True) -> int:
+        """목록에서 체크한 거래처를 삭제한다. 삭제한 수."""
+        if self._is_detail():
+            if not self.can_leave():
+                return 0
+            self.show_list()
+        ids = set(self.table.checked)
+        targets = [c for c in self._all if c.id in ids]
+        if not targets:
+            QMessageBox.information(self, "거래처 삭제", "목록 맨 앞 체크 상자로 삭제할 거래처를 먼저 체크하세요.")
+            return 0
+        if confirm:
+            names = "\n".join(f"· {c.name}" for c in targets[:10])
+            more = f"\n· 외 {len(targets) - 10}곳" if len(targets) > 10 else ""
+            r = QMessageBox.warning(
+                self, "거래처 삭제",
+                f"체크한 거래처 {len(targets)}곳을 삭제할까요?\n\n{names}{more}\n\n"
+                "그 거래처의 미수 관리 기록 · 메모 · 신고 리스트 기록도 함께 지워지고, "
+                "일정·할 일은 거래처 연결만 풀립니다.\n삭제하면 되돌릴 수 없습니다.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
+                QMessageBox.StandardButton.Cancel)
+            if r != QMessageBox.StandardButton.Yes:
+                return 0
+        n = self.ctx.db.delete_clients([c.id for c in targets])
+        self.table.checked -= ids
+        self.reload()
+        self.ctx.clients_changed.emit()
+        self.ctx.notify.emit(f"거래처 {len(targets)}곳을 삭제했습니다.")
+        return n
 
     # ================= 필터·엑셀 =================
     def _show_filter(self) -> None:

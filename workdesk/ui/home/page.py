@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Optional
 
-from PySide6.QtCore import QDate, QSize, Qt, Signal
+from PySide6.QtCore import QDate, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QSizePolicy,
@@ -210,6 +210,7 @@ class InlineTaskInput(QFrame):
         self.setObjectName("TaskRow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self._finished = False
+        self.by_enter = False             # Enter 로 끝냈는지 (다른 곳을 눌러 끝낸 것과 구분)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(10, 5, 6, 5)
         lay.setSpacing(10)
@@ -218,13 +219,18 @@ class InlineTaskInput(QFrame):
         lay.addWidget(cb)
         self.edit = _InlineEdit()
         self.edit.setPlaceholderText("할 일을 입력하고 Enter  (Esc: 취소)")
-        self.edit.returnPressed.connect(self._commit)
+        self.edit.returnPressed.connect(self._commit_enter)
         self.edit.editingFinished.connect(self._commit)
         self.edit.escape_pressed.connect(self._cancel)
         lay.addWidget(self.edit, 1)
 
     def focus(self) -> None:
         self.edit.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _commit_enter(self) -> None:
+        if not self._finished:
+            self.by_enter = True
+        self._commit()
 
     def _commit(self) -> None:
         if self._finished:
@@ -242,11 +248,49 @@ class InlineTaskInput(QFrame):
             self.cancelled.emit()
 
 
+class BlankTaskRow(ClickRow):
+    """할 일 목록 맨 아래 빈 줄 (빈 체크박스 + '새 할 일'): 누르면 그 자리에서 바로 새 할 일을 입력."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.IBeamCursor)
+        self.setToolTip("눌러서 새 할 일 추가")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(10, 7, 6, 7)
+        lay.setSpacing(10)
+        cb = QCheckBox()
+        cb.setEnabled(False)
+        cb.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        lay.addWidget(cb)
+        hint = QLabel("새 할 일")
+        hint.setStyleSheet(f"color: {theme.TEXT_MUTED};")
+        hint.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        lay.addWidget(hint, 1)
+
+
+class TodoListArea(QWidget):
+    """할 일 목록이 놓이는 바탕: 할 일 줄이 없는 빈 곳을 누르면 blank_clicked."""
+    blank_clicked = Signal()
+
+    def mousePressEvent(self, e):
+        if self.childAt(e.position().toPoint()) is None:
+            e.accept()                 # 빈 곳: 떼는 순간(mouseRelease)을 받도록
+            return
+        super().mousePressEvent(e)
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton and self.childAt(e.position().toPoint()) is None:
+            self.blank_clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 def _esc(s: str) -> str:
     return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 class HomePage(BasePage):
+    blank_add = False          # True: 할 일 목록 맨 아래 빈 줄 · 빈 곳을 누르면 새 할 일 입력 (일정 관리 · 할 일 탭)
+
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(ctx, parent)
         self.scope = "date"
@@ -366,6 +410,7 @@ class HomePage(BasePage):
         card = Card(margins=(20, 16, 20, 12), spacing=10)
         head = QHBoxLayout()
         head.setSpacing(10)
+        self.todo_head = head
         head.addWidget(_icon_badge("checklist", theme.PRIMARY, theme.PRIMARY_LIGHT))
         self.todo_title = label("할 일", "cardTitle")
         head.addWidget(self.todo_title)
@@ -376,7 +421,8 @@ class HomePage(BasePage):
         self.progress_lb.setStyleSheet(f"color: {theme.PRIMARY}; font-weight: 700;")
         head.addWidget(self.progress_lb)
         add_b = _flat_icon_button("plus", "할 일 추가 (목록에서 바로 입력)")
-        add_b.clicked.connect(self._start_inline_add)
+        add_b.clicked.connect(lambda: self._start_inline_add())
+        self.todo_add_btn = add_b
         head.addWidget(add_b)
         card.body.addLayout(head)
         sub = QHBoxLayout()
@@ -393,7 +439,8 @@ class HomePage(BasePage):
 
         self.todo_area = QScrollArea()
         self.todo_area.setWidgetResizable(True)
-        self.todo_wrap = QWidget()
+        self.todo_wrap = TodoListArea()
+        self.todo_wrap.blank_clicked.connect(self._on_blank_clicked)
         self.todo_list = QVBoxLayout(self.todo_wrap)
         self.todo_list.setContentsMargins(0, 0, 6, 0)
         self.todo_list.setSpacing(2)
@@ -528,10 +575,9 @@ class HomePage(BasePage):
 
         lay = self.todo_list
         self._clear(lay)
-        if getattr(self, "_adding", False):          # + 를 누르면 맨 위에 바로 입력하는 줄
-            row = InlineTaskInput()
-            row.submitted.connect(self._finish_inline_add)
-            row.cancelled.connect(self._cancel_inline_add)
+        adding = getattr(self, "_adding", False)
+        if adding is True:                            # + 를 누르면 맨 위에 바로 입력하는 줄
+            row = self._inline_row()
             lay.addWidget(row)
             row.focus()
         show_due = self.scope == "all"
@@ -550,7 +596,34 @@ class HomePage(BasePage):
                 self._section(lay, f"완료  {len(done)}", theme.TEXT_MUTED)
                 for t in done:
                     lay.addWidget(self._task_row(t, show_due))
+        if adding == "bottom":                        # 맨 아래 빈 줄을 눌렀을 때: 그 자리에서 입력
+            row = self._inline_row(again=True)
+            lay.addWidget(row)
+            row.focus()
+            QTimer.singleShot(0, lambda w=row: self._scroll_to(w))
+        elif self.blank_add:
+            blank = BlankTaskRow()
+            blank.clicked.connect(lambda: self._start_inline_add("bottom"))
+            lay.addWidget(blank)
         lay.addStretch(1)
+
+    def _inline_row(self, again: bool = False) -> InlineTaskInput:
+        """바로 입력하는 줄. again: Enter 로 추가하면 다음 할 일을 이어서 입력할 수 있게 빈 줄을 다시 연다."""
+        row = InlineTaskInput()
+        row.submitted.connect(lambda title, w=row: self._finish_inline_add(title, again and w.by_enter))
+        row.cancelled.connect(self._cancel_inline_add)
+        return row
+
+    def _scroll_to(self, w: QWidget) -> None:
+        try:
+            self.todo_area.ensureWidgetVisible(w)
+        except RuntimeError:          # 그 사이 목록을 다시 그려 입력줄이 없어짐
+            pass
+
+    def _on_blank_clicked(self) -> None:
+        """할 일 목록의 빈 곳을 누름 (일정 관리 · 할 일 탭): 맨 아래에 새 할 일 입력줄."""
+        if self.blank_add and not getattr(self, "_adding", False):
+            self._start_inline_add("bottom")
 
     def _task_row(self, t: Task, show_due: bool) -> TaskRow:
         return TaskRow(t, self.ctx.client_name(t.client_id), show_due,
@@ -762,17 +835,19 @@ class HomePage(BasePage):
             self.ctx.db.delete_task(task.id)
             self.refresh()
 
-    def _start_inline_add(self) -> None:
-        self._adding = True
+    def _start_inline_add(self, where: str = "top") -> None:
+        """where: 'top' (+ 단추, 목록 맨 위) / 'bottom' (맨 아래 빈 줄 · 빈 곳)."""
+        self._adding = "bottom" if where == "bottom" else True
         self._refresh_todo()
 
     def _cancel_inline_add(self) -> None:
         self._adding = False
         self._refresh_todo()
 
-    def _finish_inline_add(self, title: str) -> None:
-        """입력줄에서 Enter: 선택한 날짜(기본은 오늘)를 마감일로 저장. '전체' 보기에서 추가해도 같다."""
-        self._adding = False
+    def _finish_inline_add(self, title: str, again: bool = False) -> None:
+        """입력줄에서 Enter: 선택한 날짜(기본은 오늘)를 마감일로 저장. '전체' 보기에서 추가해도 같다.
+        again: 맨 아래 빈 줄에서 Enter 로 추가했으면 다음 할 일을 바로 이어서 입력."""
+        self._adding = "bottom" if again else False
         due = self.cal.selected.isoformat()
         self.ctx.db.save_task(Task(title=title, due_date=due))
         self.refresh()

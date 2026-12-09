@@ -155,7 +155,7 @@ class FilingTarget:
     client_id: Optional[int] = None     # 거래처와 연결 (직접 추가한 업체는 None)
     name: str = ""                      # 직접 추가한 업체의 상호명 (거래처와 연결되면 거래처 상호명을 씀)
     rep_name: str = ""
-    pay_day: str = ""                   # 원천세: 급여일 ("1"~"31", "말일")
+    pay_day: str = ""                   # 원천세: 급여일 ("1"~"31", "말일", 익월은 앞에 "익": "익10", "익말일")
     memo: str = ""                      # 상세 메모 (늘 쓰는 것)
 
 

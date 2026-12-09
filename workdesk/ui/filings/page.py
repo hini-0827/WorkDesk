@@ -15,10 +15,10 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
                                QProgressBar, QPushButton, QSizePolicy, QStackedWidget, QStyle,
-                               QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout,
-                               QWidget)
+                               QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from ...core import filings as F
 from ...core import receivables as R
@@ -183,14 +183,28 @@ class TargetDialog(QDialog):
             form.addRow(label("상호명", "muted"), self.name_edit)
             form.addRow(label("대표자", "muted"), self.rep_edit)
             lay.addWidget(label("직접 추가한 업체입니다.", "muted"))
+        # 급여일: 당월 / 익월 + 날 (1~31일 · 말일)
+        nxt, day = W.split_payday(row.target.pay_day)
+        self.pay_next = QComboBox()
+        self.pay_next.addItems(["당월", "익월"])
+        self.pay_next.setCurrentIndex(1 if nxt else 0)
+        self.pay_next.setToolTip("급여를 그 달에 주면 당월, 다음 달에 주면 익월")
         self.pay = QComboBox()
-        for v in W.PAYDAY_CHOICES:
-            self.pay.addItem(W.payday_text(v) or "지정 안 함", v)
-        self.pay.setCurrentIndex(max(self.pay.findData(row.target.pay_day), 0))
+        self.pay.addItem("지정 안 함", "")
+        for v in W.PAYDAY_DAYS:
+            self.pay.addItem(W.payday_text(v), v)
+        self.pay.setCurrentIndex(max(self.pay.findData(day), 0))
         self.pay.setMaxVisibleItems(12)
+        self.pay_next.setEnabled(bool(day))
+        self.pay.currentIndexChanged.connect(lambda _i: self.pay_next.setEnabled(bool(self.pay.currentData())))
+        pay_row = QHBoxLayout()
+        pay_row.setSpacing(6)
+        pay_row.addWidget(self.pay_next)
+        pay_row.addWidget(self.pay, 1)
         if show_payday:
-            form.addRow(label("급여일", "muted"), self.pay)
+            form.addRow(label("급여일", "muted"), pay_row)
         else:
+            self.pay_next.hide()
             self.pay.hide()
         self.memo = QPlainTextEdit(row.target.memo)
         self.memo.setPlaceholderText("늘 참고할 내용")
@@ -228,7 +242,7 @@ class TargetDialog(QDialog):
                 QMessageBox.warning(self, "신고 리스트", "상호명을 입력하세요.")
                 return
             t.name, t.rep_name = self.name_edit.text().strip(), self.rep_edit.text().strip()
-        t.pay_day = self.pay.currentData() or ""
+        t.pay_day = W.join_payday(self.pay_next.currentIndex() == 1, self.pay.currentData() or "")
         t.memo = self.memo.toPlainText()
         self.row.record.excluded = self.exclude.isChecked()
         self.accept()
@@ -360,7 +374,8 @@ SEP_W = 16
 
 
 def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int], sep_cols: list[int],
-                     memo_col: Optional[int] = None, amount_cols: Optional[list] = None) -> QTableWidget:
+                     memo_col: Optional[int] = None, amount_cols: Optional[list] = None,
+                     select_col: Optional[int] = None) -> QTableWidget:
     """신고 리스트 표: 상호명 칸이 남는 폭을 차지하고, 나머지 글자 칸은 내용 폭, 체크 칸은 모두 같은 폭으로
     오른쪽에 모아 둔다 (칸이 화면 폭에 따라 흩어지지 않게). 구분선 칸, (있으면) 메모 · 금액 칸."""
     t = QTableWidget(0, len(cols))
@@ -397,6 +412,11 @@ def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int
     for c in amount_cols or []:
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         t.setColumnWidth(c, 130)
+    t._sel_col = select_col
+    if select_col is not None:                     # 맨 앞 선택 체크 칸 (체크한 업체를 도구모음에서 한 번에 처리)
+        hh.setSectionResizeMode(select_col, QHeaderView.ResizeMode.Fixed)
+        t.setColumnWidth(select_col, SEL_W)
+        t.setItemDelegateForColumn(select_col, check)
     t._keep = (check, sep)       # 대리자가 사라지지 않도록
     return t
 
@@ -498,7 +518,7 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
             it = t.item(r, c)
             if it is not None and it.text():
                 u_min = max(u_min, cf.horizontalAdvance(it.text()) + 26)
-    other = [c for c in range(t.columnCount()) if c != name_c and c not in uniform]
+    other = [c for c in range(t.columnCount()) if c != name_c and c not in uniform and not t.isColumnHidden(c)]
     other_w = sum(t.columnWidth(c) for c in other)
     avail = t.viewport().width() - name_w - other_w
     u = u_min
@@ -516,9 +536,168 @@ def sep_item() -> QTableWidgetItem:
     return it
 
 
-COLS = ["상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일"] + W.KINDS + [""] + [t for _k, t in W.STEPS]
-C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY = 0, 1, 2, 3, 4, 5
-C_KIND0 = 6
+SEL_W = 40                  # 맨 앞 선택 체크 칸 폭
+_MAX_H = 16777215
+
+
+def show_rows(t: QTableWidget, empty: QLabel, shown: bool, has_rows: bool) -> None:
+    """보이는 줄이 없어도(완료 · 미완료 보기 등) 리스트에 업체가 있으면 표 제목 줄은 그대로 두고 아래에 안내."""
+    t.setVisible(has_rows)
+    if shown:
+        t.setMaximumHeight(_MAX_H)
+    else:
+        t.setMaximumHeight(t.horizontalHeader().sizeHint().height() + 6)
+    empty.setVisible(not shown)
+
+
+def empty_text(view: str, searching: bool) -> str:
+    if view == "완료":
+        return "완료한 업체가 없습니다." + ("\n(검색어에 맞는 업체 중)" if searching else "")
+    if view == "미완료":
+        return "남은 업체가 없습니다. 모두 완료했습니다." + ("\n(검색어에 맞는 업체 중)" if searching else "")
+    return "조건에 맞는 업체가 없습니다."
+
+
+class ListToolsMixin:
+    """신고 리스트 공통 동작.
+
+    - 맨 앞 선택 체크 칸 + 도구모음(체크한 업체를 한 번에 처리)
+    - 상호명 한 번 누르기: 상세 / 두 번 누르기(더블클릭): 집계에서 제외 ↔ 다시 포함
+    - 집계에서 제외한 줄은 집계되는 줄 아래로
+    """
+    sel_col = 0
+    name_col = 1
+
+    def _init_list_tools(self, head: QHBoxLayout, actions: list) -> None:
+        self._sel: set = set()
+        self._pending = None
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.timeout.connect(self._open_pending)
+        self.tools_btn = QToolButton()
+        self.tools_btn.setText("도구모음 ")
+        self.tools_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.tools_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tools_btn.setToolTip("맨 앞 체크 칸으로 체크한 업체를 한 번에 처리합니다")
+        menu = QMenu(self.tools_btn)
+        self._tool_actions = {}
+        items = list(actions) + ([None] if actions else []) + [
+            ("목록 모두 체크", lambda: self.check_all(True)), ("체크 모두 해제", lambda: self.check_all(False))]
+        for a in items:
+            if a is None:
+                menu.addSeparator()
+                continue
+            text, fn = a
+            act = menu.addAction(text)
+            act.triggered.connect(lambda _c=False, f=fn: f())
+            self._tool_actions[text] = act
+        self.tools_btn.setMenu(menu)
+        head.addWidget(self.tools_btn)
+
+    def step_actions(self) -> list:
+        """신고 · 전달 · 납부 체크가 있는 리스트(원천세 · 부가가치세 · 법인세 · 종합소득세)의 도구모음."""
+        return [("체크한 곳 신고 완료", lambda: self.bulk_set({"filed": True}, "신고 완료")),
+                ("체크한 곳 전달 완료", lambda: self.bulk_set({"delivered": True}, "전달 완료")),
+                ("체크한 곳 납부 완료", lambda: self.bulk_set({"paid": True}, "납부 완료")),
+                ("체크한 곳 신고 · 전달 · 납부 모두 완료",
+                 lambda: self.bulk_set({"filed": True, "delivered": True, "paid": True}, "모두 완료")),
+                ("체크한 곳 신고 · 전달 · 납부 모두 해제",
+                 lambda: self.bulk_set({"filed": False, "delivered": False, "paid": False}, "완료 해제")),
+                None,
+                ("체크한 곳 집계에서 제외", lambda: self.bulk_set({"excluded": True}, "집계 제외")),
+                ("체크한 곳 다시 집계에 포함", lambda: self.bulk_set({"excluded": False}, "집계 포함"))]
+
+    @staticmethod
+    def row_key(row) -> tuple:
+        return W._key(row.client, row.name)
+
+    def sel_item(self, row) -> QTableWidgetItem:
+        it = QTableWidgetItem("")
+        it.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsSelectable | Qt.ItemFlag.ItemIsUserCheckable)
+        it.setCheckState(Qt.CheckState.Checked if self.row_key(row) in self._sel else Qt.CheckState.Unchecked)
+        it.setToolTip("체크해서 도구모음에서 한 번에 처리")
+        return it
+
+    def handle_sel(self, it: QTableWidgetItem) -> bool:
+        """선택 체크 칸이 바뀌었으면 처리하고 True."""
+        if it.column() != self.sel_col:
+            return False
+        if 0 <= it.row() < len(self.shown):
+            key = self.row_key(self.shown[it.row()])
+            if _checked(it.checkState()):
+                self._sel.add(key)
+            else:
+                self._sel.discard(key)
+        self.update_tools_label()
+        return True
+
+    def update_tools_label(self) -> None:
+        n = len(self._sel & {self.row_key(r) for r in self.rows})
+        self.tools_btn.setText(f"도구모음 ({n}곳 체크) " if n else "도구모음 ")
+
+    def checked_rows(self, quiet: bool = False) -> list:
+        rows = [r for r in self.rows if self.row_key(r) in self._sel]
+        if not rows and not quiet:
+            QMessageBox.information(self, "신고 리스트", "먼저 목록 맨 앞 체크 칸으로 업체를 체크하세요.")
+        return rows
+
+    def check_all(self, on: bool) -> None:
+        keys = {self.row_key(r) for r in self.visible()}
+        self._sel = (self._sel | keys) if on else (self._sel - keys)
+        self._fill()
+
+    @staticmethod
+    def excluded_last(rows: list) -> list:
+        """집계에서 제외한 줄은 집계되는 줄 아래로 (순서는 그대로)."""
+        return sorted(rows, key=lambda r: bool(getattr(r, "excluded", False)))
+
+    def save_row(self, row) -> None:
+        self.ctx.db.save_filing_record(row.record)
+
+    def bulk_set(self, changes: dict, what: str) -> int:
+        """체크한 업체의 기록을 한 번에 바꾼다 (예: {'filed': True}). 바꾼 수."""
+        rows = self.checked_rows()
+        if not rows:
+            return 0
+        for r in rows:
+            for k, v in changes.items():
+                setattr(r.record, k, v)
+            self.save_row(r)
+        self.ctx.notify.emit(f"체크한 {len(rows)}곳을 {what} 처리했습니다.")
+        self.refresh()
+        return len(rows)
+
+    # ---------- 상호명: 한 번 누르면 상세, 두 번 누르면 집계 제외 ----------
+    def _name_clicked(self, r: int, col: int) -> None:
+        if col != self.name_col or not 0 <= r < len(self.shown):
+            return
+        self._pending = self.shown[r]
+        self._click_timer.start(QApplication.styleHints().mouseDoubleClickInterval())
+
+    def _name_double_clicked(self, r: int, col: int) -> None:
+        if col != self.name_col or not 0 <= r < len(self.shown):
+            return
+        self._click_timer.stop()
+        self._pending = None
+        self.toggle_exclude(self.shown[r])
+
+    def _open_pending(self) -> None:
+        row, self._pending = self._pending, None
+        if row is not None:
+            self.open_detail(row)
+
+    def toggle_exclude(self, row) -> None:
+        row.record.excluded = not row.record.excluded
+        self.save_row(row)
+        self.ctx.notify.emit(f"{row.name}: " + ("집계에서 제외했습니다." if row.record.excluded
+                                                 else "다시 집계에 넣었습니다."))
+        QTimer.singleShot(0, self.refresh)
+
+
+COLS = ["", "상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일"] + W.KINDS + [""] + [t for _k, t in W.STEPS]
+C_SEL = 0                   # 맨 앞 선택 체크 칸
+C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY = 1, 2, 3, 4, 5, 6
+C_KIND0 = 7
 C_SEP = C_KIND0 + len(W.KINDS)
 C_STEP0 = C_SEP + 1
 C_END = C_STEP0 + len(W.STEPS)        # 신고·전달·납부 다음 (메모 칸은 없앰)
@@ -669,7 +848,7 @@ def nav_row(w: QWidget) -> QHBoxLayout:
     return row
 
 
-class WithholdingPanel(TaxPanel):
+class WithholdingPanel(ListToolsMixin, TaxPanel):
     """원천세: 신고·전달·납부 현황 보드 + 거래처 목록."""
 
     def _build(self) -> None:
@@ -730,16 +909,19 @@ class WithholdingPanel(TaxPanel):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.setToolTip("신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
         self.add_btn.clicked.connect(lambda: self.add_target())
+        self._init_list_tools(head, self.step_actions())
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
         card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
-                                  "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서 바꿉니다.",
-                                  "muted"))
+                                  "상호명을 누르면 상세 · 급여일, 두 번 누르면 집계 제외(다시 두 번 누르면 포함), "
+                                  "체크 칸은 눌러서 바꿉니다.", "muted"))
         self.table = make_check_table(COLS, [C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY],
-                                      list(range(C_KIND0, C_SEP)) + list(range(C_STEP0, C_END)), [C_SEP])
+                                      list(range(C_KIND0, C_SEP)) + list(range(C_STEP0, C_END)), [C_SEP],
+                                      select_col=C_SEL)
         self.table._info_cols = [C_REP, C_BIZ, C_TYPE, C_WHT]      # 내용에 맞춘 폭
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.cellDoubleClicked.connect(self._name_double_clicked)
         card.body.addWidget(self.table, 1)
         self.empty = label("", "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -774,7 +956,7 @@ class WithholdingPanel(TaxPanel):
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
             out.append(r)
-        return out
+        return self.excluded_last(out)
 
     def _fill(self) -> None:
         rows = self.visible()
@@ -802,7 +984,8 @@ class WithholdingPanel(TaxPanel):
                 tip += "\n(직접 추가한 업체)"
             if row.target.memo:
                 tip += "\n\n" + row.target.memo
-            name.setToolTip(tip + "\n\n누르면 상세 · 급여일 · 집계 제외")
+            name.setToolTip(tip + "\n\n누르면 상세 · 급여일 / 두 번 누르면 집계 " + ("포함" if row.excluded else "제외"))
+            t.setItem(i, C_SEL, self.sel_item(row))
             t.setItem(i, C_NAME, name)
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
@@ -849,14 +1032,13 @@ class WithholdingPanel(TaxPanel):
             self.empty.setText("원천세 신고 리스트가 비어 있습니다.\n"
                                "거래처의 원천신고유형을 정하거나(신고안함 제외), 오른쪽 위 ‘추가’로 넣으세요.")
         else:
-            self.empty.setText("조건에 맞는 거래처가 없습니다.")
-        self.empty.setVisible(not rows)
-        t.setVisible(bool(rows))
+            self.empty.setText(empty_text(self.view_seg.value(), bool(self.search.text().strip())))
+        show_rows(t, self.empty, bool(rows), bool(self.rows))
+        self.update_tools_label()
 
     # ---------- 동작 ----------
     def _on_cell_clicked(self, r: int, col: int) -> None:
-        if col == C_NAME and 0 <= r < len(self.shown):
-            self.open_detail(self.shown[r])
+        self._name_clicked(r, col)           # 한 번: 상세 (두 번 누르면 집계 제외)
 
     def open_detail(self, row: W.WhtRow) -> None:
         dlg = TargetDialog(row, self.month, self)
@@ -895,6 +1077,8 @@ class WithholdingPanel(TaxPanel):
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
         if self._filling or not 0 <= it.row() < len(self.shown):
             return
+        if self.handle_sel(it):
+            return
         row = self.shown[it.row()]
         rec, col = row.record, it.column()
         if C_KIND0 <= col < C_SEP:
@@ -917,9 +1101,10 @@ class WithholdingPanel(TaxPanel):
 
 
 # ======================= 지급명세서 (월별) =======================
-PCOLS = ["상호명", "대표자"] + W.PS_KINDS + ["근로내용"]      # 근로내용 앞 구분선 · 메모 칸은 없앰
-P_NAME, P_REP = 0, 1
-P_KIND0 = 2
+PCOLS = ["", "상호명", "대표자"] + W.PS_KINDS + ["근로내용"]      # 근로내용 앞 구분선 · 메모 칸은 없앰
+P_SEL = 0
+P_NAME, P_REP = 1, 2
+P_KIND0 = 3
 P_FILED = P_KIND0 + len(W.PS_KINDS)     # '근로내용' 체크 (저장은 예전 '제출'과 같은 칸)
 
 
@@ -984,7 +1169,7 @@ class PsDetailDialog(QDialog):
             self.accept()
 
 
-class PsMonthlyPanel(TaxPanel):
+class PsMonthlyPanel(ListToolsMixin, TaxPanel):
     """지급명세서 월별: 원천세에서 근로·일용·사업·기타를 체크한 업체가 자동으로 + 직접 추가."""
 
     def _build(self) -> None:
@@ -1040,13 +1225,21 @@ class PsMonthlyPanel(TaxPanel):
         self.add_btn.setProperty("primary", True)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(lambda: self.add_target())
+        self._init_list_tools(head, [
+            ("체크한 곳 근로내용 체크", lambda: self.bulk_set({"filed": True}, "근로내용 체크")),
+            ("체크한 곳 근로내용 해제", lambda: self.bulk_set({"filed": False}, "근로내용 해제")),
+            None,
+            ("체크한 곳 집계에서 제외", lambda: self.bulk_set({"excluded": True}, "집계 제외")),
+            ("체크한 곳 다시 집계에 포함", lambda: self.bulk_set({"excluded": False}, "집계 포함"))])
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
         card.body.addWidget(label("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
-                                  "체크한 업체가 자동으로 올라옵니다. 상호명을 누르면 상세 · 집계 제외.", "muted"))
-        self.table = make_check_table(PCOLS, [P_NAME, P_REP], list(range(P_KIND0, P_FILED)) + [P_FILED], [])
+                                  "체크한 업체가 자동으로 올라옵니다. 상호명을 누르면 상세, 두 번 누르면 집계 제외.", "muted"))
+        self.table = make_check_table(PCOLS, [P_NAME, P_REP], list(range(P_KIND0, P_FILED)) + [P_FILED], [],
+                                      select_col=P_SEL)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.cellDoubleClicked.connect(self._name_double_clicked)
         card.body.addWidget(self.table, 1)
         self.empty = label("", "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1078,7 +1271,7 @@ class PsMonthlyPanel(TaxPanel):
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
             out.append(r)
-        return out
+        return self.excluded_last(out)
 
     def _fill(self) -> None:
         rows = self.visible()
@@ -1097,7 +1290,9 @@ class PsMonthlyPanel(TaxPanel):
             name.setFlags(fixed)
             name.setFont(bold)
             name.setToolTip(f"{row.name}\n대표자 {row.rep_name}\n"
-                            + ("원천세 리스트에서 자동" if row.derived else "직접 넣은 업체") + "\n\n누르면 상세 · 집계 제외")
+                            + ("원천세 리스트에서 자동" if row.derived else "직접 넣은 업체")
+                            + "\n\n누르면 상세 / 두 번 누르면 집계 " + ("포함" if row.excluded else "제외"))
+            t.setItem(i, P_SEL, self.sel_item(row))
             t.setItem(i, P_NAME, name)
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
@@ -1121,12 +1316,15 @@ class PsMonthlyPanel(TaxPanel):
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText("이 달 지급명세서(월별) 대상이 없습니다.\n원천세 리스트에서 근로 · 일용 · 사업 · 기타를 체크하거나, "
-                           "오른쪽 위 ‘추가’로 넣으세요." if not self.rows else "조건에 맞는 업체가 없습니다.")
-        self.empty.setVisible(not rows)
-        t.setVisible(bool(rows))
+                           "오른쪽 위 ‘추가’로 넣으세요." if not self.rows
+                           else empty_text(self.view_seg.value(), bool(self.search.text().strip())))
+        show_rows(t, self.empty, bool(rows), bool(self.rows))
+        self.update_tools_label()
 
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
         if self._filling or not 0 <= it.row() < len(self.shown):
+            return
+        if self.handle_sel(it):
             return
         row = self.shown[it.row()]
         col = it.column()
@@ -1148,10 +1346,16 @@ class PsMonthlyPanel(TaxPanel):
             self._fill()
 
     def _on_cell_clicked(self, r: int, col: int) -> None:
-        if col == P_NAME and 0 <= r < len(self.shown):
-            dlg = PsDetailDialog(self.shown[r], self.month, self)
-            if dlg.exec():
-                self.apply_detail(dlg)
+        self._name_clicked(r, col)           # 한 번: 상세 (두 번 누르면 집계 제외)
+
+    def open_detail(self, row: W.PsRow) -> None:
+        dlg = PsDetailDialog(row, self.month, self)
+        if dlg.exec():
+            self.apply_detail(dlg)
+
+    def save_row(self, row: W.PsRow) -> None:
+        W.ensure_ps_target(self.ctx.db, row)        # 자동으로 올라온 줄은 처음 고칠 때 대상을 만든다
+        self.ctx.db.save_filing_record(row.record)
 
     def apply_detail(self, dlg: "PsDetailDialog") -> None:
         row = dlg.row
@@ -1177,13 +1381,14 @@ class PsMonthlyPanel(TaxPanel):
 
 
 # ======================= 지급명세서 (연간) =======================
-ACOLS = ["상호명", "대표자"] + W.PS_ANNUAL_KINDS
-A_NAME, A_REP = 0, 1
-A_KIND0 = 2
+ACOLS = ["", "상호명", "대표자"] + W.PS_ANNUAL_KINDS
+A_SEL = 0
+A_NAME, A_REP = 1, 2
+A_KIND0 = 3
 A_END = A_KIND0 + len(W.PS_ANNUAL_KINDS)
 
 
-class PsAnnualPanel(TaxPanel):
+class PsAnnualPanel(ListToolsMixin, TaxPanel):
     """지급명세서 연간: 그 귀속연도 월별 리스트에 한 번이라도 신고내역이 있던 업체 · 소득별 제출 체크."""
 
     def _build(self) -> None:
@@ -1221,11 +1426,14 @@ class PsAnnualPanel(TaxPanel):
         self.search.setMaximumWidth(240)
         self.search.textChanged.connect(lambda _t: self._fill())
         head.addWidget(self.search)
+        self._init_list_tools(head, [
+            ("체크한 곳 월별 소득을 연간 제출로 체크", lambda: self.bulk_from_monthly()),
+            ("체크한 곳 연간 제출 체크 모두 해제", lambda: self.bulk_kinds(clear=True))])
         card.body.addLayout(nav_row(self.year_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  그 해 귀속 월별 지급명세서 리스트에 한 번이라도 신고내역이 있던 업체가 자동으로 올라옵니다. "
                                   "제출한 소득 칸을 눌러 체크하세요.", "muted"))
-        self.table = make_check_table(ACOLS, [A_NAME, A_REP], list(range(A_KIND0, A_END)), [])
+        self.table = make_check_table(ACOLS, [A_NAME, A_REP], list(range(A_KIND0, A_END)), [], select_col=A_SEL)
         self.table.itemChanged.connect(self._on_item_changed)
         card.body.addWidget(self.table, 1)
         self.empty = label("", "empty")
@@ -1276,6 +1484,7 @@ class PsAnnualPanel(TaxPanel):
             months = ", ".join(f"{int(m[5:7])}월" for m in row.months) or "-"
             name.setToolTip(f"{row.name}\n대표자 {row.rep_name}\n월별 신고내역: {months}"
                             + (f"\n월별 소득: {', '.join(row.monthly_kinds)}" if row.monthly_kinds else ""))
+            t.setItem(i, A_SEL, self.sel_item(row))
             t.setItem(i, A_NAME, name)
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
@@ -1292,11 +1501,13 @@ class PsAnnualPanel(TaxPanel):
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText(f"{self.cur_year()}년 귀속 월별 지급명세서에 신고내역이 있는 업체가 없습니다."
                            if not self.rows else "조건에 맞는 업체가 없습니다.")
-        self.empty.setVisible(not rows)
-        t.setVisible(bool(rows))
+        show_rows(t, self.empty, bool(rows), bool(self.rows))
+        self.update_tools_label()
 
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
         if self._filling or not 0 <= it.row() < len(self.shown):
+            return
+        if self.handle_sel(it):
             return
         col = it.column()
         if not A_KIND0 <= col < A_END:
@@ -1307,6 +1518,34 @@ class PsAnnualPanel(TaxPanel):
         row.record.kinds = kinds
         row.record.month = W.annual_key(self.cur_year())
         W.save_annual(self.ctx.db, row)
+
+    # 월별 소득 → 연간 지급명세서 소득 (일용은 연간 제출이 없음)
+    _FROM_MONTHLY = {"근로": "근로", "사업": "사업", "기타": "기타"}
+
+    def bulk_from_monthly(self) -> int:
+        rows = self.checked_rows()
+        if not rows:
+            return 0
+        for r in rows:
+            add = [self._FROM_MONTHLY[k] for k in r.monthly_kinds if k in self._FROM_MONTHLY]
+            r.record.kinds = list(dict.fromkeys(list(r.record.kinds) + add))
+            r.record.month = W.annual_key(self.cur_year())
+            W.save_annual(self.ctx.db, r)
+        self.ctx.notify.emit(f"체크한 {len(rows)}곳의 월별 소득을 연간 제출로 체크했습니다.")
+        self.refresh()
+        return len(rows)
+
+    def bulk_kinds(self, clear: bool = True) -> int:
+        rows = self.checked_rows()
+        if not rows:
+            return 0
+        for r in rows:
+            r.record.kinds = []
+            r.record.month = W.annual_key(self.cur_year())
+            W.save_annual(self.ctx.db, r)
+        self.ctx.notify.emit(f"체크한 {len(rows)}곳의 연간 제출 체크를 해제했습니다.")
+        self.refresh()
+        return len(rows)
 
 
 class PaymentStatementPanel(TaxPanel):
@@ -1349,13 +1588,15 @@ class PaymentStatementPanel(TaxPanel):
 
 
 # ======================= 부가가치세 · 법인세 · 종합소득세 (공통 신고 리스트) =======================
-GCOLS = ["상호명", "대표자", "납부 금액", "기납부 금액", ""] + [t for _k, t in W.STEPS]
-G_NAME, G_REP, G_PAY, G_PRE, G_SEP = 0, 1, 2, 3, 4
-G_STEP0 = 5
+GCOLS = ["", "상호명", "대표자", "납부 금액", "기납부 금액", ""] + [t for _k, t in W.STEPS]
+G_SEL = 0
+G_NAME, G_REP, G_PAY, G_PRE, G_SEP = 1, 2, 3, 4, 5
+G_STEP0 = 6
+NO_PREPAID = {("법인세", "MID"), ("종합소득세", "MID")}     # 중간예납 리스트에는 기납부 금액 칸 없음
 G_END = G_STEP0 + len(W.STEPS)        # 메모 칸은 없앰
 
 
-class TaxListPanel(TaxPanel):
+class TaxListPanel(ListToolsMixin, TaxPanel):
     """부가가치세 · 법인세 · 종합소득세 신고 리스트: 신고 구분(부가세 1기 예정~2기 확정 / 중간예납 · 정기신고) ·
     납부 금액 · 기납부 금액(직전 예정고지 · 중간예납에서 불러오기) · 신고/전달/납부 체크."""
 
@@ -1445,6 +1686,7 @@ class TaxListPanel(TaxPanel):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.setToolTip(f"{self.tax} 신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
         self.add_btn.clicked.connect(lambda: self.add_target())
+        self._init_list_tools(head, self.step_actions())
         head.addWidget(self.add_btn)
         card.body.addLayout(nav_row(self.period_bar))
         card.body.addLayout(head)
@@ -1452,11 +1694,13 @@ class TaxListPanel(TaxPanel):
                 "법인세": "구분이 법인(공익법인 포함)인 거래처",
                 "종합소득세": "구분이 개인인 거래처"}.get(self.tax, "거래처")
         card.body.addWidget(label(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
-                                  "상호명을 누르면 상세 · 집계 제외, 금액은 더블클릭해 적고, 체크 칸은 눌러서 바꿉니다.", "muted"))
+                                  "상호명을 누르면 상세, 두 번 누르면 집계 제외. 금액은 더블클릭해 적고, "
+                                  "체크 칸은 눌러서 바꿉니다.", "muted"))
         self.table = make_check_table(GCOLS, [G_NAME, G_REP], list(range(G_STEP0, G_END)), [G_SEP],
-                                      amount_cols=[G_PAY, G_PRE])
+                                      amount_cols=[G_PAY, G_PRE], select_col=G_SEL)
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
+        self.table.cellDoubleClicked.connect(self._name_double_clicked)
         card.body.addWidget(self.table, 1)
         self.empty = label("", "empty")
         self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1497,6 +1741,8 @@ class TaxListPanel(TaxPanel):
         if src is not None:
             self.prepaid_btn.setToolTip(f"{y}년 {W.period_label(self.tax, src)}의 납부 금액을 기납부 금액으로 가져옵니다 "
                                         "(기납부 금액이 비어 있는 줄만)")
+        self.no_prepaid = (self.tax, code) in NO_PREPAID
+        self.table.setColumnHidden(G_PRE, self.no_prepaid)
         self.rows = W.rows_for_month(self.ctx.db, self.period_key(), self.tax)
         self.title.setText(f"{self.period_text()} {self.tax}")
         self._update_stats()
@@ -1518,7 +1764,10 @@ class TaxListPanel(TaxPanel):
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
         pay, pre = W.amount_totals(self.rows)
-        self.sum_lb.setText(f"납부 {pay:,}원 · 기납부 {pre:,}원" if pay or pre else "")
+        if getattr(self, "no_prepaid", False):
+            self.sum_lb.setText(f"납부 {pay:,}원" if pay else "")
+        else:
+            self.sum_lb.setText(f"납부 {pay:,}원 · 기납부 {pre:,}원" if pay or pre else "")
 
     def visible(self) -> list[W.WhtRow]:
         mode = self.view_seg.value()
@@ -1530,7 +1779,7 @@ class TaxListPanel(TaxPanel):
             if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
             out.append(r)
-        return out
+        return self.excluded_last(out)
 
     def _fill(self) -> None:
         rows = self.visible()
@@ -1551,7 +1800,8 @@ class TaxListPanel(TaxPanel):
             tip = f"{row.name}\n대표자 {row.rep_name}" + ("" if row.client else "\n(직접 추가한 업체)")
             if row.target.memo:
                 tip += "\n\n" + row.target.memo
-            name.setToolTip(tip + "\n\n누르면 상세 · 집계 제외")
+            name.setToolTip(tip + "\n\n누르면 상세 / 두 번 누르면 집계 " + ("포함" if row.excluded else "제외"))
+            t.setItem(i, G_SEL, self.sel_item(row))
             t.setItem(i, G_NAME, name)
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
@@ -1578,12 +1828,15 @@ class TaxListPanel(TaxPanel):
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText(f"{self.tax} 신고 리스트가 비어 있습니다.\n거래처 정보에 맞는 거래처가 없습니다. "
-                           "오른쪽 위 ‘추가’로 넣을 수 있습니다." if not self.rows else "조건에 맞는 업체가 없습니다.")
-        self.empty.setVisible(not rows)
-        t.setVisible(bool(rows))
+                           "오른쪽 위 ‘추가’로 넣을 수 있습니다." if not self.rows
+                           else empty_text(self.view_seg.value(), bool(self.search.text().strip())))
+        show_rows(t, self.empty, bool(rows), bool(self.rows))
+        self.update_tools_label()
 
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
         if self._filling or not 0 <= it.row() < len(self.shown):
+            return
+        if self.handle_sel(it):
             return
         row = self.shown[it.row()]
         col = it.column()
@@ -1606,11 +1859,12 @@ class TaxListPanel(TaxPanel):
             self._fill()
 
     def _on_cell_clicked(self, r: int, col: int) -> None:
-        if col == G_NAME and 0 <= r < len(self.shown):
-            dlg = TargetDialog(self.shown[r], self.month, self, show_payday=False, tax=self.tax,
-                               period_text=self.period_text())
-            if dlg.exec():
-                self.apply_detail(dlg)
+        self._name_clicked(r, col)           # 한 번: 상세 (두 번 누르면 집계 제외)
+
+    def open_detail(self, row: W.WhtRow) -> None:
+        dlg = TargetDialog(row, self.month, self, show_payday=False, tax=self.tax, period_text=self.period_text())
+        if dlg.exec():
+            self.apply_detail(dlg)
 
     def apply_detail(self, dlg: "TargetDialog") -> None:
         row = dlg.row

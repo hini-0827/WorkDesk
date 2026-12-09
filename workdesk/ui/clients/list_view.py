@@ -12,10 +12,14 @@ from ...core.models import Client
 from ...core.query import ClientFilter
 from ...core.validators import format_biz_no, format_fee
 from .. import theme
-from ..widgets import Card, label
+from ..widgets import Card, CenterCheckDelegate, label
 
-COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천신고유형"]
-FEE_COL = 6
+COLUMNS = ["", "거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천신고유형"]
+CHECK_COL = 0           # 맨 앞 체크 상자 (체크한 거래처 삭제)
+CODE_COL = 1
+NAME_COL = 2
+FEE_COL = 7
+CHECK_W = 44
 
 
 class _NumberItem(QTableWidgetItem):
@@ -29,6 +33,7 @@ class _NumberItem(QTableWidgetItem):
 
 class ClientTable(Card):
     client_activated = Signal(int)
+    checked_changed = Signal(int)          # 체크한 거래처 수
 
     def __init__(self, parent=None):
         super().__init__(parent, margins=(8, 16, 8, 8), spacing=8)
@@ -61,10 +66,17 @@ class ClientTable(Card):
         # 나머지 열은 내용 폭에 맞추고, 상호명은 '가장 긴 상호명 폭'과 '남는 폭' 중 큰 쪽으로
         # (창이 좁아도 상호명은 잘리지 않고, 넘치면 표를 옆으로 밀어 봄)
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        hh.setSectionResizeMode(NAME_COL, QHeaderView.ResizeMode.Fixed)
         hh.setMinimumSectionSize(48)
         self._name_need = 160
         self.table.viewport().installEventFilter(self)
+        hh.setSectionResizeMode(CHECK_COL, QHeaderView.ResizeMode.Fixed)
+        self.table.setColumnWidth(CHECK_COL, CHECK_W)
+        self._check_delegate = CenterCheckDelegate(self.table)        # 다른 표와 같은 둥근 체크 상자
+        self.table.setItemDelegateForColumn(CHECK_COL, self._check_delegate)
+        self.checked: set[int] = set()
+        self._filling = False
+        self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._clicked)
         self.body.addWidget(self.table, 1)
 
@@ -75,9 +87,9 @@ class ClientTable(Card):
 
     def _fit_name_column(self) -> None:
         t = self.table
-        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if c != 1)
+        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if c != NAME_COL)
         avail = t.viewport().width() - others
-        t.setColumnWidth(1, max(self._name_need, avail))
+        t.setColumnWidth(NAME_COL, max(self._name_need, avail))
 
     def changeEvent(self, e):
         """화면 설정에서 글꼴·크기를 바꾸면 목록을 새 글꼴로 다시 그린다."""
@@ -91,34 +103,46 @@ class ClientTable(Card):
         self.table.setFont(base)
         bold = theme.sized(base, 0, bold=True)
         self.table.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
-        self.table.horizontalHeader().setFont(theme.sized(base, 0))
+        self.table.horizontalHeader().setFont(bold)        # 표 제목도 화면 설정 글꼴 (신고 관리 표와 같게)
         self.table.setSortingEnabled(False)
+        self._filling = True
         self.table.setRowCount(len(clients))
+        ids = {c.id for c in clients}
+        self.checked &= ids            # 보이는 거래처만 체크 유지 (검색·필터로 가려진 거래처는 지우지 않게)
         for r, c in enumerate(clients):
+            ck = QTableWidgetItem("")
+            ck.setFlags(Qt.ItemFlag.ItemIsEnabled | Qt.ItemFlag.ItemIsUserCheckable)
+            ck.setCheckState(Qt.CheckState.Checked if c.id in self.checked else Qt.CheckState.Unchecked)
+            ck.setData(Qt.ItemDataRole.UserRole, c.id)
+            ck.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            ck.setToolTip("체크해서 여러 거래처를 한 번에 삭제")
+            self.table.setItem(r, CHECK_COL, ck)
             vals = [c.code, c.name, c.rep_name, format_biz_no(c.biz_no), c.client_type, c.status,
                     format_fee(c.bookkeeping_fee), c.vat_type, c.wht_type]
-            for col, v in enumerate(vals):
+            for col, v in enumerate(vals, start=CODE_COL):
                 if col == FEE_COL:
                     it = _NumberItem(v)
                     it.setData(Qt.ItemDataRole.UserRole, c.bookkeeping_fee)
                 else:
                     it = QTableWidgetItem(v)
                 it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-                if col == 0:
+                if col == CODE_COL:
                     it.setData(Qt.ItemDataRole.UserRole, c.id)
-                it.setFont(bold if col == 1 else base)
-                if col == 1:
+                it.setFont(bold if col == NAME_COL else base)
+                if col == NAME_COL:
                     it.setToolTip(v)
                 if c.status == "폐업":
                     it.setForeground(QColor(theme.TEXT_MUTED))
                 self.table.setItem(r, col, it)
+        self._filling = False
         self.table.setSortingEnabled(True)
         # 가장 긴 상호명(굵은 글씨) 폭 + 여백, 너무 길면 420px 에서 멈춤 (그 이상은 마우스를 올리면 전체 이름)
         bfm = QFontMetrics(bold)
         longest = max((bfm.horizontalAdvance(c.name) for c in clients), default=0)
-        head_w = QFontMetrics(self.table.horizontalHeader().font()).horizontalAdvance(COLUMNS[1])
+        head_w = QFontMetrics(self.table.horizontalHeader().font()).horizontalAdvance(COLUMNS[NAME_COL])
         self._name_need = min(max(longest, head_w) + 36, 420)
         self.table.resizeColumnsToContents()
+        self.table.setColumnWidth(CHECK_COL, CHECK_W)
         self._fit_name_column()
         self.count.setText(f"{len(clients)}건" if len(clients) == total else f"{len(clients)}건 / 전체 {total}건")
         if total == 0:
@@ -128,11 +152,34 @@ class ClientTable(Card):
             self.empty.setText("검색·필터 조건에 맞는 거래처가 없습니다.")
         self.empty.setVisible(not clients)
         self.table.setVisible(bool(clients))
+        self.checked_changed.emit(len(self.checked))
 
-    def _clicked(self, row: int, _col: int) -> None:
-        it = self.table.item(row, 0)
+    def _clicked(self, row: int, col: int) -> None:
+        if col == CHECK_COL:                 # 체크 상자 칸은 상세를 열지 않음
+            return
+        it = self.table.item(row, CODE_COL)
         if it is not None:
             self.client_activated.emit(int(it.data(Qt.ItemDataRole.UserRole)))
+
+    def _on_item_changed(self, it: QTableWidgetItem) -> None:
+        if self._filling or it.column() != CHECK_COL:
+            return
+        cid = it.data(Qt.ItemDataRole.UserRole)
+        if cid is None:
+            return
+        if it.checkState() == Qt.CheckState.Checked:
+            self.checked.add(int(cid))
+        else:
+            self.checked.discard(int(cid))
+        self.checked_changed.emit(len(self.checked))
+
+    def set_all_checked(self, on: bool) -> None:
+        """지금 목록에 보이는 거래처를 모두 체크 / 해제."""
+        ids = {int(self.table.item(r, CHECK_COL).data(Qt.ItemDataRole.UserRole))
+               for r in range(self.table.rowCount()) if self.table.item(r, CHECK_COL) is not None}
+        self.checked = (self.checked | ids) if on else (self.checked - ids)
+        if hasattr(self, "_clients"):
+            self.set_clients(self._clients, self._total)
 
 
 class FilterPopup(QFrame):

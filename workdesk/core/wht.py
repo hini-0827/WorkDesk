@@ -12,13 +12,31 @@ KINDS = ["근로", "일용", "사업", "퇴직", "기타", "이자배당"]
 STEPS = [("filed", "신고"), ("delivered", "전달"), ("paid", "납부")]
 # 거래처 정보의 소득 종류 → 원천세 화면의 체크 항목 (처음 보일 때 미리 체크)
 _FROM_CLIENT = {"근로(상용)": "근로", "일용": "일용", "사업": "사업", "기타": "기타", "이자배당": "이자배당"}
-PAYDAY_CHOICES = [""] + [f"{d}" for d in range(1, 32)] + ["말일"]
+PAYDAY_DAYS = [f"{d}" for d in range(1, 32)] + ["말일"]
+NEXT_MONTH = "익"           # 급여일 앞에 붙으면 익월 (예: '익10' = 익월 10일, '익말일' = 익월 말일)
+PAYDAY_CHOICES = [""] + PAYDAY_DAYS + [NEXT_MONTH + d for d in PAYDAY_DAYS]
+
+
+def split_payday(v: str) -> tuple[bool, str]:
+    """급여일 → (익월인지, 날: '1'~'31' · '말일' · '')."""
+    v = (v or "").strip()
+    if v.startswith(NEXT_MONTH):
+        return True, v[len(NEXT_MONTH):]
+    return False, v
+
+
+def join_payday(next_month: bool, day: str) -> str:
+    if not day:
+        return ""
+    return (NEXT_MONTH if next_month else "") + day
 
 
 def payday_text(v: str) -> str:
-    if not v:
+    nxt, day = split_payday(v)
+    if not day:
         return ""
-    return "말일" if v == "말일" else f"{v}일"
+    text = "말일" if day == "말일" else f"{day}일"
+    return f"익월 {text}" if nxt else text
 
 
 def default_kinds(c: Client) -> list[str]:

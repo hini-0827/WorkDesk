@@ -235,6 +235,34 @@ class UiSmokeTest(unittest.TestCase):
         tasks.cal.date_selected.emit(tasks.cal.selected)
         self.assertEqual(tasks.todo_title.text().split()[0], f"{(s0 + timedelta(days=2)).month}월")
         tasks._go_today()
+        # 할 일 탭: 날짜 조절은 할 일 칸 제목 자리, 할 일 추가(+) 단추는 그 오른쪽 그대로
+        self.assertIs(tasks.day_lb.parentWidget(), tasks.todo_add_btn.parentWidget())
+        self.assertTrue(tasks.todo_title.isHidden())
+        head = tasks.todo_head
+        self.assertLess(head.indexOf(tasks.day_lb), head.indexOf(tasks.todo_add_btn))
+        # 일정 관리 · 할 일 탭: 목록 맨 아래 빈 줄(빈 체크박스)을 누르면 그 자리에서 새 할 일 입력
+        from workdesk.ui.home.page import BlankTaskRow
+
+        def todo_widgets(page):
+            lay = page.todo_list
+            return [lay.itemAt(i).widget() for i in range(lay.count()) if lay.itemAt(i).widget() is not None]
+        blank = next(w for w in todo_widgets(tasks) if isinstance(w, BlankTaskRow))
+        blank.clicked.emit()
+        inp = next(w for w in todo_widgets(tasks) if isinstance(w, InlineTaskInput))
+        self.assertIs(todo_widgets(tasks)[-1], inp)                         # 맨 아래 자리
+        inp.edit.setText("빈칸에서 추가")
+        inp._commit_enter()
+        self.app.processEvents()
+        added_blank = next(t for t in db.list_tasks() if t.title == "빈칸에서 추가")
+        self.assertEqual(added_blank.due_date, tasks.cal.selected.isoformat())
+        self.assertEqual(tasks._adding, "bottom")                           # Enter 면 다음 할 일을 이어서
+        tasks._cancel_inline_add()
+        self.assertFalse(tasks._adding)
+        tasks._on_blank_clicked()                                           # 빈 곳을 눌러도 같음
+        self.assertEqual(tasks._adding, "bottom")
+        tasks._cancel_inline_add()
+        self.assertTrue(any(isinstance(w, BlankTaskRow) for w in todo_widgets(schedule)))
+        self.assertFalse(any(isinstance(w, BlankTaskRow) for w in todo_widgets(home)))    # HOME 은 그대로
         # 일정관리: 창을 줄여도 모두/일정/할 일 글자가 잘리지 않게 (범례 → 추가 버튼 글자 순으로 숨김)
         from PySide6.QtGui import QFont as _F, QFontMetrics as _FM
         row2 = schedule.cal_row2
@@ -390,6 +418,27 @@ class UiSmokeTest(unittest.TestCase):
         clients.search.setText("")
         clients.apply_view()
         clients.show_list()
+        # 거래처 목록 맨 앞 체크 상자 + 거래처 추가 옆 삭제
+        from workdesk.ui.clients import list_view as LV
+        from workdesk.core.models import Client as _DC
+        did = db.add_client(_DC(code="D900", biz_no=biz("613456789"), name="삭제상사", client_type="개인",
+                                rep_name="삭", vat_type="일반", status="기장"))
+        clients.reload()
+        ct = clients.table.table
+        self.assertEqual(ct.horizontalHeaderItem(LV.CHECK_COL).text(), "")
+        self.assertTrue(ct.horizontalHeader().font().bold())                      # 표 제목에도 설정 글꼴
+        self.assertEqual(ct.horizontalHeader().font().family(), self.app.font().family())
+        di = next(r for r in range(ct.rowCount())
+                  if ct.item(r, LV.CHECK_COL).data(Qt.ItemDataRole.UserRole) == did)
+        ct.item(di, LV.CHECK_COL).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(clients.table.checked, {did})
+        self.assertIn("(1)", clients.del_btn.text())
+        clients.table._clicked(di, LV.CHECK_COL)                                  # 체크 칸은 상세를 열지 않음
+        self.assertIs(clients.stack.currentWidget(), clients.table)
+        self.assertEqual(clients.delete_checked(confirm=False), 1)
+        self.assertIsNone(db.get_client(did))
+        self.assertEqual(clients.del_btn.text().strip(), "삭제")
+        self.assertEqual(clients.table.checked, set())
 
         # 미수관리: 기장료 = 총 청구액, 조정료·입금 표에서 바로 입력, 계산서 드롭다운, 연간 미수
         from workdesk.ui.receivables import page as RP
@@ -463,6 +512,30 @@ class UiSmokeTest(unittest.TestCase):
         recv._check_all(False)
         self.assertEqual(recv._checked, set())
         self.assertEqual(recv.tools_btn.text().strip(), "도구모음")
+        # 표 제목(머리글)도 화면 설정 글꼴
+        self.assertEqual(recv.table.horizontalHeader().font().family(), self.app.font().family())
+        self.assertTrue(recv.table.horizontalHeader().font().bold())
+        # 다음 달: 조정료는 같은 해면 이어서 보이고, 체크해서 일괄 청구 · 일괄 청구 해제
+        cur_month = recv.month
+        nxt = RP.R.shift_month(cur_month, 1)
+        recv._set_month(nxt)
+        nrow = next(r for r in recv.rows if r.client.id == saved.id)
+        self.assertFalse(nrow.saved)
+        if nxt[:4] == cur_month[:4]:
+            self.assertTrue(nrow.adjust_carried)
+            self.assertEqual(recv.table.item(row_index(), RP.C_ADJ).text(), "300,000")
+            self.assertEqual(recv.table.item(row_index(), RP.C_ADJ_PAID).text(), "50,000")
+        else:
+            self.assertFalse(nrow.adjust_carried)                                  # 해가 바뀌면 이어지지 않음
+        self.assertEqual(nrow.record.adjust_amount, 0)                             # 이 달 청구에는 넣지 않음
+        recv.table.item(row_index(), RP.C_CHECK).setCheckState(Qt.CheckState.Checked)
+        self.assertTrue(recv._tool_actions["체크한 거래처 일괄 청구"].isVisible())
+        self.assertEqual(recv._bulk_bill(confirm=False), 1)
+        self.assertTrue(next(r for r in recv.rows if r.client.id == saved.id).saved)
+        self.assertEqual(recv._bulk_unbill(confirm=False), 1)
+        self.assertFalse(next(r for r in recv.rows if r.client.id == saved.id).saved)
+        self.assertNotIn(saved.id, {r.client_id for r in db.list_receivables(month=nxt)})
+        recv._set_month(cur_month)
         self.assertEqual(RP.parse_date_input("2026-12-08", 2026), ("2026-12-08", None))
         self.assertEqual(RP.parse_date_input("1208", 2026), ("2026-12-08", None))
         self.assertIsNotNone(RP.parse_date_input("13.40", 2026)[1])
@@ -748,8 +821,8 @@ class UiSmokeTest(unittest.TestCase):
         wp = filing_page.panels["원천세"]
         self.assertIs(filing_page.stack.currentWidget(), wp)
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
-                         ["상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
-                          "납부"])                                                  # 메모 칸 없음
+                         ["", "상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
+                          "납부"])                                                  # 맨 앞 체크 칸, 메모 칸 없음
         # 원천신고유형이 신고안함이 아닌 거래처는 자동으로 리스트에 (거래처 화면의 '신고 대상'은 없어짐)
         from workdesk.core.models import Client as _WC
         self.assertFalse(hasattr(clients.form, "filing_taxes"))
@@ -769,6 +842,18 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         r = ridx()
         self.assertEqual(wp.table.item(r, FP.C_PAY).text(), "25일")
+        pdlg = FP.TargetDialog(wp.shown[r], wp.month, wp)                          # 급여일: 당월 / 익월
+        self.assertEqual((pdlg.pay_next.currentText(), pdlg.pay.currentData()), ("당월", "25"))
+        pdlg.pay_next.setCurrentIndex(1)
+        pdlg._save()
+        self.assertEqual(wp.shown[r].target.pay_day, "익25")
+        wp.set_payday(wp.shown[r], "익25")
+        self.app.processEvents()
+        r = ridx()
+        self.assertEqual(wp.table.item(r, FP.C_PAY).text(), "익월 25일")
+        wp.set_payday(wp.shown[r], "25")
+        self.app.processEvents()
+        r = ridx()
         tid = wp.shown[r].target.id
         wp.table.item(r, FP.C_STEP0).setCheckState(Qt.CheckState.Checked)          # 신고
         wp.table.item(r, FP.C_KIND0 + 3).setCheckState(Qt.CheckState.Checked)      # 퇴직
@@ -833,7 +918,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(pp.title.text(), "2월 지급분")                             # 지급분만
         self.assertEqual(pp.t_total.title.text(), "신고 대상")
         self.assertEqual([pp.table.horizontalHeaderItem(c).text() for c in range(pp.table.columnCount())],
-                         ["상호명", "대표자", "근로", "일용", "사업", "기타", "근로내용"])   # 구분선 · 메모 없음
+                         ["", "상호명", "대표자", "근로", "일용", "사업", "기타", "근로내용"])   # 구분선 · 메모 없음
         prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
         self.assertTrue(pp.shown[prow].derived)
         self.assertEqual(pp.table.item(prow, FP.P_KIND0).checkState(), Qt.CheckState.Checked)   # 근로
@@ -849,7 +934,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIs(ps_panel.inner.currentWidget(), ap)
         ap.set_year(2027)
         self.assertEqual([ap.table.horizontalHeaderItem(c).text() for c in range(ap.table.columnCount())],
-                         ["상호명", "대표자", "근로", "의료비", "사업", "기타", "퇴직", "이자배당"])
+                         ["", "상호명", "대표자", "근로", "의료비", "사업", "기타", "퇴직", "이자배당"])
         ai = next((i for i, row in enumerate(ap.shown) if row.client and row.client.id == wid), None)
         if ai is not None:                         # 오늘 날짜가 2027-03 이전이면 아직 세지 않음
             ap.table.item(ai, FP.A_KIND0 + 1).setCheckState(Qt.CheckState.Checked)     # 의료비
@@ -913,6 +998,48 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(filing_page.cards["부가가치세"].property("selected"))
         self.assertEqual(FP.due_text(date(2027, 1, 11)), "01/11 (월)")
         self.assertEqual(WH.payday_text("말일"), "말일")
+        filing_page.select_tax("원천세")
+        # 모든 신고 리스트: 맨 앞 체크 칸 + 도구모음 일괄 처리, 상호명 두 번 누르면 집계 제외(제외 줄은 아래로)
+        r = ridx()
+        wp.table.item(r, FP.C_SEL).setCheckState(Qt.CheckState.Checked)
+        self.assertIn("1곳 체크", wp.tools_btn.text())
+        self.assertEqual(wp.bulk_set({"paid": True}, "납부 완료"), 1)
+        self.assertTrue(db.filing_records(wp.month)[tid].paid)
+        self.assertEqual(wp.table.item(ridx(), FP.C_SEL).checkState(), Qt.CheckState.Checked)   # 체크 유지
+        wp._name_double_clicked(ridx(), FP.C_NAME)
+        self.app.processEvents()
+        self.assertTrue(db.filing_records(wp.month)[tid].excluded)
+        self.assertTrue(wp.shown[-1].excluded)
+        self.assertFalse(any(row.excluded for row in wp.shown[:-1]))
+        wp._name_double_clicked(ridx(), FP.C_NAME)                                 # 다시 두 번 → 포함
+        self.app.processEvents()
+        self.assertFalse(db.filing_records(wp.month)[tid].excluded)
+        wp.check_all(False)
+        self.assertEqual(wp.tools_btn.text().strip(), "도구모음")
+        # '완료' 보기: 완료한 업체가 없어도 표 제목 줄은 그대로 (사라지지 않음)
+        wp.view_seg.set_value("완료")
+        wp._fill()
+        self.assertFalse(wp.table.isHidden())
+        if not wp.shown:
+            self.assertFalse(wp.empty.isHidden())
+        wp.view_seg.set_value("전체")
+        wp._fill()
+        for tax in ("지급명세서", "부가가치세", "법인세", "종합소득세"):
+            filing_page.select_tax(tax)
+            panel = filing_page.panels[tax]
+            panel = getattr(panel, "monthly", panel)
+            self.assertEqual(panel.table.horizontalHeaderItem(0).text(), "")
+            self.assertTrue(hasattr(panel, "tools_btn"))
+        # 법인세 · 종합소득세 중간예납 리스트에는 기납부 금액 칸 없음
+        for tax in ("법인세", "종합소득세"):
+            filing_page.select_tax(tax)
+            cp = filing_page.panels[tax]
+            cp.set_period(2027, "MID")
+            self.assertTrue(cp.table.isColumnHidden(FP.G_PRE))
+            cp.set_period(2027, "REG")
+            self.assertFalse(cp.table.isColumnHidden(FP.G_PRE))
+        filing_page.select_tax("부가가치세")
+        self.assertFalse(filing_page.panels["부가가치세"].table.isColumnHidden(FP.G_PRE))
         filing_page.select_tax("원천세")
 
         # 전체 검색 (탭 바 맨 위): 모든 탭에서 찾고, 누르면 그 탭으로
@@ -1036,19 +1163,21 @@ class UiSmokeTest(unittest.TestCase):
         clients.apply_view()
         self.app.processEvents()
         if clients.table.table.rowCount():
-            it = clients.table.table.item(0, 1)
+            it = clients.table.table.item(0, LV.NAME_COL)
             self.assertEqual(it.font().family(), self.app.font().family())
             self.assertEqual(it.font().pixelSize(), self.app.font().pixelSize())
             self.assertTrue(it.font().bold())
-            self.assertEqual(clients.table.table.horizontalHeaderItem(8).text(), "원천신고유형")
+            self.assertEqual(clients.table.table.horizontalHeaderItem(9).text(), "원천신고유형")
+            self.assertEqual(clients.table.table.horizontalHeader().font().family(), self.app.font().family())
             # 상호명 칸은 가장 긴 상호명(굵게)보다 넓게 → 잘리지 않음, 창이 넓으면 남는 폭까지
             from PySide6.QtGui import QFontMetrics as _QFM
             t = clients.table.table
-            longest = max(_QFM(t.item(r, 1).font()).horizontalAdvance(t.item(r, 1).text()) for r in range(t.rowCount()))
-            self.assertGreaterEqual(t.columnWidth(1), min(longest + 20, 420))
+            nc = LV.NAME_COL
+            longest = max(_QFM(t.item(r, nc).font()).horizontalAdvance(t.item(r, nc).text()) for r in range(t.rowCount()))
+            self.assertGreaterEqual(t.columnWidth(nc), min(longest + 20, 420))
             clients.table.resize(700, 500)
             self.app.processEvents()
-            self.assertGreaterEqual(t.columnWidth(1), min(longest + 20, 420))
+            self.assertGreaterEqual(t.columnWidth(nc), min(longest + 20, 420))
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부

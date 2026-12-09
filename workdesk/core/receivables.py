@@ -3,6 +3,8 @@
 - 대상: 상태가 '기장'이고 기장료가 있는 거래처 (+ 그 달 청구 기록이 있거나 지난 미수가 남은 거래처)
 - 거래처의 기장료가 곧 그 달 총 청구액이다 (부가세를 따로 더하지 않음).
 - 조정료는 거래처·월별로 직접 입력하며, 기장료와 따로 세금계산서 발급 여부를 기록한다.
+  한 해 중 어느 달에 조정료를 입력하면 그 해 12월까지 뒤의 달에도 그 조정료(세금계산서·입금일·입금액 포함)를
+  이어서 보여준다 (adjust_from). 금액은 입력한 달에만 청구·미수로 세므로 두 번 세지 않는다.
 - 청구 기록이 만들어지면 그때의 금액이 저장되어, 나중에 기장료를 바꿔도 지난 달 금액은 바뀌지 않는다.
 - 화면은 거래처의 현재 상태로 나눈다: 기장 / 신고대리 / 폐업·이관 (GROUPS).
 - 신고대리 페이지는 직접 추가한 '미수 내역'(AgencyFee)을 보여준다. 상태가 신고대리인 거래처에 예전 방식
@@ -73,10 +75,23 @@ class Row:
     record: Receivable
     saved: bool                 # 청구 기록이 저장되어 있는지 (False 면 '청구 전', 현재 기장료로 표시)
     prior_unpaid: int = 0       # 지난 달까지 미수
+    adjust_from: Optional[Receivable] = None    # 같은 해 앞선 달에 입력한 조정료 기록 (이 달 조정료가 없을 때)
 
     @property
     def cumulative_unpaid(self) -> int:
         return self.prior_unpaid + self.record.unpaid
+
+    @property
+    def adj_record(self) -> Receivable:
+        """조정료 칸에 보여줄 기록: 이 달에 조정료가 있으면 이 달, 없으면 같은 해 앞선 달에 입력한 기록."""
+        if self.record.adjust_amount or self.adjust_from is None:
+            return self.record
+        return self.adjust_from
+
+    @property
+    def adjust_carried(self) -> bool:
+        """조정료 칸이 앞선 달에 입력한 조정료를 이어서 보여주는지."""
+        return self.adj_record is not self.record
 
 
 @dataclass
@@ -96,8 +111,14 @@ def build_month(db, month: str, group: Optional[str] = None) -> list[Row]:
     clients = {c.id: c for c in db.list_clients() if _in(c, statuses)}
     this_month = {r.client_id: r for r in db.list_receivables(month=month)}
     prior: dict[int, int] = {}
+    carried: dict[int, Receivable] = {}        # 같은 해 앞선 달 중 조정료를 입력한 가장 최근 기록
+    year_prefix = month[:5]
     for r in db.list_receivables(until_month=shift_month(month, -1)):
         prior[r.client_id] = prior.get(r.client_id, 0) + r.unpaid
+        if r.adjust_amount and r.month.startswith(year_prefix) and r.month < month:
+            old = carried.get(r.client_id)
+            if old is None or r.month > old.month:
+                carried[r.client_id] = r
     rows: list[Row] = []
     for cid, c in clients.items():
         rec = this_month.get(cid)
@@ -107,6 +128,8 @@ def build_month(db, month: str, group: Optional[str] = None) -> list[Row]:
             rows.append(Row(c, new_record(c, month), False, prior.get(cid, 0)))
         elif prior.get(cid, 0) > 0 or list_all:     # 지난 미수가 남은 거래처 (신고대리는 모두)
             rows.append(Row(c, Receivable(client_id=cid, month=month), False, prior.get(cid, 0)))
+    for row in rows:
+        row.adjust_from = carried.get(row.client.id)
     rows.sort(key=lambda r: ("".join(r.client.name.split()).casefold(), r.client.code))
     return rows
 
@@ -131,6 +154,27 @@ def create_month(db, month: str, group: Optional[str] = None) -> int:
     for row in build_month(db, month, group):
         if not row.saved and row.record.total:
             db.save_receivable(row.record)
+            n += 1
+    return n
+
+
+def bill_rows(db, rows: list[Row]) -> int:
+    """체크한 줄 중 이 달 청구 기록이 없는 곳의 청구를 만든다 (현재 기장료로). 만든 건수."""
+    n = 0
+    for row in rows:
+        if not row.saved and row.record.total:
+            db.save_receivable(row.record)
+            row.saved = True
+            n += 1
+    return n
+
+
+def unbill_rows(db, rows: list[Row]) -> int:
+    """체크한 줄 중 이 달 청구 기록이 있는 곳의 청구를 지운다 (조정료·세금계산서·입금 내용 포함). 지운 건수."""
+    n = 0
+    for row in rows:
+        if row.saved:
+            db.delete_receivable(row.client.id, row.record.month)
             n += 1
     return n
 

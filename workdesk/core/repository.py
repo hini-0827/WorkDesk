@@ -408,6 +408,15 @@ class Database:
         except sqlite3.IntegrityError as e:
             raise self._translate_integrity(e) from e
 
+    def delete_clients(self, client_ids: Iterable[int]) -> int:
+        """거래처를 지운다. 그 거래처의 미수·메모·신고 기록도 함께 지워지고, 일정·할 일은 거래처 연결만 풀린다."""
+        ids = [int(i) for i in client_ids]
+        if not ids:
+            return 0
+        with self.conn:
+            cur = self.conn.executemany("DELETE FROM clients WHERE id=?", [(i,) for i in ids])
+        return cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else len(ids)
+
     def add_clients_bulk(self, items: Iterable[tuple[int, Client]]) -> tuple[int, list[tuple[int, str]]]:
         """[(엑셀행번호, Client)] 를 한 건씩 등록. (성공건수, [(행번호, 실패사유)])"""
         ok = 0

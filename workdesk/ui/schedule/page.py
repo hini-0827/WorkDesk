@@ -11,6 +11,8 @@ from ..widgets import AppContext, BasePage, label
 
 
 class SchedulePage(HomePage):
+    blank_add = True           # 할 일 목록 맨 아래 빈 줄 · 빈 곳을 누르면 새 할 일
+
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
         self.scope = "date"

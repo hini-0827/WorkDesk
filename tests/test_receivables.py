@@ -41,6 +41,56 @@ class ReceivableTests(unittest.TestCase):
         s = R.summarize(rows)
         self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (370000, 0, 370000, 2, 2))
 
+    def test_adjust_carried_through_year(self):
+        """한 해 중 입력한 조정료는 12월까지 뒤의 달에도 보이고(입금일·입금액 포함), 청구·미수는 입력한 달에만."""
+        from workdesk.core.models import Receivable as _Rv
+        rec = _Rv(client_id=self.a, month="2026-01", supply=150000, adjust_amount=300000,
+                  adjust_paid_amount=100000, adjust_paid_date="2026-01-20")
+        self.db.save_receivable(rec)
+        for m in ("2026-02", "2026-07", "2026-12"):
+            row = R.find_row(R.build_month(self.db, m), self.a)
+            self.assertTrue(row.adjust_carried, m)
+            self.assertEqual((row.adj_record.month, row.adj_record.adjust_amount,
+                              row.adj_record.adjust_paid_amount, row.adj_record.adjust_paid_date),
+                             ("2026-01", 300000, 100000, "2026-01-20"))
+            self.assertEqual(row.record.adjust_amount, 0)                     # 이 달 청구에는 넣지 않음
+        jan = R.find_row(R.build_month(self.db, "2026-01"), self.a)
+        self.assertFalse(jan.adjust_carried)
+        self.assertIs(jan.adj_record, jan.record)
+        rows = R.build_month(self.db, "2026-03")
+        self.assertEqual(R.summarize(rows).billed, 370000)                     # 조정료를 두 번 세지 않음
+        self.assertFalse(R.find_row(R.build_month(self.db, "2027-01"), self.a).adjust_carried)   # 해가 바뀌면 끝
+        self.assertFalse(R.find_row(R.build_month(self.db, "2025-12"), self.a).adjust_carried)
+        # 다른 달에 새 조정료를 넣으면 그 뒤로는 새 조정료
+        may = _Rv(client_id=self.a, month="2026-05", supply=150000, adjust_amount=50000)
+        self.db.save_receivable(may)
+        self.assertEqual(R.find_row(R.build_month(self.db, "2026-04"), self.a).adj_record.adjust_amount, 300000)
+        self.assertEqual(R.find_row(R.build_month(self.db, "2026-08"), self.a).adj_record.adjust_amount, 50000)
+
+    def test_bill_and_unbill_rows(self):
+        rows = R.build_month(self.db, "2026-12")
+        self.assertEqual(R.bill_rows(self.db, [R.find_row(rows, self.a)]), 1)
+        rows = R.build_month(self.db, "2026-12")
+        self.assertTrue(R.find_row(rows, self.a).saved)
+        self.assertFalse(R.find_row(rows, self.b).saved)
+        self.assertEqual(R.bill_rows(self.db, rows), 1)                        # 이미 청구한 곳은 건너뜀
+        rows = R.build_month(self.db, "2026-12")
+        self.assertEqual(R.unbill_rows(self.db, [R.find_row(rows, self.b)]), 1)
+        rows = R.build_month(self.db, "2026-12")
+        self.assertFalse(R.find_row(rows, self.b).saved)
+        self.assertEqual(R.unbill_rows(self.db, [R.find_row(rows, self.b)]), 0)
+        self.assertEqual({r.client_id for r in self.db.list_receivables(month="2026-12")}, {self.a})
+
+    def test_delete_clients_cascades(self):
+        from workdesk.core.models import ClientMemo, Receivable as _Rv
+        self.db.save_receivable(_Rv(client_id=self.a, month="2026-12", supply=150000))
+        self.db.save_memo(ClientMemo(client_id=self.a, memo_date="2026-12-01", content="메모"))
+        self.assertEqual(self.db.delete_clients([self.a, self.b]), 2)
+        self.assertEqual({c.name for c in self.db.list_clients()}, {"신고대리업체", "기장료없음"})
+        self.assertEqual(self.db.list_receivables(month="2026-12"), [])
+        self.assertEqual(self.db.list_memos(self.a), [])
+        self.assertEqual(self.db.delete_clients([]), 0)
+
     def test_status_groups(self):
         e = self.db.add_client(Client(code="5", biz_no=biz("100000005"), name="폐업상사", client_type="개인",
                                       rep_name="대표", vat_type="일반", status="폐업"))

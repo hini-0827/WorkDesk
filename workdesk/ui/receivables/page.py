@@ -124,6 +124,16 @@ class _StatCard(Card):
             self.value.setFont(theme.sized(QApplication.font(), 6, bold=True))
 
 
+def apply_table_font(t: QTableWidget) -> None:
+    """화면 설정에서 고른 글꼴·크기를 표 내용과 표 제목(머리글)에도 (신고 관리 표와 같게)."""
+    base = QApplication.font()
+    if t.font() != base:
+        t.setFont(base)
+    head = theme.sized(base, 0, bold=True)
+    if t.horizontalHeader().font() != head:
+        t.horizontalHeader().setFont(head)
+
+
 def _table(cols: list[str]) -> QTableWidget:
     t = QTableWidget(0, len(cols))
     t.setHorizontalHeaderLabels(cols)
@@ -134,6 +144,7 @@ def _table(cols: list[str]) -> QTableWidget:
     hh = t.horizontalHeader()
     hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
     hh.setMinimumSectionSize(52)
+    apply_table_font(t)
     return t
 
 
@@ -188,6 +199,17 @@ class ReceivablesPage(BasePage):
         root.addWidget(self.stack, 1)
 
         ctx.clients_changed.connect(self.refresh)
+        self.refresh()
+
+    def changeEvent(self, e):
+        """화면 설정에서 글꼴을 바꾸면 표 제목까지 새 글꼴로 다시 그린다."""
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.FontChange and not getattr(self, "_font_refresh", False):
+            self._font_refresh = True
+            QTimer.singleShot(0, self._refresh_for_font)
+
+    def _refresh_for_font(self) -> None:
+        self._font_refresh = False
         self.refresh()
 
     # ================= 월별 화면 =================
@@ -261,7 +283,10 @@ class ReceivablesPage(BasePage):
         tools = QMenu(self.tools_btn)
         self._fee_actions: list[QAction] = []
         self._tool_actions: dict[str, QAction] = {}
-        for text, fn in (("체크한 거래처 기장료 세금계산서 발급", lambda: self._bulk_issue(adjust=False)),
+        for text, fn in (("체크한 거래처 일괄 청구", lambda: self._bulk_bill()),
+                         ("체크한 거래처 일괄 청구 해제", lambda: self._bulk_unbill()),
+                         (None, None),
+                         ("체크한 거래처 기장료 세금계산서 발급", lambda: self._bulk_issue(adjust=False)),
                          ("체크한 거래처 조정료 세금계산서 발급", lambda: self._bulk_issue(adjust=True)),
                          (None, None),
                          ("체크한 거래처 전액 입금", lambda: self._bulk_pay_full()),
@@ -475,6 +500,8 @@ class ReceivablesPage(BasePage):
         self.add_btn.setVisible(agency)
         self._del_action.setVisible(agency)
         self._tool_actions["체크한 거래처 조정료 세금계산서 발급"].setVisible(not agency)
+        for key in ("체크한 거래처 일괄 청구", "체크한 거래처 일괄 청구 해제"):
+            self._tool_actions[key].setVisible(not agency)
         if agency:
             self._fee_actions[0].setText("체크한 내역 세금계산서 발급")
             self._tool_actions["체크한 거래처 전액 입금"].setText("체크한 내역 전액 입금")
@@ -513,7 +540,7 @@ class ReceivablesPage(BasePage):
         return out
 
     def _inv_combo(self, row: R.Row, adjust: bool) -> QComboBox:
-        rec = row.record
+        rec = row.adj_record if adjust else row.record
         amount = rec.adjust_amount if adjust else rec.fee
         issued = rec.adjust_invoice_issued if adjust else rec.invoice_issued
         when = rec.adjust_invoice_date if adjust else rec.invoice_date
@@ -528,6 +555,8 @@ class ReceivablesPage(BasePage):
                          "QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
         cb.setToolTip(cb.toolTip() + ("  (기장료)" if not adjust else "  (조정료)"))
         cb.setToolTip((f"발급일 {when}" if issued and when else "발급/미발급 선택") if amount else "금액이 없습니다")
+        if adjust and row.adjust_carried:
+            cb.setToolTip(cb.toolTip() + f"\n({int(rec.month[5:7])}월에 입력한 조정료)")
         cb.currentIndexChanged.connect(lambda i, cid=row.client.id, a=adjust: self._set_invoice(cid, a, i == 1))
         return cb
 
@@ -544,12 +573,15 @@ class ReceivablesPage(BasePage):
         self._filling = True
         t.setRowCount(0)
         t.setRowCount(len(rows))
+        carried_c = QColor(theme.TEXT_SUB)
+        adj_cols = (C_ADJ, C_ADJ_PAIDDATE, C_ADJ_PAID)
         for i, row in enumerate(rows):
             rec = row.record
+            adj = row.adj_record          # 이 달 조정료가 없으면 같은 해 앞선 달에 입력한 조정료를 이어서
             vals = {
                 C_NAME: row.client.name, C_REP: row.client.rep_name,
-                C_FEE: rec.fee, C_ADJ: rec.adjust_amount, C_FEE_PAID: rec.paid_amount,
-                C_ADJ_PAID: rec.adjust_paid_amount, C_ADJ_PAIDDATE: _short_date(rec.adjust_paid_date),
+                C_FEE: rec.fee, C_ADJ: adj.adjust_amount, C_FEE_PAID: rec.paid_amount,
+                C_ADJ_PAID: adj.adjust_paid_amount, C_ADJ_PAIDDATE: _short_date(adj.adjust_paid_date),
                 C_UNPAID: rec.unpaid, C_CUM: row.cumulative_unpaid,
                 C_FEE_INV: "", C_ADJ_INV: "", C_FEE_PAIDDATE: _short_date(rec.paid_date), C_MEMO: rec.memo,
                 C_CHECK: "",
@@ -583,9 +615,14 @@ class ReceivablesPage(BasePage):
                     it.setForeground(muted)
                 if col in edit_cols:
                     it.setToolTip("더블클릭해 입력")
+                if row.adjust_carried and col in adj_cols:
+                    it.setForeground(carried_c)
+                    it.setToolTip(f"{int(adj.month[5:7])}월에 입력한 조정료 (12월까지 이어서 표시)\n"
+                                  "더블클릭해 고치면 그 달 기록이 바뀝니다")
                 t.setItem(i, col, it)
             t.setCellWidget(i, C_FEE_INV, self._inv_combo(row, adjust=False))
             t.setCellWidget(i, C_ADJ_INV, self._inv_combo(row, adjust=True))
+        apply_table_font(t)
         t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
         self._filling = False
         self.count_lb.setText(f"{len(rows)}곳")
@@ -656,6 +693,7 @@ class ReceivablesPage(BasePage):
         t.setItem(last, 13, tot)
         for c in range(14):
             t.item(last, c).setBackground(QColor(theme.BG if theme.BG != "#FFFFFF" else theme.HOVER))
+        apply_table_font(t)
         t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
         self._fit_name_column(t)
         self.y_count.setText(f"{len(yrows)}곳")
@@ -730,6 +768,7 @@ class ReceivablesPage(BasePage):
         t.setItem(last, 15, cell(_money(s.unissued) if s.unissued else "-", bold, bad_c if s.unissued else muted))
         for c in range(t.columnCount()):
             t.item(last, c).setBackground(QColor(theme.BG if theme.BG != "#FFFFFF" else theme.HOVER))
+        apply_table_font(t)
         t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
         self._fit_name_column(t)
         hh = t.horizontalHeader()
@@ -824,6 +863,7 @@ class ReceivablesPage(BasePage):
                 t.setItem(i, col, it)
             if entry:
                 t.setCellWidget(i, A_INV, self._agency_inv_combo(row))
+        apply_table_font(t)
         t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
         self._shown_arows = rows
         self._filling = False
@@ -1068,7 +1108,7 @@ class ReceivablesPage(BasePage):
         row = R.find_row(self.rows, client_id)
         if row is None:
             return
-        rec = row.record
+        rec = row.adj_record if adjust else row.record
         stamp = date.today().isoformat() if issued else ""
         if adjust:
             rec.adjust_invoice_issued, rec.adjust_invoice_date = issued, stamp
@@ -1093,7 +1133,9 @@ class ReceivablesPage(BasePage):
         row = self._row_at(it.row())
         if row is None:
             return
-        rec, col, text = row.record, it.column(), it.text()
+        col, text = it.column(), it.text()
+        # 조정료 칸(앞선 달에서 이어서 보여주는 조정료 포함)은 그 조정료를 입력한 달 기록을 고친다
+        rec = row.adj_record if col in (C_ADJ, C_ADJ_PAIDDATE, C_ADJ_PAID) else row.record
         today = date.today().isoformat()
         if col in (C_FEE, C_ADJ, C_FEE_PAID, C_ADJ_PAID):
             v, err = parse_fee("" if text.strip() == "-" else text)
@@ -1172,8 +1214,8 @@ class ReceivablesPage(BasePage):
         if not rows:
             return 0
         what = "조정료" if adjust else ("기장료" if self.group == "기장" else "수수료")
-        targets = [r for r in rows if (r.record.adjust_amount if adjust else r.record.fee)
-                   and not (r.record.adjust_invoice_issued if adjust else r.record.invoice_issued)]
+        targets = [r for r in rows if (r.adj_record.adjust_amount if adjust else r.record.fee)
+                   and not (r.adj_record.adjust_invoice_issued if adjust else r.record.invoice_issued)]
         if not targets:
             QMessageBox.information(self, "미수 관리", f"체크한 거래처 중 {what} 세금계산서를 발급할 곳이 없습니다.\n"
                                                     f"(이미 발급했거나 {what} 금액이 없음)")
@@ -1183,14 +1225,58 @@ class ReceivablesPage(BasePage):
             return 0
         today = date.today().isoformat()
         for r in targets:
+            rec = r.adj_record if adjust else r.record
             if adjust:
-                r.record.adjust_invoice_issued, r.record.adjust_invoice_date = True, today
+                rec.adjust_invoice_issued, rec.adjust_invoice_date = True, today
             else:
-                r.record.invoice_issued, r.record.invoice_date = True, today
-            self.ctx.db.save_receivable(r.record)
+                rec.invoice_issued, rec.invoice_date = True, today
+            self.ctx.db.save_receivable(rec)
         self.ctx.notify.emit(f"{what} 세금계산서 {len(targets)}건을 발급으로 바꿨습니다.")
         self.refresh()
         return len(targets)
+
+    def _bulk_bill(self, confirm: bool = True) -> int:
+        """체크한 거래처 중 이 달 청구 기록이 없는 곳의 청구를 현재 기장료로 만든다."""
+        if self.group == R.AGENCY_GROUP:
+            return 0
+        rows = self._checked_rows()
+        if not rows:
+            return 0
+        targets = [r for r in rows if not r.saved and r.record.total]
+        if not targets:
+            QMessageBox.information(self, "미수 관리", "체크한 거래처 중 새로 청구할 곳이 없습니다.\n"
+                                                    "(이미 청구했거나 기장료가 없음)")
+            return 0
+        total = sum(r.record.total for r in targets)
+        if confirm and not self._confirm(f"체크한 {len(targets)}곳의 {self.month_lb.text()} 청구를 만들까요? "
+                                         f"(합계 {total:,}원)"):
+            return 0
+        n = R.bill_rows(self.ctx.db, targets)
+        self.ctx.notify.emit(f"{self.month_lb.text()} 청구 {n}건을 만들었습니다.")
+        self.refresh()
+        return n
+
+    def _bulk_unbill(self, confirm: bool = True) -> int:
+        """체크한 거래처의 이 달 청구 기록을 지운다 (청구 전 상태로)."""
+        if self.group == R.AGENCY_GROUP:
+            return 0
+        rows = self._checked_rows()
+        if not rows:
+            return 0
+        targets = [r for r in rows if r.saved]
+        if not targets:
+            QMessageBox.information(self, "미수 관리", "체크한 거래처는 이 달 청구 기록이 없습니다.")
+            return 0
+        paid = sum(1 for r in targets if r.record.paid_total or r.record.invoice_issued
+                   or r.record.adjust_invoice_issued or r.record.adjust_amount)
+        warn = (f"\n\n이 중 {paid}곳은 조정료·세금계산서·입금 내용이 있으며 함께 지워집니다." if paid else "")
+        if confirm and not self._confirm(f"체크한 {len(targets)}곳의 {self.month_lb.text()} 청구를 해제할까요?"
+                                         f"{warn}\n되돌릴 수 없습니다."):
+            return 0
+        n = R.unbill_rows(self.ctx.db, targets)
+        self.ctx.notify.emit(f"{self.month_lb.text()} 청구 {n}건을 해제했습니다.")
+        self.refresh()
+        return n
 
     def _bulk_pay_full(self, confirm: bool = True) -> int:
         if self.group == R.AGENCY_GROUP:
@@ -1198,11 +1284,13 @@ class ReceivablesPage(BasePage):
         rows = self._checked_rows()
         if not rows:
             return 0
-        targets = [r for r in rows if r.record.unpaid > 0]
+        def unpaid(r: R.Row) -> int:
+            return r.record.unpaid + (r.adj_record.adjust_unpaid if r.adjust_carried else 0)
+        targets = [r for r in rows if unpaid(r) > 0]
         if not targets:
             QMessageBox.information(self, "미수 관리", "체크한 거래처는 이 달 미수가 없습니다.")
             return 0
-        total = sum(r.record.unpaid for r in targets)
+        total = sum(unpaid(r) for r in targets)
         if confirm and not self._confirm(f"체크한 {len(targets)}곳을 전액 입금 처리할까요? (합계 {total:,}원)\n"
                                          "입금일은 오늘로 기록됩니다."):
             return 0
@@ -1213,7 +1301,12 @@ class ReceivablesPage(BasePage):
                 rec.paid_amount, rec.paid_date = rec.fee, today
             if rec.adjust_unpaid:
                 rec.adjust_paid_amount, rec.adjust_paid_date = rec.adjust_amount, today
-            self.ctx.db.save_receivable(r.record)
+            if rec.unpaid or rec.paid_total:
+                self.ctx.db.save_receivable(rec)
+            src = r.adj_record
+            if r.adjust_carried and src.adjust_unpaid:          # 앞선 달에 입력한 조정료
+                src.adjust_paid_amount, src.adjust_paid_date = src.adjust_amount, today
+                self.ctx.db.save_receivable(src)
         self.ctx.notify.emit(f"{len(targets)}곳 전액 입금 처리했습니다.")
         self.refresh()
         return len(targets)

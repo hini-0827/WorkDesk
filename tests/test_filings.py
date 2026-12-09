@@ -341,5 +341,22 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(W.first_deadline("2027-05", "종합소득세")[0], date(2027, 5, 31))
         self.assertIsNone(W.first_deadline("2027-06", "부가가치세"))
 
+
+
+class PaydayTests(unittest.TestCase):
+    def test_next_month_payday(self):
+        from workdesk.core import wht as W
+        self.assertEqual(W.payday_text("25"), "25일")
+        self.assertEqual(W.payday_text("말일"), "말일")
+        self.assertEqual(W.payday_text("익10"), "익월 10일")
+        self.assertEqual(W.payday_text("익말일"), "익월 말일")
+        self.assertEqual(W.payday_text(""), "")
+        self.assertEqual(W.split_payday("익말일"), (True, "말일"))
+        self.assertEqual(W.split_payday("5"), (False, "5"))
+        self.assertEqual(W.join_payday(True, "10"), "익10")
+        self.assertEqual(W.join_payday(True, ""), "")
+        self.assertIn("익31", W.PAYDAY_CHOICES)
+
+
 if __name__ == "__main__":
     unittest.main()
