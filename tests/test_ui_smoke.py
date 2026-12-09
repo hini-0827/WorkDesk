@@ -497,8 +497,12 @@ class UiSmokeTest(unittest.TestCase):
         recv.group_cb.setCurrentText("기장")
         self.app.processEvents()
         self.assertEqual(recv.table.horizontalHeaderItem(RP.C_FEE).text(), "월 기장료")
-        # 하위 페이지 선택 상자: 글자가 상자 가운데에 (화살표 폭 때문에 왼쪽으로 쏠리지 않게)
-        gcb = recv.group_cb
+        # 하위 페이지는 왼쪽 탭 바에서 고름: 화면의 선택 상자는 숨기고 지금 페이지 이름만 표시
+        self.assertTrue(recv.group_cb.isHidden())
+        self.assertEqual(recv.group_lb.text(), "기장")
+        # 가운데 정렬 선택 상자(표의 발급/미발급 등): 글자가 상자 가운데에
+        from workdesk.ui.widgets import CenterCombo
+        gcb = CenterCombo(["기장", "신고대리"])
         gcb.resize(130, 32)
         with_text = gcb.grab().toImage()
         gcb.blockSignals(True)
@@ -533,6 +537,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIs(win.stack.currentWidget(), recv)
         self.assertEqual(recv.group, "신고대리")
         self.assertTrue(subs["신고대리"].isChecked() and not subs["기장"].isChecked())
+        self.assertEqual(recv.group_lb.text(), "신고대리")
         recv.group_cb.setCurrentText("기장")                                  # 드롭다운으로 바꾸면 탭 바도 따라감
         self.app.processEvents()
         self.assertTrue(subs["기장"].isChecked() and not subs["신고대리"].isChecked())

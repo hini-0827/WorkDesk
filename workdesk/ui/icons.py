@@ -42,6 +42,8 @@ _PATHS = {
     "star-fill": '<path fill="{c}" d="M12 3.6l2.6 5.2 5.8.9-4.2 4.1 1 5.7L12 16.8l-5.2 2.7 1-5.7-4.2-4.1 5.8-.9z"/>',
     "pin": '<path d="M9 3.5h6l-.8 6 3.3 3.5H6.5L9.8 9.5z"/><path d="M12 13v7.5"/>',
     "pin-fill": '<path fill="{c}" d="M9 3.5h6l-.8 6 3.3 3.5H6.5L9.8 9.5z"/><path d="M12 13v7.5"/>',
+    "search-plus": '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/><path d="M8 10.5h5M10.5 8v5"/>',
+    "note-plus": '<path d="M5 4h14v8"/><path d="M5 4v16h8"/><path d="M8.5 9h7M8.5 12.5h4"/><path d="M18 15v6M15 18h6"/>',
     "note": '<path d="M5 4h14v11l-5 5H5z"/><path d="M14 20v-5h5"/><path d="M8.5 9h7M8.5 12h4"/>',
 
 }

@@ -25,6 +25,7 @@ from ..widgets import AppContext, BasePage, from_qdate, label, parse_iso, to_qda
 
 STAR_COLOR = theme.PRIMARY            # 중요 별 색 (팔레트의 장미색)
 SECTION_TITLES = {"고정": "고정 메모", "중요": "중요", "메모": "메모"}
+SECTION_ICONS = {"고정": ("pin-fill", theme.PRIMARY), "중요": ("star-fill", theme.PRIMARY), "메모": ("note", theme.TEXT_SUB)}
 
 
 def highlight(text: str, keyword: str) -> str:
@@ -43,6 +44,22 @@ def _tool(icon_name: str, tip: str, color: str = theme.TEXT_SUB) -> QToolButton:
     b.setAutoRaise(True)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setFixedSize(30, 30)
+    return b
+
+
+def _toggle(text: str, off_icon: str, on_icon: str, on: bool, tip: str) -> QPushButton:
+    """켜고 끄는 버튼 (켜지면 채운 아이콘)."""
+    b = QPushButton(text)
+    b.setCheckable(True)
+    b.setToolTip(tip)
+    b.setCursor(Qt.CursorShape.PointingHandCursor)
+    b.setProperty("segment", True)
+
+    def paint(state: bool) -> None:
+        b.setIcon(icons.icon(on_icon if state else off_icon, theme.PRIMARY if state else theme.TEXT_MUTED, 16))
+    b.toggled.connect(paint)
+    b.setChecked(on)
+    paint(on)
     return b
 
 
@@ -144,7 +161,7 @@ class MemoPage(BasePage):
         bar.addWidget(self.search, 0, Qt.AlignmentFlag.AlignBottom)
         self.adv_btn = QToolButton()
         self.adv_btn.setText(" 상세 검색")
-        self.adv_btn.setIcon(icons.icon("filter"))
+        self.adv_btn.setIcon(icons.icon("search-plus", theme.TEXT_SUB))
         self.adv_btn.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         self.adv_btn.setMinimumHeight(38)
         self.adv_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -152,7 +169,7 @@ class MemoPage(BasePage):
         self.adv_btn.clicked.connect(self.open_advanced_search)
         bar.addWidget(self.adv_btn, 0, Qt.AlignmentFlag.AlignBottom)
         self.add_btn = QPushButton(" 메모 추가")
-        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY, 18))
+        self.add_btn.setIcon(icons.icon("note-plus", theme.ON_PRIMARY, 18))
         self.add_btn.setIconSize(QSize(18, 18))
         self.add_btn.setProperty("primary", True)
         self.add_btn.setMinimumHeight(38)
@@ -243,9 +260,18 @@ class MemoPage(BasePage):
             sec = M.section(m)
             if sec != last:
                 n = sum(1 for x in rows if M.section(x) == sec)
-                head = label(f"{SECTION_TITLES[sec]}  {n}", "muted")
-                head.setObjectName("MemoSection")
-                head.setContentsMargins(4, 6 if last else 0, 0, 0)
+                head = QWidget()
+                hl = QHBoxLayout(head)
+                hl.setContentsMargins(4, 6 if last else 0, 0, 0)
+                hl.setSpacing(6)
+                ic = QLabel()
+                name, color = SECTION_ICONS[sec]
+                ic.setPixmap(icons.icon(name, color, 15).pixmap(15, 15))
+                hl.addWidget(ic)
+                tl = label(f"{SECTION_TITLES[sec]}  {n}", "muted")
+                tl.setObjectName("MemoSection")
+                hl.addWidget(tl)
+                hl.addStretch(1)
                 self.list_lay.insertWidget(self.list_lay.count() - 1, head)
                 last = sec
             card = MemoCard(m, q)
@@ -361,11 +387,9 @@ class MemoDialog(QDialog):
         self.date.setDisplayFormat("yyyy-MM-dd (ddd)")
         row.addWidget(self.date)
         row.addSpacing(12)
-        self.important = QCheckBox("중요 (★)")
-        self.important.setChecked(memo.important)
-        self.pinned = QCheckBox("맨 위에 고정")
-        self.pinned.setChecked(memo.pinned)
-        self.pinned.setToolTip("거래처마다 1건만 고정됩니다. 고정하면 예전 고정 메모는 풀립니다.")
+        self.important = _toggle(" 중요", "star", "star-fill", memo.important, "중요 메모로 표시 (별표)")
+        self.pinned = _toggle(" 맨 위 고정", "pin", "pin-fill", memo.pinned,
+                              "거래처마다 1건만 고정됩니다. 고정하면 예전 고정 메모는 풀립니다.")
         row.addWidget(self.important)
         row.addWidget(self.pinned)
         row.addStretch(1)
@@ -374,13 +398,16 @@ class MemoDialog(QDialog):
         self.content.setPlaceholderText("메모 내용을 적으세요.")
         lay.addWidget(self.content, 1)
         btns = QHBoxLayout()
-        dele = QPushButton("삭제")
+        dele = QPushButton(" 삭제")
+        dele.setIcon(icons.icon("trash", theme.DANGER))
         dele.setProperty("danger", True)
         dele.setVisible(not new)
         dele.clicked.connect(self._delete)
-        cancel = QPushButton("취소")
+        cancel = QPushButton(" 취소")
+        cancel.setIcon(icons.icon("x", theme.TEXT_SUB))
         cancel.clicked.connect(self.reject)
-        save = QPushButton("추가" if new else "저장")
+        save = QPushButton(" 추가" if new else " 저장")
+        save.setIcon(icons.icon("check", theme.ON_PRIMARY))
         save.setProperty("primary", True)
         save.clicked.connect(self._save)
         btns.addWidget(dele)
@@ -468,7 +495,8 @@ class AdvancedSearchDialog(QDialog):
         self.important_only = QCheckBox("중요·고정 메모만")
         r2.addWidget(self.important_only)
         r2.addStretch(1)
-        reset = QPushButton("초기화")
+        reset = QPushButton(" 초기화")
+        reset.setIcon(icons.icon("x", theme.TEXT_SUB))
         reset.clicked.connect(self.reset)
         go = QPushButton(" 검색")
         go.setIcon(icons.icon("search", theme.ON_PRIMARY))

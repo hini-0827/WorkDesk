@@ -104,6 +104,8 @@ QFrame#MemoCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-rad
 QFrame#MemoCard:hover {{ border: 1px solid {BORDER_STRONG}; }}
 QFrame#MemoCard[pinned="true"] {{ background: {PRIMARY_TINT}; border: 1px solid {PRIMARY_FILL}; }}
 QFrame#MemoCard[flash="true"] {{ border: 1px solid {PRIMARY}; }}
+QLabel#PageBadge {{ background: {PRIMARY_LIGHT}; color: {ON_PRIMARY}; border: 1px solid {PRIMARY_FILL};
+    border-radius: 10px; padding: 3px 12px; font-weight: 700; font-size: {px + 1}px; }}
 QLabel#MemoBadge {{ background: {PRIMARY_FILL}; color: {ON_PRIMARY}; border-radius: 8px; padding: 1px 8px;
     font-weight: 700; font-size: {px - 1}px; }}
 QLabel#MemoSection {{ font-weight: 700; }}
