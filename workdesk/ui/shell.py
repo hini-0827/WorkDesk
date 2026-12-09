@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
             b = QPushButton(f"  {spec.title}")
             b.setObjectName("NavButton")
             b.setCheckable(True)
-            b.setIcon(icons.icon(spec.icon, theme.TEXT_SUB, 15))
+            b.setIcon(icons.icon(spec.icon, theme.TEXT, 15))
             b.setIconSize(QSize(15, 15))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.setToolTip(f"{spec.title} (Ctrl+{i + 1})")
@@ -223,7 +223,7 @@ class MainWindow(QMainWindow):
 
         settings_b = QPushButton("  화면 설정")
         settings_b.setObjectName("NavButton")
-        settings_b.setIcon(icons.icon("sliders", theme.TEXT_SUB, 15))
+        settings_b.setIcon(icons.icon("sliders", theme.TEXT, 15))
         settings_b.setIconSize(QSize(15, 15))
         settings_b.setCursor(Qt.CursorShape.PointingHandCursor)
         settings_b.setToolTip("글꼴·글자 크기·배경색·탭 순서 바꾸기")

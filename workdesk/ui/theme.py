@@ -86,7 +86,7 @@ QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
 QPushButton#NavButton {{
     text-align: left; padding: 7px 12px; border: 1px solid transparent; border-radius: 8px;
-    background: transparent; color: {TEXT_SUB}; font-size: {max(px - 1, 11)}px;
+    background: transparent; color: {TEXT}; font-size: {px}px; font-weight: 600;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#NavButton:checked {{
@@ -94,7 +94,7 @@ QPushButton#NavButton:checked {{
 }}
 QPushButton#NavSubButton {{
     text-align: left; padding: 4px 12px 4px 37px; border: none; border-radius: 6px;
-    background: transparent; color: {TEXT_MUTED}; font-size: {max(px - 2, 10)}px;
+    background: transparent; color: {TEXT_SUB}; font-size: {max(px - 1, 11)}px; font-weight: 600;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QToolButton#NavFold {{ border: none; border-radius: 5px; background: transparent; padding: 0px; }}
