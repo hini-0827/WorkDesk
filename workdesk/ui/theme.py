@@ -85,21 +85,23 @@ QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; bo
 QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
 QPushButton#NavButton {{
-    text-align: left; padding: 10px 14px; border: 1px solid transparent; border-radius: 10px;
-    background: transparent; color: {TEXT_SUB}; font-size: {px + 1}px;
+    text-align: left; padding: 7px 12px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: {TEXT_SUB}; font-size: {max(px - 1, 11)}px;
 }}
-QPushButton#NavButton:hover {{ background: {HOVER}; }}
+QPushButton#NavButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#NavButton:checked {{
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
 QPushButton#NavSubButton {{
-    text-align: left; padding: 6px 14px 6px 46px; border: none; border-radius: 8px;
-    background: transparent; color: {TEXT_SUB}; font-size: {px}px;
+    text-align: left; padding: 4px 12px 4px 37px; border: none; border-radius: 6px;
+    background: transparent; color: {TEXT_MUTED}; font-size: {max(px - 2, 10)}px;
 }}
-QPushButton#NavSubButton:hover {{ background: {HOVER}; }}
-QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent; padding: 0px; }}
+QPushButton#NavSubButton:hover {{ background: {HOVER}; color: {TEXT}; }}
+QToolButton#NavFold {{ border: none; border-radius: 5px; background: transparent; padding: 0px; }}
 QToolButton#NavFold:hover {{ background: {PRIMARY_FILL}; }}
 QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
+QLineEdit#SearchBox {{ font-size: {max(px - 1, 11)}px; }}
+QFrame#DataFileBox QLabel {{ font-size: {max(px - 2, 10)}px; }}
 QFrame#StatTile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
 QFrame#StatDivider {{ background: {BORDER}; margin: 10px 0px; }}
 QFrame#BoardCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
