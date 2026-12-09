@@ -186,7 +186,8 @@ class StatTile(QWidget):
 class TargetDialog(QDialog):
     """신고 리스트에서 상호명을 누르면: 상세 내용 · 급여일 · 이 달 집계에서 제외 · 리스트에서 빼기."""
 
-    def __init__(self, row: W.WhtRow, month: str, parent=None, show_payday: bool = True, tax: str = "원천세"):
+    def __init__(self, row: W.WhtRow, month: str, parent=None, show_payday: bool = True, tax: str = "원천세",
+                 period_text: Optional[str] = None):
         super().__init__(parent)
         self.row = row
         self.removed = False
@@ -233,7 +234,7 @@ class TargetDialog(QDialog):
         self.memo.setFixedHeight(64)
         form.addRow(label("상세 메모", "muted"), self.memo)
         lay.addLayout(form)
-        self.exclude = QCheckBox(f"{int(month[5:7])}월 집계에서 제외")
+        self.exclude = QCheckBox(f"{period_text or str(int(month[5:7])) + '월'} 집계에서 제외")
         self.exclude.setChecked(row.record.excluded)
         self.exclude.setToolTip("체크하면 이 달 현황(신고 대상 · 신고 · 전달 · 납부)에서 세지 않습니다")
         lay.addWidget(self.exclude)
@@ -396,7 +397,7 @@ SEP_W = 16
 
 
 def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int], sep_cols: list[int],
-                     memo_col: Optional[int] = None) -> QTableWidget:
+                     memo_col: Optional[int] = None, amount_cols: Optional[list] = None) -> QTableWidget:
     """신고 리스트 표: 글자 칸은 내용 폭, 체크 칸은 남는 폭을 고르게 나눔, 구분선 칸, (있으면) 메모 칸."""
     t = QTableWidget(0, len(cols))
     hh = SepHeader(set(sep_cols), t)
@@ -406,7 +407,7 @@ def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int
     t.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
     t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
     t.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked | QAbstractItemView.EditTrigger.EditKeyPressed
-                      if memo_col is not None else QAbstractItemView.EditTrigger.NoEditTriggers)
+                      if memo_col is not None or amount_cols else QAbstractItemView.EditTrigger.NoEditTriggers)
     t.setShowGrid(False)
     hh.setMinimumSectionSize(SEP_W)
     hh.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -424,6 +425,9 @@ def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int
     if memo_col is not None:
         hh.setSectionResizeMode(memo_col, QHeaderView.ResizeMode.Interactive)
         t.setColumnWidth(memo_col, 240)
+    for c in amount_cols or []:
+        hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        t.setColumnWidth(c, 130)
     t._keep = (check, sep)       # 대리자가 사라지지 않도록
     return t
 
@@ -1096,16 +1100,19 @@ class PaymentStatementPanel(TaxPanel):
 
 
 # ======================= 부가가치세 · 법인세 · 종합소득세 (공통 신고 리스트) =======================
-GCOLS = ["상호명", "대표자", ""] + [t for _k, t in W.STEPS]
-G_NAME, G_REP, G_SEP = 0, 1, 2
-G_STEP0 = 3
+GCOLS = ["상호명", "대표자", "납부 금액", "기납부 금액", ""] + [t for _k, t in W.STEPS]
+G_NAME, G_REP, G_PAY, G_PRE, G_SEP = 0, 1, 2, 3, 4
+G_STEP0 = 5
 G_END = G_STEP0 + len(W.STEPS)        # 메모 칸은 없앰
 
 
 class TaxListPanel(TaxPanel):
-    """세목 공통 신고 리스트: 거래처 화면에서 체크하거나 직접 추가한 업체 · 신고/전달/납부 체크."""
+    """부가가치세 · 법인세 · 종합소득세 신고 리스트: 신고 구분(부가세 1기 예정~2기 확정 / 중간예납 · 정기신고) ·
+    납부 금액 · 기납부 금액(직전 예정고지 · 중간예납에서 불러오기) · 신고/전달/납부 체크."""
 
     def _build(self) -> None:
+        self.year: Optional[int] = None       # None 이면 달에 맞춰
+        self.code: Optional[str] = None
         self.rows: list[W.WhtRow] = []
         self.shown: list[W.WhtRow] = []
         self._filling = False
@@ -1133,12 +1140,37 @@ class TaxListPanel(TaxPanel):
         lay.addWidget(board)
 
         card = Card(margins=(8, 14, 8, 8), spacing=8)
+        # 신고 구분 메뉴 (귀속연도 ◀ ▶ + 부가세: 1기 예정 · 1기 확정 · 2기 예정 · 2기 확정 / 중간예납 · 정기신고)
+        menu = QHBoxLayout()
+        menu.setContentsMargins(12, 0, 12, 0)
+        prev_y = _flat_icon_button("chev-left", "이전 해")
+        next_y = _flat_icon_button("chev-right", "다음 해")
+        prev_y.clicked.connect(lambda: self.set_period(self.cur_period()[0] - 1, self.cur_period()[1]))
+        next_y.clicked.connect(lambda: self.set_period(self.cur_period()[0] + 1, self.cur_period()[1]))
+        self.year_lb = label("", "cardTitle")
+        for w in (prev_y, self.year_lb, next_y):
+            menu.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+        menu.addSpacing(10)
+        names = [n for _c, n in W.PERIODS.get(self.tax, [])]
+        self.period_seg = Segment(names, names[0] if names else "")
+        self.period_seg.changed.connect(self._on_period_seg)
+        menu.addWidget(self.period_seg)
+        menu.addStretch(1)
+        self.prepaid_btn = QPushButton(" 기납부 불러오기")
+        self.prepaid_btn.setIcon(icons.icon("download", theme.TEXT_SUB))
+        self.prepaid_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.prepaid_btn.clicked.connect(lambda: self.pull_prepaid())
+        menu.addWidget(self.prepaid_btn)
+        card.body.addLayout(menu)
         head = QHBoxLayout()
         head.setContentsMargins(12, 0, 12, 0)
         self.title = label("", "cardTitle")
         head.addWidget(self.title)
         self.count_lb = label("", "count")
         head.addWidget(self.count_lb)
+        self.sum_lb = label("", "muted")
+        head.addSpacing(8)
+        head.addWidget(self.sum_lb)
         head.addSpacing(10)
         self.view_seg = Segment(["전체", "미완료", "완료"], "전체")
         self.view_seg.changed.connect(lambda _v: self._fill())
@@ -1163,8 +1195,9 @@ class TaxListPanel(TaxPanel):
                 "법인세": "구분이 법인(공익법인 포함)인 거래처",
                 "종합소득세": "구분이 개인인 거래처"}.get(self.tax, "거래처")
         card.body.addWidget(label(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
-                                  "상호명을 누르면 상세 · 집계 제외, 체크 칸은 눌러서 바꿉니다.", "muted"))
-        self.table = make_check_table(GCOLS, [G_NAME, G_REP], list(range(G_STEP0, G_END)), [G_SEP])
+                                  "상호명을 누르면 상세 · 집계 제외, 금액은 더블클릭해 적고, 체크 칸은 눌러서 바꿉니다.", "muted"))
+        self.table = make_check_table(GCOLS, [G_NAME, G_REP], list(range(G_STEP0, G_END)), [G_SEP],
+                                      amount_cols=[G_PAY, G_PRE])
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.body.addWidget(self.table, 1)
@@ -1174,11 +1207,55 @@ class TaxListPanel(TaxPanel):
         card.body.addWidget(self.empty)
         lay.addWidget(card, 1)
 
+    # ---------- 신고 구분 ----------
+    def cur_period(self) -> tuple[int, str]:
+        if self.year is None or self.code is None:
+            return W.default_period(self.tax, self.month)
+        return self.year, self.code
+
+    def period_key(self) -> str:
+        return W.period_key(*self.cur_period())
+
+    def period_text(self) -> str:
+        y, code = self.cur_period()
+        return f"{y}년 {W.period_label(self.tax, code)}"
+
+    def set_period(self, year: int, code: str) -> None:
+        self.year, self.code = year, code
+        self.refresh()
+
+    def _on_period_seg(self, name: str) -> None:
+        code = next((c for c, n in W.PERIODS.get(self.tax, []) if n == name), None)
+        if code is not None:
+            self.set_period(self.cur_period()[0], code)
+
+    def set_month(self, month: str) -> None:
+        if month != self.month:
+            self.year = self.code = None      # 달을 옮기면 그 달에 맞는 신고 구분으로
+        self.month = month
+
     def refresh(self) -> None:
-        self.rows = W.rows_for_month(self.ctx.db, self.month, self.tax)
-        self.title.setText(f"{int(self.month[5:7])}월 {self.tax} 신고")
+        y, code = self.cur_period()
+        self.year_lb.setText(f"{y}년 귀속")
+        self.period_seg.set_value(W.period_label(self.tax, code))
+        src = W.PREPAID_FROM.get(code)
+        self.prepaid_btn.setVisible(src is not None)
+        if src is not None:
+            self.prepaid_btn.setToolTip(f"{y}년 {W.period_label(self.tax, src)}의 납부 금액을 기납부 금액으로 가져옵니다 "
+                                        "(기납부 금액이 비어 있는 줄만)")
+        self.rows = W.rows_for_month(self.ctx.db, self.period_key(), self.tax)
+        self.title.setText(f"{self.period_text()} {self.tax}")
         self._update_stats()
         self._fill()
+
+    def pull_prepaid(self, overwrite: bool = False) -> int:
+        y, code = self.cur_period()
+        n = W.pull_prepaid(self.ctx.db, self.tax, y, code, overwrite)
+        src = W.period_label(self.tax, W.PREPAID_FROM.get(code, ""))
+        self.ctx.notify.emit(f"{src} 납부 금액을 기납부 금액으로 {n}곳 불러왔습니다." if n
+                             else f"불러올 {src} 납부 금액이 없습니다 (이미 적힌 기납부 금액은 그대로 둡니다).")
+        self.refresh()
+        return n
 
     def _update_stats(self) -> None:
         s = W.summarize(self.rows)
@@ -1186,6 +1263,8 @@ class TaxListPanel(TaxPanel):
         self.t_filed.set(s.filed, s.total)
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
+        pay, pre = W.amount_totals(self.rows)
+        self.sum_lb.setText(f"납부 {pay:,}원 · 기납부 {pre:,}원" if pay or pre else "")
 
     def visible(self) -> list[W.WhtRow]:
         mode = self.view_seg.value()
@@ -1223,6 +1302,13 @@ class TaxListPanel(TaxPanel):
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
             t.setItem(i, G_REP, rep)
+            for col, v, tip in ((G_PAY, row.record.pay_amount, "납부 금액 (더블클릭해 입력)"),
+                                (G_PRE, row.record.prepaid_amount, "기납부 금액 (더블클릭해 입력 · 위 ‘기납부 불러오기’)")):
+                am = QTableWidgetItem(W.amount_text(v))
+                am.setFlags(fixed | Qt.ItemFlag.ItemIsEditable)
+                am.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                am.setToolTip(tip)
+                t.setItem(i, col, am)
             t.setItem(i, G_SEP, sep_item())
             for k, (attr, text) in enumerate(W.STEPS):
                 it = QTableWidgetItem("")
@@ -1248,6 +1334,12 @@ class TaxListPanel(TaxPanel):
         col = it.column()
         if G_STEP0 <= col < G_END:
             setattr(row.record, W.STEPS[col - G_STEP0][0], _checked(it.checkState()))
+        elif col in (G_PAY, G_PRE):
+            v = W.parse_amount(it.text())
+            setattr(row.record, "pay_amount" if col == G_PAY else "prepaid_amount", v)
+            self._filling = True
+            it.setText(W.amount_text(v))           # 1,234,000 형식으로
+            self._filling = False
         else:
             return
         self.ctx.db.save_filing_record(row.record)
@@ -1260,7 +1352,8 @@ class TaxListPanel(TaxPanel):
 
     def _on_cell_clicked(self, r: int, col: int) -> None:
         if col == G_NAME and 0 <= r < len(self.shown):
-            dlg = TargetDialog(self.shown[r], self.month, self, show_payday=False, tax=self.tax)
+            dlg = TargetDialog(self.shown[r], self.month, self, show_payday=False, tax=self.tax,
+                               period_text=self.period_text())
             if dlg.exec():
                 self.apply_detail(dlg)
 

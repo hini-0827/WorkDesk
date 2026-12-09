@@ -170,3 +170,5 @@ class FilingRecord:
     paid: bool = False
     excluded: bool = False              # 이 달 집계에서 제외
     memo: str = ""
+    pay_amount: int = 0                 # 납부 금액 (부가세 · 법인세 · 종소세)
+    prepaid_amount: int = 0             # 기납부 금액 (예정고지 · 중간예납 등)

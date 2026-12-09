@@ -388,3 +388,82 @@ def default_annual_year(month: str) -> int:
     """연간 화면을 처음 열 때 보여줄 귀속연도: 1~3월이면 전년(제출 시기), 그 밖에는 그 해."""
     y, m = int(month[:4]), int(month[5:7])
     return y - 1 if m <= 3 else y
+
+
+# ---------------- 부가가치세 · 법인세 · 종합소득세: 신고 구분(메뉴) · 납부 금액 · 기납부 금액 ----------------
+PERIODS: dict[str, list[tuple[str, str]]] = {
+    "부가가치세": [("V1P", "1기 예정"), ("V1F", "1기 확정"), ("V2P", "2기 예정"), ("V2F", "2기 확정")],
+    "법인세": [("MID", "중간예납"), ("REG", "정기신고")],
+    "종합소득세": [("MID", "중간예납"), ("REG", "정기신고")],
+}
+# 기납부 금액을 끌어오는 직전 신고: 확정 ← 같은 기의 예정(예정고지 · 예정신고), 정기신고 ← 같은 해 중간예납
+PREPAID_FROM = {"V1F": "V1P", "V2F": "V2P", "REG": "MID"}
+
+
+def period_key(year: int, code: str) -> str:
+    """기록을 저장하는 month 칸 값 (예: '2026-V1P'). 귀속연도 + 신고 구분."""
+    return f"{year}-{code}"
+
+
+def period_label(tax: str, code: str) -> str:
+    return dict(PERIODS.get(tax, [])).get(code, code)
+
+
+def default_period(tax: str, month: str) -> tuple[int, str]:
+    """그 달에 맞는 (귀속연도, 신고 구분).
+
+    부가가치세: 1월 → 전년 2기 확정, 2~4월 1기 예정, 5~7월 1기 확정, 8~10월 2기 예정, 11~12월 2기 확정
+    법인세: 1~5월 → 전년 정기신고, 6~12월 그 해 중간예납 (8월)
+    종합소득세: 1~6월 → 전년 정기신고, 7~12월 그 해 중간예납 (11월)
+    """
+    y, m = int(month[:4]), int(month[5:7])
+    if tax == "부가가치세":
+        if m == 1:
+            return y - 1, "V2F"
+        return y, ("V1P" if m <= 4 else "V1F" if m <= 7 else "V2P" if m <= 10 else "V2F")
+    last_reg = 5 if tax == "법인세" else 6
+    return (y - 1, "REG") if m <= last_reg else (y, "MID")
+
+
+def parse_amount(text: str) -> int:
+    """'1,234,000' · '1234000원' → 1234000 (숫자가 없으면 0, 앞의 - 는 음수)."""
+    t = (text or "").strip()
+    digits = "".join(ch for ch in t if ch.isdigit())
+    if not digits:
+        return 0
+    return -int(digits) if t.startswith("-") else int(digits)
+
+
+def amount_text(v: int) -> str:
+    return f"{v:,}" if v else ""
+
+
+def pull_prepaid(db, tax: str, year: int, code: str, overwrite: bool = False) -> int:
+    """직전 예정(고지) · 중간예납 기록의 납부 금액을 이번 신고의 기납부 금액으로 가져온다.
+
+    overwrite=False 면 기납부 금액이 비어 있는 줄만 채운다. 채운 줄 수를 돌려준다.
+    """
+    src = PREPAID_FROM.get(code)
+    if src is None:
+        return 0
+    prev = db.filing_records(period_key(year, src))
+    n = 0
+    for r in rows_for_month(db, period_key(year, code), tax):
+        p = prev.get(r.target.id)
+        if p is None or not p.pay_amount:
+            continue
+        if r.record.prepaid_amount and not overwrite:
+            continue
+        if r.record.prepaid_amount == p.pay_amount:
+            continue
+        r.record.prepaid_amount = p.pay_amount
+        db.save_filing_record(r.record)
+        n += 1
+    return n
+
+
+def amount_totals(rows: list[WhtRow]) -> tuple[int, int]:
+    """(납부 금액 합계, 기납부 금액 합계) — 집계 제외 줄은 빼고."""
+    pay = sum(r.record.pay_amount for r in rows if not r.excluded)
+    pre = sum(r.record.prepaid_amount for r in rows if not r.excluded)
+    return pay, pre

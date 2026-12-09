@@ -854,6 +854,22 @@ class UiSmokeTest(unittest.TestCase):
             gp.table.item(gi, FP.G_STEP0).setCheckState(Qt.CheckState.Checked)
             self.app.processEvents()
             self.assertIn("1 /", gp.t_filed.value.text())
+        # 부가세 메뉴(1기 예정~2기 확정) · 납부 금액 · 기납부 불러오기
+        vp = filing_page.panels["부가가치세"]
+        filing_page.select_tax("부가가치세")
+        self.assertEqual(list(vp.period_seg.buttons), ["1기 예정", "1기 확정", "2기 예정", "2기 확정"])
+        self.assertEqual(vp.cur_period(), (2027, "V1P"))                          # 3월 → 1기 예정
+        self.assertFalse(vp.prepaid_btn.isVisibleTo(vp))
+        vi = next(i for i, row in enumerate(vp.shown) if row.client and row.client.id == wid)
+        vp.table.item(vi, FP.G_PAY).setText("1,200,000")
+        self.app.processEvents()
+        self.assertEqual(db.filing_records("2027-V1P")[vp.shown[vi].target.id].pay_amount, 1_200_000)
+        vp._on_period_seg("1기 확정")
+        self.assertTrue(vp.prepaid_btn.isVisibleTo(vp))
+        self.assertGreaterEqual(vp.pull_prepaid(), 1)
+        vi = next(i for i, row in enumerate(vp.shown) if row.client and row.client.id == wid)
+        self.assertEqual(vp.table.item(vi, FP.G_PRE).text(), "1,200,000")
+        self.assertEqual(list(filing_page.panels["종합소득세"].period_seg.buttons), ["중간예납", "정기신고"])
         filing_page.select_tax("법인세")
         self.assertFalse(any(row.client and row.client.id == wid for row in filing_page.panels["법인세"].rows))
         filing_page.panels["법인세"].add_target((None, "직접법인", "최"))           # 거래처에 없는 업체는 추가

@@ -273,6 +273,63 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(len([r for r in W.ps_annual_rows(self.db, 2027, upto="2028-01") if r.name == "다라"]), 1)
         self.assertEqual(W.ps_rows_for_month(self.db, "2027-05")[0].record.kinds, [])   # 월별 기록은 그대로
 
+    def test_periods_amounts_and_prepaid(self):
+        """부가세 1기 예정~2기 확정 · 법인세/종소세 중간예납 · 정기신고, 납부 금액 · 기납부 불러오기."""
+        W = self.W
+        self.assertEqual([n for _c, n in W.PERIODS["부가가치세"]], ["1기 예정", "1기 확정", "2기 예정", "2기 확정"])
+        self.assertEqual([n for _c, n in W.PERIODS["법인세"]], ["중간예납", "정기신고"])
+        self.assertEqual(W.default_period("부가가치세", "2027-01"), (2026, "V2F"))
+        self.assertEqual(W.default_period("부가가치세", "2027-04"), (2027, "V1P"))
+        self.assertEqual(W.default_period("부가가치세", "2027-07"), (2027, "V1F"))
+        self.assertEqual(W.default_period("부가가치세", "2027-10"), (2027, "V2P"))
+        self.assertEqual(W.default_period("법인세", "2027-03"), (2026, "REG"))
+        self.assertEqual(W.default_period("법인세", "2027-08"), (2027, "MID"))
+        self.assertEqual(W.default_period("종합소득세", "2027-05"), (2026, "REG"))
+        self.assertEqual(W.default_period("종합소득세", "2027-11"), (2027, "MID"))
+        self.assertEqual((W.parse_amount("1,234,000원"), W.parse_amount(""), W.parse_amount("-500")), (1234000, 0, -500))
+        # 1기 예정에 납부 금액(예정고지) → 1기 확정 기납부로 불러오기
+        pk = W.period_key(2027, "V1P")
+        rows = W.rows_for_month(self.db, pk, "부가가치세")
+        gana = next(r for r in rows if r.name == "가나")
+        gana.record.pay_amount = 1_500_000
+        self.db.save_filing_record(gana.record)
+        again = next(r for r in W.rows_for_month(self.db, pk, "부가가치세") if r.name == "가나")
+        self.assertEqual(again.record.pay_amount, 1_500_000)                    # 저장됨
+        self.assertEqual(W.amount_totals(W.rows_for_month(self.db, pk, "부가가치세")), (1_500_000, 0))
+        self.assertEqual(W.pull_prepaid(self.db, "부가가치세", 2027, "V1F"), 1)
+        fk = W.period_key(2027, "V1F")
+        conf = next(r for r in W.rows_for_month(self.db, fk, "부가가치세") if r.name == "가나")
+        self.assertEqual((conf.record.prepaid_amount, conf.record.pay_amount), (1_500_000, 0))
+        # 이미 적은 기납부는 그대로 (덮어쓰기는 overwrite=True)
+        conf.record.prepaid_amount = 999
+        self.db.save_filing_record(conf.record)
+        self.assertEqual(W.pull_prepaid(self.db, "부가가치세", 2027, "V1F"), 0)
+        self.assertEqual(W.pull_prepaid(self.db, "부가가치세", 2027, "V1F", overwrite=True), 1)
+        self.assertEqual(W.pull_prepaid(self.db, "부가가치세", 2027, "V1P"), 0)  # 예정은 불러올 곳 없음
+        # 종합소득세: 중간예납 → 정기신고
+        mid = next(r for r in W.rows_for_month(self.db, W.period_key(2026, "MID"), "종합소득세") if r.name == "가나")
+        mid.record.pay_amount = 300_000
+        self.db.save_filing_record(mid.record)
+        self.assertEqual(W.pull_prepaid(self.db, "종합소득세", 2026, "REG"), 1)
+        reg = next(r for r in W.rows_for_month(self.db, W.period_key(2026, "REG"), "종합소득세") if r.name == "가나")
+        self.assertEqual(reg.record.prepaid_amount, 300_000)
+
+    def test_amount_columns_added_to_old_file(self):
+        """예전 데이터 파일(금액 칸 없음)을 열면 칸이 더해지고 기존 기록은 그대로."""
+        path = self.db.path
+        self.db.close()
+        import sqlite3
+        con = sqlite3.connect(path)
+        con.execute("CREATE TABLE fr_old AS SELECT target_id, month, kinds, filed, delivered, paid, skipped, memo,"
+                    " updated_at FROM filing_records")
+        con.execute("DROP TABLE filing_records")
+        con.execute("ALTER TABLE fr_old RENAME TO filing_records")
+        con.commit()
+        con.close()
+        self.db = Database(path)
+        cols = {r["name"] for r in self.db.conn.execute("PRAGMA table_info(filing_records)")}
+        self.assertTrue({"pay_amount", "prepaid_amount"} <= cols)
+
     def test_board_deadlines(self):
         W = self.W
         dl = W.deadlines("2027-03")

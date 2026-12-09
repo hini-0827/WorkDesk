@@ -166,6 +166,8 @@ CREATE TABLE IF NOT EXISTS filing_records (
     skipped    INTEGER NOT NULL DEFAULT 0,
     memo       TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL,
+    pay_amount     INTEGER NOT NULL DEFAULT 0,
+    prepaid_amount INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (target_id, month)
 );
 
@@ -228,6 +230,10 @@ class Database:
                          ("adjust_paid_date", "TEXT NOT NULL DEFAULT ''")):
             if col not in rcols:
                 self.conn.execute(f"ALTER TABLE receivables ADD COLUMN {col} {ddl}")
+        fcols = {r["name"] for r in self.conn.execute("PRAGMA table_info(filing_records)")}
+        for col in ("pay_amount", "prepaid_amount"):           # 부가세 · 법인세 · 종소세 납부 금액 · 기납부 금액
+            if col not in fcols:
+                self.conn.execute(f"ALTER TABLE filing_records ADD COLUMN {col} INTEGER NOT NULL DEFAULT 0")
         old_ver = int(self._get_meta("schema_version") or 0)
         if 0 < old_ver < 11:
             self._migrate_wht_to_targets()
@@ -755,15 +761,19 @@ class Database:
             out[r["target_id"]] = FilingRecord(target_id=r["target_id"], month=r["month"],
                                                kinds=[k for k in r["kinds"].split(",") if k],
                                                filed=bool(r["filed"]), delivered=bool(r["delivered"]),
-                                               paid=bool(r["paid"]), excluded=bool(r["skipped"]), memo=r["memo"])
+                                               paid=bool(r["paid"]), excluded=bool(r["skipped"]), memo=r["memo"],
+                                               pay_amount=int(r["pay_amount"] or 0),
+                                               prepaid_amount=int(r["prepaid_amount"] or 0))
         return out
 
     def save_filing_record(self, f: FilingRecord) -> None:
         with self.conn:
             self.conn.execute(
                 "INSERT INTO filing_records(target_id, month, kinds, filed, delivered, paid, skipped, memo,"
-                " updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(target_id, month) DO UPDATE SET"
+                " updated_at, pay_amount, prepaid_amount) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+                " ON CONFLICT(target_id, month) DO UPDATE SET"
                 " kinds=excluded.kinds, filed=excluded.filed, delivered=excluded.delivered, paid=excluded.paid,"
-                " skipped=excluded.skipped, memo=excluded.memo, updated_at=excluded.updated_at",
+                " skipped=excluded.skipped, memo=excluded.memo, updated_at=excluded.updated_at,"
+                " pay_amount=excluded.pay_amount, prepaid_amount=excluded.prepaid_amount",
                 (f.target_id, f.month, ",".join(f.kinds), int(f.filed), int(f.delivered), int(f.paid),
-                 int(f.excluded), f.memo, _now()))
+                 int(f.excluded), f.memo, _now(), int(f.pay_amount or 0), int(f.prepaid_amount or 0)))
