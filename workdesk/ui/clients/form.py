@@ -85,7 +85,6 @@ class ClientForm(QWidget):
 
         col.addWidget(self._build_basic())
         col.addWidget(self._build_wht())
-        col.addWidget(self._build_filing())
         col.addWidget(self._build_memo())
         col.addStretch(1)
 
@@ -252,20 +251,6 @@ class ClientForm(QWidget):
         self._fields["income_types"] = self.income_types
         return card
 
-    def _build_filing(self) -> Card:
-        """신고 관리의 세목별 신고 리스트에 올릴지 (체크한 세목 리스트에 올라감)."""
-        from ...core.filings import TAXES
-        card = Card()
-        card.body.addWidget(label("신고 대상", "sectionTitle"))
-        row = QHBoxLayout()
-        row.addWidget(_field_label("신고 리스트"))
-        row.addWidget(label("체크한 세목의 신고 관리 리스트에 올라갑니다", "muted"))
-        row.addStretch(1)
-        card.body.addLayout(row)
-        self.filing_taxes = ChoiceButtons(TAXES, multi=True)
-        card.body.addWidget(self.filing_taxes)
-        return card
-
     def _build_memo(self) -> Card:
         card = Card()
         card.body.addWidget(label("메모", "sectionTitle"))
@@ -289,7 +274,6 @@ class ClientForm(QWidget):
         self.fiscal_month.setCurrentIndex(0)
         self.wht_type.set_value(C.DEFAULT_WHT)
         self.income_types.set_values([])
-        self.filing_taxes.set_values([])
         self.memo.setPlainText("")
         self._set_rrn_state(original="")
         self._clear_all_errors()
@@ -322,7 +306,6 @@ class ClientForm(QWidget):
         self.fee.setText(format_fee(c.bookkeeping_fee))
         self.wht_type.set_value(c.wht_type)
         self.income_types.set_values(c.income_types)
-        self.filing_taxes.set_values(self.ctx.db.client_filing_taxes(c.id))
         self.memo.setPlainText(c.memo)
         self._set_rrn_state(original=self.ctx.db.get_rrn(c.id) if c.has_rrn else "")
         self._clear_all_errors()
@@ -501,7 +484,7 @@ class ClientForm(QWidget):
                 digits(c.zip_code),
                 c.rep_name.strip(), c.vat_type, c.status, c.rrn, digits(c.corp_reg_no), c.fiscal_month,
                 str(c.bookkeeping_fee),
-                c.wht_type, tuple(c.income_types), c.memo, tuple(sorted(self.filing_taxes.values())))
+                c.wht_type, tuple(c.income_types), c.memo)
 
     def is_dirty(self) -> bool:
         return self._snapshot is not None and self._state() != self._snapshot
@@ -560,7 +543,6 @@ class ClientForm(QWidget):
         except DuplicateError as e:
             self._show_errors([(e.field, str(e))])
             return False
-        db.set_client_filing_taxes(new_id, self.filing_taxes.values())
         self.load_client(new_id)
         self.saved.emit(new_id)
         return True

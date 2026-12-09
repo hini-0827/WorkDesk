@@ -208,7 +208,11 @@ class TargetDialog(QDialog):
                          ("부가세 구분", c.vat_type), ("원천신고유형", c.wht_type),
                          ("소득 종류", ", ".join(c.income_types) or "-")):
                 form.addRow(label(k, "muted"), QLabel(v))
-            lay.addWidget(label("거래처에 등록된 업체입니다. 거래처 정보는 거래처 탭에서 고칩니다.", "muted"))
+            if tax in W.AUTO_TAXES:
+                lay.addWidget(label("거래처 정보로 자동으로 올라온 업체입니다. 리스트에서 빼려면 거래처 탭에서 정보를 고치거나, "
+                                    "이 달만 집계에서 제외하세요.", "muted"))
+            else:
+                lay.addWidget(label("거래처에 등록된 업체입니다. 거래처 정보는 거래처 탭에서 고칩니다.", "muted"))
         else:
             self.name_edit = QLineEdit(row.target.name)
             self.rep_edit = QLineEdit(row.target.rep_name)
@@ -234,11 +238,12 @@ class TargetDialog(QDialog):
         self.exclude.setToolTip("체크하면 이 달 현황(신고 대상 · 신고 · 전달 · 납부)에서 세지 않습니다")
         lay.addWidget(self.exclude)
         btns = QHBoxLayout()
-        remove = QPushButton(" 리스트에서 빼기")
-        remove.setIcon(icons.icon("trash", theme.DANGER))
-        remove.setProperty("danger", True)
-        remove.clicked.connect(self._remove)
-        btns.addWidget(remove)
+        if c is None or tax not in W.AUTO_TAXES:     # 자동으로 올라온 거래처는 빼도 다시 올라오므로 단추 없음
+            remove = QPushButton(" 리스트에서 빼기")
+            remove.setIcon(icons.icon("trash", theme.DANGER))
+            remove.setProperty("danger", True)
+            remove.clicked.connect(self._remove)
+            btns.addWidget(remove)
         btns.addStretch(1)
         cancel = QPushButton(" 취소")
         cancel.setIcon(icons.icon("x", theme.TEXT_SUB))
@@ -279,7 +284,11 @@ class AddTargetDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(f"{tax} 신고 리스트에 추가")
         self.setMinimumWidth(420)
-        self.clients = [c for c in clients if c.id not in existing_ids]
+        self.tax = tax
+        self.auto = tax in W.AUTO_TAXES
+        # 자동 세목: 등록된 거래처는 거래처 정보로 정해지므로 고를 수 없게 하고, 이름이 같으면 이유를 알려 준다
+        self.all_clients = list(clients)
+        self.clients = [] if self.auto else [c for c in clients if c.id not in existing_ids]
         self.result_target: Optional[tuple] = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
@@ -299,6 +308,8 @@ class AddTargetDialog(QDialog):
         self.name.currentTextChanged.connect(self._sync)
         self.rep = QLineEdit()
         self.rep.setPlaceholderText("대표자 (거래처에 없는 업체만)")
+        if self.auto:
+            self.name.lineEdit().setPlaceholderText("거래처에 없는 업체의 상호명")
         form.addRow(label("상호명", "muted"), self.name)
         form.addRow(label("대표자", "muted"), self.rep)
         lay.addLayout(form)
@@ -328,7 +339,7 @@ class AddTargetDialog(QDialog):
         self.rep.setEnabled(c is None)
         if c is not None:
             self.rep.setText(c.rep_name)
-            self.hint.setText("등록된 거래처로 추가합니다. (거래처 화면의 ‘신고 대상’에도 체크됩니다)")
+            self.hint.setText("등록된 거래처로 추가합니다.")
         else:
             self.hint.setText("거래처에 없는 업체로 추가합니다." if self.name.currentText().strip() else "")
 
@@ -337,6 +348,17 @@ class AddTargetDialog(QDialog):
         if not text:
             QMessageBox.warning(self, "신고 리스트", "상호명을 입력하거나 거래처를 고르세요.")
             return
+        if self.auto:
+            from ...core.receivables import find_client_by_name
+            reg = find_client_by_name(self.all_clients, text)
+            if reg is not None:
+                why = W.auto_reason(reg, self.tax)
+                QMessageBox.information(
+                    self, "신고 리스트",
+                    f"‘{reg.name}’은(는) 등록된 거래처라 거래처 정보로 {self.tax} 리스트에 "
+                    + (f"자동으로 올라오지 않습니다 ({why}).\n거래처 탭에서 정보를 고치세요." if why
+                       else "이미 자동으로 올라와 있습니다."))
+                return
         c = self._match()
         self.result_target = (c.id, "", "") if c is not None else (None, text, self.rep.text().strip())
         self.accept()
@@ -487,7 +509,7 @@ class WithholdingPanel(TaxPanel):
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label("  거래처 화면의 ‘신고 대상’에서 원천세를 체크하거나 ‘추가’로 넣은 업체가 보입니다. "
+        card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
                                   "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서 바꿉니다.",
                                   "muted"))
         self.table = make_check_table(COLS, [C_NAME, C_REP, C_PAY],
@@ -588,7 +610,7 @@ class WithholdingPanel(TaxPanel):
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         if not self.rows:
             self.empty.setText("원천세 신고 리스트가 비어 있습니다.\n"
-                               "거래처 화면의 ‘신고 대상’에서 원천세를 체크하거나, 오른쪽 위 ‘추가’로 넣으세요.")
+                               "거래처의 원천신고유형을 정하거나(신고안함 제외), 오른쪽 위 ‘추가’로 넣으세요.")
         else:
             self.empty.setText("조건에 맞는 거래처가 없습니다.")
         self.empty.setVisible(not rows)
@@ -1137,7 +1159,10 @@ class TaxListPanel(TaxPanel):
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label(f"  거래처 화면의 ‘신고 대상’에서 {self.tax}를 체크하거나 ‘추가’로 넣은 업체가 보입니다. "
+        rule = {"부가가치세": "부가세 구분이 면세가 아니고 공익법인이 아닌 거래처",
+                "법인세": "구분이 법인(공익법인 포함)인 거래처",
+                "종합소득세": "구분이 개인인 거래처"}.get(self.tax, "거래처")
+        card.body.addWidget(label(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
                                   "상호명을 누르면 상세 · 집계 제외, 체크 칸은 눌러서 바꿉니다.", "muted"))
         self.table = make_check_table(GCOLS, [G_NAME, G_REP], list(range(G_STEP0, G_END)), [G_SEP])
         self.table.itemChanged.connect(self._on_item_changed)
@@ -1211,8 +1236,8 @@ class TaxListPanel(TaxPanel):
         self._filling = False
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
-        self.empty.setText(f"{self.tax} 신고 리스트가 비어 있습니다.\n거래처 화면의 ‘신고 대상’에서 {self.tax}를 체크하거나, "
-                           "오른쪽 위 ‘추가’로 넣으세요." if not self.rows else "조건에 맞는 업체가 없습니다.")
+        self.empty.setText(f"{self.tax} 신고 리스트가 비어 있습니다.\n거래처 정보에 맞는 거래처가 없습니다. "
+                           "오른쪽 위 ‘추가’로 넣을 수 있습니다." if not self.rows else "조건에 맞는 업체가 없습니다.")
         self.empty.setVisible(not rows)
         t.setVisible(bool(rows))
 

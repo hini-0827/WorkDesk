@@ -120,43 +120,73 @@ class WhtTests(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
-    def test_list_from_client_checks_and_manual(self):
+    def test_list_from_client_info_and_manual(self):
+        """거래처 정보로 자동: 원천세는 신고안함이 아니면(반기는 1·7월만), 폐업·이관은 제외 + 직접 추가."""
         W = self.W
         from workdesk.core.models import FilingTarget
-        self.assertEqual(W.rows_for_month(self.db, "2027-01"), [])              # 체크 전엔 빈 리스트
-        self.db.set_client_filing_taxes(self.a, ["원천세", "부가가치세"])         # 거래처 화면에서 체크
-        self.db.set_client_filing_taxes(self.b, ["원천세"])
-        self.assertEqual(sorted(self.db.client_filing_taxes(self.a)), ["부가가치세", "원천세"])
+        rows = W.rows_for_month(self.db, "2027-01")
+        self.assertEqual([r.name for r in rows], ["가나", "다라"])                # 마바(신고안함)·사아(폐업) 제외
         tid = self.db.save_filing_target(FilingTarget(tax="원천세", name="수동상회", rep_name="박"))   # 직접 추가
         rows = W.rows_for_month(self.db, "2027-01")
         self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
         self.assertEqual(rows[0].record.kinds, ["근로", "사업"])               # 거래처 소득 종류로 미리 체크
         self.assertTrue(rows[2].manual and rows[2].rep_name == "박")
         # 반기 업체(다라)는 1월·7월 신고분에만 원천세 리스트에 올라온다 (2·4월엔 빠짐)
-        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-01")], ["가나", "다라", "수동상회"])
         self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-07")], ["가나", "다라", "수동상회"])
         self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-04")], ["가나", "수동상회"])
+        self.assertEqual(len(W.rows_for_month(self.db, "2027-04", half_filter=False)), 3)
+        self.assertEqual(len(self.db.list_filing_targets("원천세")), 3)          # 여러 번 불러도 대상은 한 번만
         # 기록 · 급여일 · 집계 제외
         r = rows[0]
         r.target.pay_day = "25"
         self.db.save_filing_target(r.target)
-        r.record.filed, r.record.memo = True, "확인"
+        r.record.filed = True
         self.db.save_filing_record(r.record)
         man = rows[2]
         man.record.excluded = True
         self.db.save_filing_record(man.record)
         rows = W.rows_for_month(self.db, "2027-01")
-        self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
-        self.assertEqual((rows[0].payday, rows[0].record.filed, rows[0].record.memo, rows[0].saved), ("25", True, "확인", True))
+        self.assertEqual((rows[0].payday, rows[0].record.filed, rows[0].saved), ("25", True, True))
         self.assertTrue(rows[2].excluded)
         s = W.summarize(rows)
         self.assertEqual((s.total, s.filed, s.excluded), (2, 1, 1))             # 제외한 줄은 세지 않음
         self.assertFalse(W.rows_for_month(self.db, "2027-02")[0].record.filed)   # 달마다 따로
-        # 체크를 풀면 리스트에서 빠짐, 직접 추가 업체는 삭제로
-        self.db.set_client_filing_taxes(self.b, [])
+        # 거래처 정보를 신고안함으로 바꾸면 빠지고, 되돌리면 급여일·기록 그대로 다시
+        gana = self.db.get_client(self.a)
+        gana.wht_type = "신고안함"
+        self.db.update_client(gana)
+        self.assertNotIn("가나", [r.name for r in W.rows_for_month(self.db, "2027-01")])
+        gana.wht_type = "미설정"                                                # 미설정도 올라옴
+        self.db.update_client(gana)
+        back = next(r for r in W.rows_for_month(self.db, "2027-01") if r.name == "가나")
+        self.assertEqual((back.payday, back.record.filed), ("25", True))
         self.db.delete_filing_target(tid)
-        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-01")], ["가나"])
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-01")], ["가나", "다라"])
         self.assertEqual((W.payday_text("25"), W.payday_text("말일"), W.payday_text("")), ("25일", "말일", ""))
+
+    def test_auto_rules_other_taxes(self):
+        """법인 → 법인세, 개인 → 종합소득세, 부가세는 면세·공익법인 제외."""
+        W = self.W
+        from workdesk.core.models import Client
+        import workdesk.core.validators as V
+
+        def add(code, name, **kw):
+            b = next(f"3{code:0>8}" + str(i) for i in range(10) if V.biz_no_checksum_ok(f"3{code:0>8}" + str(i)))
+            base = dict(code=code, biz_no=b, name=name, client_type="법인", rep_name="대표", vat_type="일반",
+                        status="기장", fiscal_month=12)
+            base.update(kw)
+            return self.db.add_client(Client(**base))
+        add("11", "법인상사")
+        add("12", "면세법인", vat_type="면세")
+        add("13", "공익재단", client_type="공익법인", vat_type="일반")
+        add("14", "개인면세", client_type="개인", vat_type="면세", fiscal_month=None)
+        names = lambda tax: [r.name for r in W.rows_for_month(self.db, "2027-03", tax)]
+        self.assertEqual(names("법인세"), ["공익재단", "면세법인", "법인상사"])
+        self.assertEqual(names("종합소득세"), ["가나", "개인면세", "다라", "마바"])     # 개인 (폐업 사아 제외)
+        self.assertEqual(names("부가가치세"), ["가나", "다라", "마바", "법인상사"])     # 면세 · 공익법인 제외
+        c = next(x for x in self.db.list_clients() if x.name == "면세법인")
+        self.assertEqual(W.auto_reason(c, "부가가치세"), "부가세 구분이 면세")
+        self.assertFalse(W.auto_eligible(c, "지급명세서"))
 
     def test_migration_from_v117(self):
         """v1.17 에서 쓰던 원천세 대상(신고유형)·급여일·체크가 새 신고 리스트로 옮겨짐."""
@@ -223,9 +253,10 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(W.annual_months(2027)[0], "2027-02")
         self.assertEqual(W.annual_months(2027)[-1], "2028-01")
         self.assertEqual((W.default_annual_year("2028-02"), W.default_annual_year("2027-08")), (2027, 2027))
-        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2028-01"), [])
-        self.db.set_client_filing_taxes(self.b, ["원천세"])           # 다라: 소득 종류 없음 → 월별에 안 나옴
-        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2028-01"), [])
+        gana = self.db.get_client(self.a)
+        gana.wht_type = "신고안함"                                    # 가나는 빼고 다라만 본다
+        self.db.update_client(gana)
+        self.assertEqual(W.ps_annual_rows(self.db, 2027, upto="2028-01"), [])   # 다라: 소득 종류 없음 → 월별에 안 나옴
         dara = next(r for r in W.rows_for_month(self.db, "2027-05", half_filter=False) if r.name == "다라")
         dara.record.kinds = ["일용"]                                  # 5월 신고분(4월 지급)에만 일용
         self.db.save_filing_record(dara.record)

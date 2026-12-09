@@ -749,19 +749,14 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
                          ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
                           "납부"])                                                  # 메모 칸 없음
-        # 거래처 화면에서 '신고 대상 → 원천세'를 체크한 거래처가 리스트에 올라옴
+        # 원천신고유형이 신고안함이 아닌 거래처는 자동으로 리스트에 (거래처 화면의 '신고 대상'은 없어짐)
         from workdesk.core.models import Client as _WC
+        self.assertFalse(hasattr(clients.form, "filing_taxes"))
         wid = db.add_client(_WC(code="W100", biz_no=biz("513456789"), name="원천상사", client_type="개인",
                                 rep_name="원대표", vat_type="일반", status="기장", wht_type="당월",
                                 income_types=["근로(상용)"]))
         filing_page.refresh()
-        self.assertFalse(any(row.client and row.client.id == wid for row in wp.rows))      # 체크 전엔 없음
-        win.switch_to(3)
-        clients.open_client(wid)
-        clients.form.filing_taxes.set_values(["원천세"])
-        self.assertTrue(clients.form.is_dirty())
-        self.assertTrue(clients.form.save())
-        self.assertEqual(db.client_filing_taxes(wid), ["원천세"])
+        self.assertTrue(any(row.client and row.client.id == wid for row in wp.rows))       # 바로 올라옴
         win.switch_to(6)
         filing_page.select_tax("원천세")
 
@@ -851,17 +846,19 @@ class UiSmokeTest(unittest.TestCase):
             ap.refresh()
             self.assertIn("의료비", next(r for r in ap.rows if r.client and r.client.id == wid).record.kinds)
         ps_panel.set_mode("월별")
-        # 부가가치세 · 법인세 · 종합소득세에도 신고 리스트 + 추가
-        for tax in ("부가가치세", "법인세", "종합소득세"):
+        # 부가가치세 · 종합소득세: 개인 · 일반과세 '원천상사'가 자동으로, 법인세에는 없음
+        for tax in ("부가가치세", "종합소득세"):
             filing_page.select_tax(tax)
             gp = filing_page.panels[tax]
-            gp.add_target((wid, "", ""))
-            self.app.processEvents()
             gi = next(i for i, row in enumerate(gp.shown) if row.client and row.client.id == wid)
             gp.table.item(gi, FP.G_STEP0).setCheckState(Qt.CheckState.Checked)
             self.app.processEvents()
             self.assertIn("1 /", gp.t_filed.value.text())
-            self.assertIn(tax, db.client_filing_taxes(wid))
+        filing_page.select_tax("법인세")
+        self.assertFalse(any(row.client and row.client.id == wid for row in filing_page.panels["법인세"].rows))
+        filing_page.panels["법인세"].add_target((None, "직접법인", "최"))           # 거래처에 없는 업체는 추가
+        self.app.processEvents()
+        self.assertIn("직접법인", [row.name for row in filing_page.panels["법인세"].rows])
         filing_page.select_tax("원천세")
         filing_page.select_tax("부가가치세")
         self.assertIs(filing_page.stack.currentWidget(), filing_page.panels["부가가치세"])

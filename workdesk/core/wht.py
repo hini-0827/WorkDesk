@@ -69,18 +69,64 @@ def is_half_off_month(c: Optional[Client], month: str) -> bool:
     return bool(c is not None and c.wht_type in HALF_WHT and int(month[5:7]) not in HALF_MONTHS)
 
 
-def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = True) -> list[WhtRow]:
-    """그 세목 신고 리스트(거래처 화면에서 체크 + 직접 추가)와 그 달 기록. 집계 제외 줄은 맨 뒤로.
+# ---------------- 거래처 정보로 신고 리스트에 자동으로 올리기 ----------------
+AUTO_TAXES = ("원천세", "부가가치세", "법인세", "종합소득세")
 
-    원천세: 신고유형이 반기인 거래처는 1월·7월 신고분에만 리스트에 올린다 (half_filter=False 면 모든 달).
+
+def auto_reason(c: Client, tax: str) -> str:
+    """거래처가 그 세목 리스트에 자동으로 올라오지 않는 이유 ('' 이면 올라옴)."""
+    if c.status not in F.ACTIVE_STATUSES:
+        return f"상태가 {c.status}"
+    if tax == "원천세":
+        return "원천신고유형이 신고안함" if c.wht_type == "신고안함" else ""
+    if tax == "부가가치세":
+        if c.client_type == "공익법인":
+            return "공익법인"
+        return "부가세 구분이 면세" if c.vat_type == "면세" else ""
+    if tax == "법인세":
+        return "" if c.client_type in F.CORP_TYPES else f"구분이 {c.client_type or '미지정'}"
+    if tax == "종합소득세":
+        return "" if c.client_type == "개인" else f"구분이 {c.client_type or '미지정'}"
+    return "자동 대상 세목이 아님"
+
+
+def auto_eligible(c: Client, tax: str) -> bool:
+    """원천세: 신고안함이 아니면 / 부가가치세: 면세·공익법인 제외 / 법인세: 법인(공익법인 포함) / 종합소득세: 개인.
+    모두 상태가 기장·신고대리인 거래처만."""
+    return tax in AUTO_TAXES and not auto_reason(c, tax)
+
+
+def sync_auto_targets(db, tax: str, clients: Optional[list] = None) -> None:
+    """자동 대상 거래처 중 리스트 대상(급여일·기록을 붙이는 줄)이 아직 없는 곳은 만든다. 지우지는 않는다."""
+    if tax not in AUTO_TAXES:
+        return
+    clients = db.list_clients() if clients is None else clients
+    have = {t.client_id for t in db.list_filing_targets(tax) if t.client_id}
+    for c in clients:
+        if c.id not in have and auto_eligible(c, tax):
+            db.save_filing_target(FilingTarget(tax=tax, client_id=c.id))
+
+
+def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = True) -> list[WhtRow]:
+    """그 세목 신고 리스트와 그 달 기록. 집계 제외 줄은 맨 뒤로.
+
+    - 원천세 · 부가가치세 · 법인세 · 종합소득세: 거래처 정보로 자동 (auto_eligible) + 직접 추가한 업체
+    - 원천세: 신고유형이 반기인 거래처는 1월·7월 신고분에만 리스트에 올린다 (half_filter=False 면 모든 달).
     """
-    clients = {c.id: c for c in db.list_clients()}
+    client_list = db.list_clients()
+    clients = {c.id: c for c in client_list}
+    sync_auto_targets(db, tax, client_list)
     recs = db.filing_records(month)
     out = []
+    seen = set()
     for t in db.list_filing_targets(tax):
         c = clients.get(t.client_id) if t.client_id else None
         if t.client_id and c is None:
             continue
+        if c is not None and tax in AUTO_TAXES:
+            if not auto_eligible(c, tax) or c.id in seen:
+                continue
+            seen.add(c.id)
         if tax == "원천세" and half_filter and is_half_off_month(c, month):
             continue
         rec = recs.get(t.id)
