@@ -835,7 +835,7 @@ class UiSmokeTest(unittest.TestCase):
         # 지급명세서 연간: 월별에 신고내역이 있던 '원천상사'가 2027년 귀속에
         ps_panel.set_mode("연간")
         ap = ps_panel.annual
-        self.assertIs(filing_page.nav_stack.currentWidget(), ap.year_bar)          # 연간은 연도
+        self.assertTrue(ap.year_bar.isVisibleTo(ap))                               # 연간은 화면 안에 연도
         self.assertIs(ps_panel.inner.currentWidget(), ap)
         ap.set_year(2027)
         self.assertEqual([ap.table.horizontalHeaderItem(c).text() for c in range(ap.table.columnCount())],
@@ -847,7 +847,10 @@ class UiSmokeTest(unittest.TestCase):
             ap.refresh()
             self.assertIn("의료비", next(r for r in ap.rows if r.client and r.client.id == wid).record.kinds)
         ps_panel.set_mode("월별")
-        self.assertIs(filing_page.nav_stack.currentWidget(), filing_page.month_bar)
+        self.assertFalse(hasattr(filing_page, "nav_stack"))                       # 맨 위 기간 조절은 없음
+        pp.month_bar.changed.emit("2027-04")                                      # 화면 안에서 달 바꾸기
+        self.assertEqual((filing_page.month, pp.month, pp.month_bar.lb.text()), ("2027-04", "2027-04", "2027년 4월"))
+        pp.month_bar.changed.emit("2027-03")
         # 부가가치세 · 종합소득세: 개인 · 일반과세 '원천상사'가 자동으로, 법인세에는 없음
         for tax in ("부가가치세", "종합소득세"):
             filing_page.select_tax(tax)
@@ -861,12 +864,12 @@ class UiSmokeTest(unittest.TestCase):
         filing_page.select_tax("부가가치세")
         self.assertEqual(list(vp.period_seg.buttons), ["1기 예정", "1기 확정", "2기 예정", "2기 확정"])
         self.assertEqual(vp.cur_period(), (2027, "V1P"))                          # 3월 → 1기 예정
-        self.assertIs(filing_page.nav_stack.currentWidget(), vp.period_bar)        # 맨 위: 연도 + 1기 예정~2기 확정
+        self.assertTrue(vp.period_bar.isVisibleTo(vp))                             # 화면 안: 연도 + 1기 예정~2기 확정
         self.assertEqual(vp.year_lb.text(), "2027년 귀속")
         vp.set_period(2026, "V2F")
         self.assertEqual(vp.cur_period(), (2026, "V2F"))
         filing_page.select_tax("원천세")
-        self.assertIs(filing_page.nav_stack.currentWidget(), filing_page.month_bar)   # 원천세는 달
+        self.assertEqual(wp.month_bar.lb.text(), "2027년 3월")                      # 원천세는 화면 안에서 달
         filing_page.select_tax("부가가치세")
         self.assertEqual(vp.cur_period(), (2026, "V2F"))                          # 고른 기간 유지
         vp.set_period(2027, "V1P")

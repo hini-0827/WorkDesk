@@ -87,11 +87,7 @@ class BoardCard(QFrame):
 
 class TaxPanel(QWidget):
     """세목 화면의 기본 틀 (지금은 빈 칸)."""
-    nav_changed = Signal()          # 맨 위 기간 선택 모양이 바뀌어야 할 때 (지급명세서 월별 ↔ 연간)
-
-    def nav_widget(self) -> Optional[QWidget]:
-        """신고 관리 맨 위 기간 선택 자리에 놓을 위젯. None 이면 달 고르기(이전 달 · 다음 달)."""
-        return None
+    month_changed = Signal(str)     # 화면 안 달 고르기에서 달을 바꿨을 때 (원천세 · 지급명세서 월별이 함께 씀)
 
     def __init__(self, ctx: AppContext, tax: str, parent=None):
         super().__init__(parent)
@@ -459,6 +455,44 @@ C_STEP0 = C_SEP + 1
 C_END = C_STEP0 + len(W.STEPS)        # 신고·전달·납부 다음 (메모 칸은 없앰)
 
 
+class MonthBar(QWidget):
+    """화면 안의 달 고르기: ◀ 2027년 3월 ▶ · 이번 달."""
+    changed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.month = R.month_str(date.today())
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        prev_b = _flat_icon_button("chev-left", "이전 달")
+        next_b = _flat_icon_button("chev-right", "다음 달")
+        prev_b.clicked.connect(lambda: self.changed.emit(R.shift_month(self.month, -1)))
+        next_b.clicked.connect(lambda: self.changed.emit(R.shift_month(self.month, 1)))
+        self.lb = label("", "cardTitle")
+        for w in (prev_b, self.lb, next_b):
+            lay.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
+        lay.addSpacing(6)
+        this_b = QPushButton("이번 달")
+        this_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        this_b.clicked.connect(lambda: self.changed.emit(R.month_str(date.today())))
+        lay.addWidget(this_b, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.set_month(self.month)
+
+    def set_month(self, month: str) -> None:
+        self.month = month
+        self.lb.setText(f"{int(month[:4])}년 {int(month[5:7])}월")
+
+
+def nav_row(w: QWidget) -> QHBoxLayout:
+    """카드 맨 위 기간 선택 줄."""
+    row = QHBoxLayout()
+    row.setContentsMargins(12, 0, 12, 0)
+    row.addWidget(w)
+    row.addStretch(1)
+    return row
+
+
 class WithholdingPanel(TaxPanel):
     """원천세: 신고·전달·납부 현황 보드 + 거래처 목록."""
 
@@ -517,6 +551,9 @@ class WithholdingPanel(TaxPanel):
         self.add_btn.setToolTip("신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
+        self.month_bar = MonthBar()
+        self.month_bar.changed.connect(self.month_changed.emit)
+        card.body.addLayout(nav_row(self.month_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
                                   "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서 바꿉니다.",
@@ -534,6 +571,7 @@ class WithholdingPanel(TaxPanel):
 
     # ---------- 데이터 ----------
     def refresh(self) -> None:
+        self.month_bar.set_month(self.month)
         self.rows = W.rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
@@ -809,6 +847,9 @@ class PsMonthlyPanel(TaxPanel):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
+        self.month_bar = MonthBar()
+        self.month_bar.changed.connect(self.month_changed.emit)
+        card.body.addLayout(nav_row(self.month_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
                                   "체크한 업체가 자동으로 올라옵니다. 상호명을 누르면 상세 · 집계 제외.", "muted"))
@@ -823,6 +864,7 @@ class PsMonthlyPanel(TaxPanel):
         lay.addWidget(card, 1)
 
     def refresh(self) -> None:
+        self.month_bar.set_month(self.month)
         self.rows = W.ps_rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
@@ -987,6 +1029,7 @@ class PsAnnualPanel(TaxPanel):
         self.search.setMaximumWidth(240)
         self.search.textChanged.connect(lambda _t: self._fill())
         head.addWidget(self.search)
+        card.body.addLayout(nav_row(self.year_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  그 해 귀속 월별 지급명세서 리스트에 한 번이라도 신고내역이 있던 업체가 자동으로 올라옵니다. "
                                   "제출한 소득 칸을 눌러 체크하세요.", "muted"))
@@ -1089,6 +1132,7 @@ class PaymentStatementPanel(TaxPanel):
         lay.addLayout(top)
         self.monthly = PsMonthlyPanel(self.ctx, self.tax)
         self.annual = PsAnnualPanel(self.ctx, self.tax)
+        self.monthly.month_changed.connect(self.month_changed.emit)
         self.inner = QStackedWidget()
         self.inner.addWidget(self.monthly)
         self.inner.addWidget(self.annual)
@@ -1097,13 +1141,9 @@ class PaymentStatementPanel(TaxPanel):
     def current(self) -> TaxPanel:
         return self.annual if self.mode_seg.value() == "연간" else self.monthly
 
-    def nav_widget(self) -> Optional[QWidget]:
-        return self.annual.year_bar if self.mode_seg.value() == "연간" else None
-
     def set_mode(self, mode: str) -> None:
         self.mode_seg.set_value(mode)
         self.inner.setCurrentWidget(self.current())
-        self.nav_changed.emit()
         self.refresh()
 
     def set_month(self, month: str) -> None:
@@ -1213,6 +1253,7 @@ class TaxListPanel(TaxPanel):
         self.add_btn.setToolTip(f"{self.tax} 신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
+        card.body.addLayout(nav_row(self.period_bar))
         card.body.addLayout(head)
         rule = {"부가가치세": "부가세 구분이 면세가 아니고 공익법인이 아닌 거래처",
                 "법인세": "구분이 법인(공익법인 포함)인 거래처",
@@ -1251,9 +1292,6 @@ class TaxListPanel(TaxPanel):
         code = next((c for c, n in W.PERIODS.get(self.tax, []) if n == name), None)
         if code is not None:
             self.set_period(self.cur_period()[0], code)
-
-    def nav_widget(self) -> Optional[QWidget]:
-        return self.period_bar
 
     def refresh(self) -> None:
         if self.year is None or self.code is None:     # 처음 열 때는 그 달에 맞는 신고로, 그 뒤로는 고른 기간 유지
@@ -1419,28 +1457,6 @@ class FilingPage(BasePage):
         top = QHBoxLayout()
         top.setSpacing(6)
         top.addWidget(label("신고 관리", "pageTitle"))
-        top.addSpacing(14)
-        # 기간 선택: 원천세 · 지급명세서(월별) → 달, 부가가치세 → 연도 + 1기 예정~2기 확정,
-        # 법인세 · 종합소득세 → 연도 + 중간예납 · 정기신고, 지급명세서(연간) → 연도
-        self.month_bar = QWidget()
-        mb = QHBoxLayout(self.month_bar)
-        mb.setContentsMargins(0, 0, 0, 0)
-        mb.setSpacing(6)
-        prev_b = _flat_icon_button("chev-left", "이전 달")
-        next_b = _flat_icon_button("chev-right", "다음 달")
-        prev_b.clicked.connect(lambda: self.set_month(R.shift_month(self.month, -1)))
-        next_b.clicked.connect(lambda: self.set_month(R.shift_month(self.month, 1)))
-        self.month_lb = label("", "cardTitle")
-        this_b = QPushButton("이번 달")
-        this_b.setCursor(Qt.CursorShape.PointingHandCursor)
-        this_b.clicked.connect(lambda: self.set_month(R.month_str(date.today())))
-        for w in (prev_b, self.month_lb, next_b):
-            mb.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
-        mb.addSpacing(6)
-        mb.addWidget(this_b, 0, Qt.AlignmentFlag.AlignVCenter)
-        self.nav_stack = QStackedWidget()
-        self.nav_stack.addWidget(self.month_bar)
-        top.addWidget(self.nav_stack, 0, Qt.AlignmentFlag.AlignVCenter)
         top.addStretch(1)
         root.addLayout(top)
 
@@ -1461,7 +1477,7 @@ class FilingPage(BasePage):
             p = PANELS.get(t, TaxPanel)(ctx, t)
             self.stack.addWidget(p)
             self.panels[t] = p
-            p.nav_changed.connect(self._sync_nav)
+            p.month_changed.connect(self.set_month)
         root.addWidget(self.stack, 1)
         ctx.clients_changed.connect(self.refresh)
         self.select_tax(self.tax)
@@ -1478,24 +1494,9 @@ class FilingPage(BasePage):
         for t, c in self.cards.items():
             c.set_selected(t == tax)
         self.stack.setCurrentWidget(self.panels[tax])
-        self._sync_nav()
         self.refresh()
 
-    def _sync_nav(self) -> None:
-        """맨 위 기간 선택을 그 세목에 맞게 (달 / 연도 + 신고 구분 / 연도)."""
-        w = self.panels[self.tax].nav_widget() or self.month_bar
-        if self.nav_stack.indexOf(w) < 0:
-            self.nav_stack.addWidget(w)
-        self.nav_stack.setCurrentWidget(w)
-        for i in range(self.nav_stack.count()):         # 보이는 것 크기에 맞게
-            x = self.nav_stack.widget(i)
-            x.setSizePolicy(QSizePolicy.Policy.Preferred if x is w else QSizePolicy.Policy.Ignored,
-                            QSizePolicy.Policy.Preferred if x is w else QSizePolicy.Policy.Ignored)
-        self.nav_stack.adjustSize()
-
     def refresh(self) -> None:
-        y, m = int(self.month[:4]), int(self.month[5:7])
-        self.month_lb.setText(f"{y}년 {m}월")
         dl = W.deadlines(self.month)
         for t, c in self.cards.items():
             c.set_deadline(dl.get(t, []))
