@@ -85,16 +85,16 @@ QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; bo
 QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
 QPushButton#NavButton {{
-    text-align: left; padding: 7px 12px; border: 1px solid transparent; border-radius: 8px;
-    background: transparent; color: {TEXT}; font-size: {px}px; font-weight: 600;
+    text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px;
+    background: transparent; color: {TEXT}; font-size: {px + 1}px; font-weight: 600;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#NavButton:checked {{
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
 QPushButton#NavSubButton {{
-    text-align: left; padding: 4px 12px 4px 37px; border: none; border-radius: 6px;
-    background: transparent; color: {TEXT_SUB}; font-size: {max(px - 1, 11)}px; font-weight: 600;
+    text-align: left; padding: 5px 12px 5px 39px; border: none; border-radius: 6px;
+    background: transparent; color: {TEXT_SUB}; font-size: {px}px; font-weight: 600;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QToolButton#NavFold {{ border: none; border-radius: 5px; background: transparent; padding: 0px; }}
