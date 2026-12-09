@@ -54,6 +54,11 @@ class UpdaterTests(unittest.TestCase):
 
             def __exit__(self, *a):
                 return False
+        # 빌드 서버는 테스트 중 실제 확인을 끄려고 WORKDESK_NO_UPDATE_CHECK 를 켜 두므로, 이 테스트에서만 끈다
+        env = mock.patch.dict(os.environ)
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("WORKDESK_NO_UPDATE_CHECK", None)
         with mock.patch.object(updater.urllib.request, "urlopen", lambda *a, **k: _R(data)):
             info, ok = updater.check_latest_status("1.0.0")
             self.assertTrue(ok and info.version == "9.0.0")
