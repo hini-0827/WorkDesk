@@ -8,10 +8,10 @@ from typing import Optional
 from . import filings as F
 from .models import Client, FilingRecord, FilingTarget
 
-KINDS = ["근로", "일용", "사업", "퇴직", "이자배당"]
+KINDS = ["근로", "일용", "사업", "퇴직", "기타", "이자배당"]
 STEPS = [("filed", "신고"), ("delivered", "전달"), ("paid", "납부")]
 # 거래처 정보의 소득 종류 → 원천세 화면의 체크 항목 (처음 보일 때 미리 체크)
-_FROM_CLIENT = {"근로(상용)": "근로", "일용": "일용", "사업": "사업", "이자배당": "이자배당"}
+_FROM_CLIENT = {"근로(상용)": "근로", "일용": "일용", "사업": "사업", "기타": "기타", "이자배당": "이자배당"}
 PAYDAY_CHOICES = [""] + [f"{d}" for d in range(1, 32)] + ["말일"]
 
 
@@ -135,3 +135,102 @@ def deadlines(month: str) -> dict[str, list[tuple[date, str]]]:
 def first_deadline(month: str, tax: str) -> Optional[tuple[date, str]]:
     lst = deadlines(month).get(tax) or []
     return lst[0] if lst else None
+
+
+# ---------------- 지급명세서 (월별: 간이지급명세서 · 일용근로소득) ----------------
+PS_KINDS = ["근로", "일용", "사업", "기타"]      # 원천세에서 이 소득을 체크하면 같은 달 지급명세서 월별에 자동으로
+
+
+def _key(client: Optional[Client], name: str) -> tuple:
+    return ("c", client.id) if client is not None else ("n", "".join(name.split()).casefold())
+
+
+@dataclass
+class PsRow:
+    """지급명세서 월별 리스트의 한 줄.
+
+    derived: 원천세 리스트에서 근로·일용·사업·기타를 체크해 자동으로 올라온 줄 (소득 종류는 원천세 체크를 따름)
+    target: 지급명세서 리스트의 대상 (자동으로 올라온 줄은 처음 체크할 때 만들어짐)
+    """
+    name: str
+    rep_name: str
+    client: Optional[Client]
+    target: Optional[FilingTarget]
+    record: FilingRecord
+    derived: bool
+    wht_kinds: list
+
+    @property
+    def kinds(self) -> list:
+        return self.wht_kinds if self.derived else [k for k in self.record.kinds if k in PS_KINDS]
+
+    @property
+    def excluded(self) -> bool:
+        return self.record.excluded
+
+    @property
+    def done(self) -> bool:
+        return self.record.filed
+
+
+def ps_rows_for_month(db, month: str) -> list[PsRow]:
+    """그 달 지급명세서 월별 리스트: 원천세에서 근로·일용·사업·기타를 체크한 업체(자동) + 지급명세서 리스트(체크·직접 추가)."""
+    clients = {c.id: c for c in db.list_clients()}
+    recs = db.filing_records(month)
+    own = {}
+    for t in db.list_filing_targets("지급명세서"):
+        c = clients.get(t.client_id) if t.client_id else None
+        if t.client_id and c is None:
+            continue
+        own[_key(c, t.name)] = (t, c)
+    out: list[PsRow] = []
+    used = set()
+    for w in rows_for_month(db, month, "원천세"):
+        kinds = [k for k in w.record.kinds if k in PS_KINDS]
+        if not kinds:
+            continue
+        k = _key(w.client, w.name)
+        t = own.get(k, (None, None))[0]
+        used.add(k)
+        rec = recs.get(t.id) if t else None
+        rec = rec or FilingRecord(target_id=t.id if t else 0, month=month)
+        out.append(PsRow(w.name, w.rep_name, w.client, t, rec, True, kinds))
+    for k, (t, c) in own.items():
+        if k in used:
+            continue
+        rec = recs.get(t.id)
+        if rec is None:
+            rec = FilingRecord(target_id=t.id, month=month,
+                               kinds=[x for x in (default_kinds(c) if c else []) if x in PS_KINDS])
+        out.append(PsRow(c.name if c else t.name, c.rep_name if c else t.rep_name, c, t, rec, False, []))
+    out.sort(key=lambda r: (r.excluded, "".join(r.name.split()).casefold()))
+    return out
+
+
+def ensure_ps_target(db, row: PsRow) -> FilingTarget:
+    """자동으로 올라온 줄을 처음 고칠 때 지급명세서 리스트 대상을 만든다."""
+    if row.target is None:
+        t = FilingTarget(tax="지급명세서", client_id=row.client.id if row.client else None,
+                         name="" if row.client else row.name, rep_name="" if row.client else row.rep_name)
+        db.save_filing_target(t)
+        row.target = t
+        row.record.target_id = t.id
+    return row.target
+
+
+@dataclass
+class PsSummary:
+    total: int = 0
+    filed: int = 0
+    excluded: int = 0
+
+
+def ps_summarize(rows: list[PsRow]) -> PsSummary:
+    s = PsSummary()
+    for r in rows:
+        if r.excluded:
+            s.excluded += 1
+            continue
+        s.total += 1
+        s.filed += r.record.filed
+    return s

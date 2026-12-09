@@ -175,6 +175,43 @@ class WhtTests(unittest.TestCase):
         self.db = Database(path)                                                  # 다시 열어도 두 번 옮기지 않음
         self.assertEqual(len(self.db.list_filing_targets("원천세")), 2)
 
+    def test_payment_statements_follow_wht(self):
+        W = self.W
+        from workdesk.core.models import FilingTarget
+        self.assertEqual(W.KINDS, ["근로", "일용", "사업", "퇴직", "기타", "이자배당"])
+        self.db.set_client_filing_taxes(self.a, ["원천세"])           # 가나: 근로·사업 (거래처 소득 종류)
+        self.db.set_client_filing_taxes(self.b, ["원천세"])           # 다라: 소득 종류 없음
+        ps = W.ps_rows_for_month(self.db, "2027-03")
+        self.assertEqual([(r.name, r.kinds, r.derived) for r in ps], [("가나", ["근로", "사업"], True)])
+        # 원천세에서 다라에 일용 체크 → 지급명세서에도 자동
+        dara = next(r for r in W.rows_for_month(self.db, "2027-03") if r.name == "다라")
+        dara.record.kinds = ["일용", "퇴직"]
+        self.db.save_filing_record(dara.record)
+        ps = W.ps_rows_for_month(self.db, "2027-03")
+        self.assertEqual([(r.name, r.kinds) for r in ps], [("가나", ["근로", "사업"]), ("다라", ["일용"])])
+        self.assertEqual(W.ps_rows_for_month(self.db, "2027-04")[1:], [])           # 4월 다라는 아직 체크 없음
+        # 자동 줄을 제출 체크 → 지급명세서 대상이 만들어지고 기록 저장
+        row = ps[1]
+        self.assertIsNone(row.target)
+        W.ensure_ps_target(self.db, row)
+        row.record.filed = True
+        self.db.save_filing_record(row.record)
+        ps = W.ps_rows_for_month(self.db, "2027-03")
+        self.assertTrue(next(r for r in ps if r.name == "다라").record.filed)
+        self.assertEqual(len([r for r in ps if r.name == "다라"]), 1)               # 중복 없음
+        s = W.ps_summarize(ps)
+        self.assertEqual((s.total, s.filed), (2, 1))
+        # 직접 추가(원천세 없음)
+        self.db.save_filing_target(FilingTarget(tax="지급명세서", name="지급만상회", rep_name="최"))
+        ps = W.ps_rows_for_month(self.db, "2027-03")
+        man = next(r for r in ps if r.name == "지급만상회")
+        self.assertFalse(man.derived)
+        # 원천세 체크를 풀면 자동 줄은 빠짐 (대상이 만들어진 경우엔 지급명세서 리스트에 남음)
+        gana = next(r for r in W.rows_for_month(self.db, "2027-03") if r.name == "가나")
+        gana.record.kinds = ["퇴직"]
+        self.db.save_filing_record(gana.record)
+        self.assertNotIn("가나", [r.name for r in W.ps_rows_for_month(self.db, "2027-03")])
+
     def test_board_deadlines(self):
         W = self.W
         dl = W.deadlines("2027-03")

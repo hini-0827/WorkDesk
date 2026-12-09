@@ -813,6 +813,39 @@ class UiSmokeTest(unittest.TestCase):
         cdlg = FP.TargetDialog(next(row for row in wp.rows if row.client and row.client.id == wid), wp.month, wp)
         self.assertIsNone(cdlg.name_edit)                                          # 거래처 업체는 상세만
         cdlg.reject()
+        # 원천세 표: 설정 글꼴, 기타 칸, 이자배당 | 신고 사이 구분선, 체크 칸 고르게
+        self.assertEqual(wp.table.font().family(), self.app.font().family())
+        heads = [wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())]
+        self.assertEqual(heads[FP.C_KIND0:FP.C_MEMO], ["근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달", "납부"])
+        self.assertEqual(wp.table.columnWidth(FP.C_SEP), FP.SEP_W)
+        wp.table.resize(1200, 400)
+        self.app.processEvents()
+        widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_MEMO))]
+        self.assertLessEqual(max(widths) - min(widths), 2)                         # 체크 칸 폭이 고름
+        # 지급명세서 월별: 원천세에서 근로를 체크한 '원천상사'가 자동으로
+        filing_page.select_tax("지급명세서")
+        pp = filing_page.panels["지급명세서"]
+        self.assertIs(filing_page.stack.currentWidget(), pp)
+        prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
+        self.assertTrue(pp.shown[prow].derived)
+        self.assertEqual(pp.table.item(prow, FP.P_KIND0).checkState(), Qt.CheckState.Checked)   # 근로
+        pp.table.item(prow, FP.P_FILED).setCheckState(Qt.CheckState.Checked)       # 제출
+        self.app.processEvents()
+        self.assertIn("1 /", pp.t_filed.value.text())
+        pp.refresh()
+        self.assertTrue(next(row for row in pp.rows if row.client and row.client.id == wid).record.filed)
+        # 부가가치세 · 법인세 · 종합소득세에도 신고 리스트 + 추가
+        for tax in ("부가가치세", "법인세", "종합소득세"):
+            filing_page.select_tax(tax)
+            gp = filing_page.panels[tax]
+            gp.add_target((wid, "", ""))
+            self.app.processEvents()
+            gi = next(i for i, row in enumerate(gp.shown) if row.client and row.client.id == wid)
+            gp.table.item(gi, FP.G_STEP0).setCheckState(Qt.CheckState.Checked)
+            self.app.processEvents()
+            self.assertIn("1 /", gp.t_filed.value.text())
+            self.assertIn(tax, db.client_filing_taxes(wid))
+        filing_page.select_tax("원천세")
         filing_page.select_tax("부가가치세")
         self.assertIs(filing_page.stack.currentWidget(), filing_page.panels["부가가치세"])
         self.assertTrue(filing_page.cards["부가가치세"].property("selected"))
