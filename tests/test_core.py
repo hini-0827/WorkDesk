@@ -236,11 +236,16 @@ class QueryTests(unittest.TestCase):
             mk(6, "바다재단", "최", "공익법인", vat_type="면세", wht_type="반기"),
         ]
 
-    def test_sidebar_order_groups_same_rep(self):
+    def test_sidebar_order_by_code(self):
         order = query.sidebar_order(self.cs)
         names = [[c.name for c in cl] for cl in order["개인"]]
-        # 가나상사(이영희) → 나무식당(박민수) → [다라상회, 하늘마트](김철수) 순
-        self.assertEqual(names, [["가나상사"], ["나무식당"], ["다라상회", "하늘마트"]])
+        # 거래처코드 오름차순 C1 → C2 → C3 → C4 (바로 이어지는 같은 대표자만 묶음)
+        self.assertEqual(names, [["다라상회"], ["가나상사"], ["하늘마트"], ["나무식당"]])
+        mk = lambda i, code, rep: client(id=i, code=code, name=f"상호{i}", rep_name=rep,  # noqa
+                                         client_type="개인", biz_no=make_biz(f"{i + 100:09d}"))
+        cs = [mk(1, "10", "갑"), mk(2, "2", "을"), mk(3, "3", "을"), mk(4, "A10", "병"), mk(5, "A2", "정")]
+        order2 = query.sidebar_order(cs)
+        self.assertEqual([[c.code for c in cl] for cl in order2["개인"]], [["2", "3"], ["10"], ["A2"], ["A10"]])
         self.assertEqual([c.name for c in query.flat_sidebar_order(self.cs)][:1], ["가람(주)"])
         # 공익법인은 따로 분류하지 않고 법인 그룹에 들어간다
         self.assertEqual(set(order), {"법인", "개인"})

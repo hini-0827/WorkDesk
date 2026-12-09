@@ -61,21 +61,27 @@ def _name_key(s: str):
     return (_norm(s), s)
 
 
-def sidebar_order(clients: list[Client]) -> dict[str, list[list[Client]]]:
-    """사이드바 분류(법인[공익법인 포함]/개인)로 묶고, 그 안에서 '대표자 묶음' 목록을 돌려준다.
+def code_key(c: Client):
+    """거래처코드 오름차순 (숫자 부분은 숫자로 비교: 2 < 10, 'A2' < 'A10')."""
+    import re
+    parts = re.split(r"(\d+)", (c.code or "").strip().casefold())
+    return ([(0, int(p), "") if p.isdigit() else (1, 0, p) for p in parts if p != ""], _name_key(c.name))
 
-    - 묶음 안: 상호명 가나다순
-    - 묶음끼리: 각 묶음의 가장 앞선 상호명 기준 가나다순
-    → 업체명 가나다순을 유지하면서 동일 대표자의 거래처가 흩어지지 않는다.
+
+def sidebar_order(clients: list[Client]) -> dict[str, list[list[Client]]]:
+    """사이드바 분류(법인[공익법인 포함]/개인)로 묶고, 그 안에서 거래처코드 오름차순.
+
+    바로 이어지는 거래처의 대표자가 같으면 한 묶음(목록에서 묶음 표시)으로 돌려준다.
     """
     result: dict[str, list[list[Client]]] = {}
     for group, types in C.SIDEBAR_GROUPS:
-        same_type = [c for c in clients if c.client_type in types]
-        groups: dict[str, list[Client]] = {}
+        same_type = sorted((c for c in clients if c.client_type in types), key=code_key)
+        clusters: list[list[Client]] = []
         for c in same_type:
-            groups.setdefault(_norm(c.rep_name), []).append(c)
-        clusters = [sorted(g, key=lambda c: (_name_key(c.name), c.biz_no)) for g in groups.values()]
-        clusters.sort(key=lambda g: (_name_key(g[0].name), _norm(g[0].rep_name)))
+            if clusters and _norm(clusters[-1][-1].rep_name) == _norm(c.rep_name) and _norm(c.rep_name):
+                clusters[-1].append(c)
+            else:
+                clusters.append([c])
         result[group] = clusters
     return result
 
