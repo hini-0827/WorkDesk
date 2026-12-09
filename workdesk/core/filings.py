@@ -14,7 +14,8 @@
              근로(상용) → 간이지급명세서 1월 말일(7~12월분)·7월 말일(1~6월분), 연간 지급명세서 3월 10일
              이자배당 → 연간 지급명세서 2월 말일
 - 부가가치세: 일반과세 법인 → 1·4·7·10월 25일 (확정·예정), 일반과세 개인 → 1·7월 25일 (확정)
-             간이과세 → 1월 25일 (연 1회), 면세 개인 → 2월 10일 사업장현황신고
+             간이과세 → 1월 25일 (연 1회)
+- 면세: 면세 개인사업자 → 2월 10일 사업장현황신고 (전년 귀속)
 - 법인세: 법인(공익법인 포함) → 결산월 + 3개월 말일 (12월 결산 → 3월 31일), 중간예납 결산월 + 8개월 말일
 - 종합소득세: 개인 → 5월 31일 (전년 귀속)
 """
@@ -29,7 +30,7 @@ from . import constants as C
 from .models import Client
 from .recurrence import next_weekday
 
-TAXES = ["원천세", "지급명세서", "부가가치세", "법인세", "종합소득세"]
+TAXES = ["원천세", "지급명세서", "부가가치세", "면세", "법인세", "종합소득세"]
 ACTIVE_STATUSES = ("기장", "신고대리")
 MONTHLY_WHT = ("당월", "익월", "당월+익월")
 HALF_WHT = ("반기", "반기(익월)")
@@ -135,8 +136,13 @@ def vat(c: Client, y: int, m: int) -> list[Filing]:
     elif t == "간이" and m == 1:
         return [Filing("부가가치세", c, "부가가치세 확정신고 (간이과세)", f"{y - 1}년", _due(y, 1, 25),
                        f"VAT-S-{y - 1}")]
-    elif t == "면세" and m == 2 and not is_corp(c):
-        return [Filing("부가가치세", c, "사업장현황신고 (면세 개인)", f"{y - 1}년", _due(y, 2, 10),
+    return []
+
+
+def exempt(c: Client, y: int, m: int) -> list[Filing]:
+    """면세 개인사업자 사업장현황신고: 2월 10일 (전년 귀속)."""
+    if c.vat_type == "면세" and m == 2 and not is_corp(c):
+        return [Filing("면세", c, "사업장현황신고 (면세 개인)", f"{y - 1}년", _due(y, 2, 10),
                        f"VAT-EX-{y - 1}")]
     return []
 
@@ -169,7 +175,7 @@ def income_tax(c: Client, y: int, m: int) -> list[Filing]:
                    "성실신고확인 대상이면 6월 말일까지")]
 
 
-RULES = {"원천세": withholding, "지급명세서": payment_statements, "부가가치세": vat,
+RULES = {"원천세": withholding, "지급명세서": payment_statements, "부가가치세": vat, "면세": exempt,
          "법인세": corporate_tax, "종합소득세": income_tax}
 
 

@@ -810,7 +810,7 @@ class UiSmokeTest(unittest.TestCase):
         from workdesk.core import wht as WH
         win.switch_to(6)
         self.assertIs(win.stack.currentWidget(), filing_page)
-        self.assertEqual(list(filing_page.cards), ["원천세", "지급명세서", "부가가치세", "법인세", "종합소득세"])
+        self.assertEqual(list(filing_page.cards), ["원천세", "지급명세서", "부가가치세", "면세", "법인세", "종합소득세"])
         self.assertLessEqual(filing_page.cards["원천세"].height(), 60)               # 예전의 절반 정도
         from PySide6.QtWidgets import QLabel as _QL
         self.assertFalse(any(not lb.pixmap().isNull() for lb in filing_page.cards["원천세"].findChildren(_QL)))
@@ -1052,7 +1052,7 @@ class UiSmokeTest(unittest.TestCase):
             self.assertFalse(wp.empty.isHidden())
         wp.view_seg.set_value("전체")
         wp._fill()
-        for tax in ("지급명세서", "부가가치세", "법인세", "종합소득세"):
+        for tax in ("지급명세서", "부가가치세", "면세", "법인세", "종합소득세"):
             filing_page.select_tax(tax)
             panel = filing_page.panels[tax]
             panel = getattr(panel, "monthly", panel)
@@ -1068,6 +1068,13 @@ class UiSmokeTest(unittest.TestCase):
             self.assertFalse(cp.table.isColumnHidden(FP.G_PRE))
         filing_page.select_tax("부가가치세")
         self.assertFalse(filing_page.panels["부가가치세"].table.isColumnHidden(FP.G_PRE))
+        # 면세(사업장현황신고): 부가가치세와 법인세 사이, 낼 세금이 없어 금액 칸 없음
+        filing_page.select_tax("면세")
+        xp = filing_page.panels["면세"]
+        self.assertIs(filing_page.stack.currentWidget(), xp)
+        self.assertTrue(xp.table.isColumnHidden(FP.G_PAY) and xp.table.isColumnHidden(FP.G_PRE))
+        self.assertIn("사업장현황신고", xp.title.text())
+        self.assertFalse(filing_page.panels["법인세"].table.isColumnHidden(FP.G_PAY))
         filing_page.select_tax("원천세")
 
         # 전체 검색 (탭 바 맨 위): 모든 탭에서 찾고, 누르면 그 탭으로

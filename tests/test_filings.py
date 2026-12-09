@@ -55,8 +55,11 @@ class FilingRuleTests(unittest.TestCase):
                          ["개인", "법인"])
         self.assertEqual(sorted(f.client.name for f in F.filings_for_month(cs, "2027-01", "부가가치세")),
                          ["간이", "개인", "법인"])
-        self.assertEqual([f.title for f in F.filings_for_month(cs, "2027-02", "부가가치세")],
+        self.assertEqual(F.filings_for_month(cs, "2027-02", "부가가치세"), [])
+        self.assertEqual([f.title for f in F.filings_for_month(cs, "2027-02", "면세")],      # 면세는 따로
                          ["사업장현황신고 (면세 개인)"])
+        self.assertEqual(F.filings_for_month([mk(5, "면세법인", client_type="법인", vat_type="면세")], "2027-02", "면세"), [])
+        self.assertEqual(F.TAXES, ["원천세", "지급명세서", "부가가치세", "면세", "법인세", "종합소득세"])
         self.assertEqual(F.filings_for_month([ind], "2027-07", "부가가치세")[0].due, date(2027, 7, 26))  # 일→월
 
     def test_corporate_tax(self):
@@ -189,6 +192,10 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(names("법인세"), ["공익재단", "면세법인", "법인상사"])
         self.assertEqual(names("종합소득세"), ["가나", "개인면세", "다라", "마바"])     # 개인 (폐업 사아 제외)
         self.assertEqual(names("부가가치세"), ["가나", "다라", "마바", "법인상사"])     # 면세 · 공익법인 제외
+        self.assertEqual(names("면세"), ["개인면세"])                                  # 면세 개인사업자만
+        self.assertEqual(W.default_period("면세", "2027-02"), (2026, "REG"))
+        self.assertEqual(W.default_period("면세", "2027-09"), (2027, "REG"))
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, W.period_key(2026, "REG"), "면세")], ["개인면세"])
         c = next(x for x in self.db.list_clients() if x.name == "면세법인")
         self.assertEqual(W.auto_reason(c, "부가가치세"), "부가세 구분이 면세")
         self.assertFalse(W.auto_eligible(c, "지급명세서"))
@@ -357,6 +364,8 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(W.deadlines("2027-07")["부가가치세"][0][0], date(2027, 7, 26))   # 25일 일요일 → 26일
         self.assertEqual(W.first_deadline("2027-05", "종합소득세")[0], date(2027, 5, 31))
         self.assertIsNone(W.first_deadline("2027-06", "부가가치세"))
+        self.assertEqual(W.deadlines("2027-02")["면세"], [(date(2027, 2, 10), "사업장현황신고")])
+        self.assertEqual(W.deadlines("2027-02")["부가가치세"], [])
 
 
 

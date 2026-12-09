@@ -1,4 +1,4 @@
-"""신고 관리 탭: 맨 위 세목 보드(원천세 · 지급명세서 · 부가가치세 · 법인세 · 종합소득세, 그 달 마감일 표시)에서
+"""신고 관리 탭: 맨 위 세목 보드(원천세 · 지급명세서 · 부가가치세 · 면세 · 법인세 · 종합소득세, 그 달 마감일 표시)에서
 세목을 고르면 아래에 그 세목 화면이 열린다.
 
 - 원천세: 신고·전달·납부 현황 보드 + 거래처 목록 (급여일 · 소득 종류 체크 · 신고/전달/납부 체크)
@@ -1640,7 +1640,8 @@ GCOLS = ["", "상호명", "대표자", "납부 금액", "기납부 금액", ""] 
 G_SEL = 0
 G_NAME, G_REP, G_PAY, G_PRE, G_SEP = 1, 2, 3, 4, 5
 G_STEP0 = 6
-NO_PREPAID = {("법인세", "MID"), ("종합소득세", "MID")}     # 중간예납 리스트에는 기납부 금액 칸 없음
+NO_PREPAID = {("법인세", "MID"), ("종합소득세", "MID"), ("면세", "REG")}   # 중간예납 · 면세 리스트에는 기납부 금액 칸 없음
+NO_AMOUNT = {"면세"}            # 면세 사업장현황신고는 낼 세금이 없어 납부 금액 칸도 없음
 G_END = G_STEP0 + len(W.STEPS)        # 메모 칸은 없앰
 
 
@@ -1739,6 +1740,7 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
         card.body.addLayout(nav_row(self.period_bar))
         card.body.addLayout(head)
         rule = {"부가가치세": "부가세 구분이 면세가 아니고 공익법인이 아닌 거래처",
+                "면세": "부가세 구분이 면세인 개인 거래처(사업장현황신고)",
                 "법인세": "구분이 법인(공익법인 포함)인 거래처",
                 "종합소득세": "구분이 개인인 거래처"}.get(self.tax, "거래처")
         card.body.addWidget(label(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
@@ -1791,8 +1793,9 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
                                         "(기납부 금액이 비어 있는 줄만)")
         self.no_prepaid = (self.tax, code) in NO_PREPAID
         self.table.setColumnHidden(G_PRE, self.no_prepaid)
+        self.table.setColumnHidden(G_PAY, self.tax in NO_AMOUNT)
         self.rows = W.rows_for_month(self.ctx.db, self.period_key(), self.tax)
-        self.title.setText(f"{self.period_text()} {self.tax}")
+        self.title.setText(f"{y}년 면세 사업장현황신고" if self.tax == "면세" else f"{self.period_text()} {self.tax}")
         self._update_stats()
         self._fill()
 
@@ -1812,7 +1815,9 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
         pay, pre = W.amount_totals(self.rows)
-        if getattr(self, "no_prepaid", False):
+        if self.tax in NO_AMOUNT:
+            self.sum_lb.setText("")
+        elif getattr(self, "no_prepaid", False):
             self.sum_lb.setText(f"납부 {pay:,}원" if pay else "")
         else:
             self.sum_lb.setText(f"납부 {pay:,}원 · 기납부 {pre:,}원" if pay or pre else "")
@@ -1940,7 +1945,8 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
 
 
 PANELS: dict[str, type] = {"원천세": WithholdingPanel, "지급명세서": PaymentStatementPanel,
-                           "부가가치세": TaxListPanel, "법인세": TaxListPanel, "종합소득세": TaxListPanel}
+                           "부가가치세": TaxListPanel, "면세": TaxListPanel, "법인세": TaxListPanel,
+                           "종합소득세": TaxListPanel}
 
 
 class FilingPage(BasePage):

@@ -89,7 +89,7 @@ def is_half_off_month(c: Optional[Client], month: str) -> bool:
 
 
 # ---------------- 거래처 정보로 신고 리스트에 자동으로 올리기 ----------------
-AUTO_TAXES = ("원천세", "부가가치세", "법인세", "종합소득세")
+AUTO_TAXES = ("원천세", "부가가치세", "면세", "법인세", "종합소득세")
 
 
 def auto_reason(c: Client, tax: str) -> str:
@@ -102,6 +102,10 @@ def auto_reason(c: Client, tax: str) -> str:
         if c.client_type == "공익법인":
             return "공익법인"
         return "부가세 구분이 면세" if c.vat_type == "면세" else ""
+    if tax == "면세":            # 면세 사업장현황신고: 면세 개인사업자
+        if c.client_type in F.CORP_TYPES:
+            return f"구분이 {c.client_type} (사업장현황신고는 개인사업자)"
+        return "" if c.vat_type == "면세" else f"부가세 구분이 {c.vat_type or '미지정'}"
     if tax == "법인세":
         return "" if c.client_type in F.CORP_TYPES else f"구분이 {c.client_type or '미지정'}"
     if tax == "종합소득세":
@@ -110,7 +114,8 @@ def auto_reason(c: Client, tax: str) -> str:
 
 
 def auto_eligible(c: Client, tax: str) -> bool:
-    """원천세: 신고안함이 아니면 / 부가가치세: 면세·공익법인 제외 / 법인세: 법인(공익법인 포함) / 종합소득세: 개인.
+    """원천세: 신고안함이 아니면 / 부가가치세: 면세·공익법인 제외 / 면세: 면세 개인사업자 /
+    법인세: 법인(공익법인 포함) / 종합소득세: 개인.
     모두 상태가 기장·신고대리인 거래처만."""
     return tax in AUTO_TAXES and not auto_reason(c, tax)
 
@@ -203,7 +208,7 @@ def deadlines(month: str) -> dict[str, list[tuple[date, str]]]:
     if m in (1, 4, 7, 10):
         out["부가가치세"].append((d(y, m, 25), {1: "2기 확정", 4: "1기 예정", 7: "1기 확정", 10: "2기 예정"}[m]))
     if m == 2:
-        out["부가가치세"].append((d(y, 2, 10), "면세 사업장현황신고"))
+        out["면세"].append((d(y, 2, 10), "사업장현황신고"))
     if m == 3:
         out["법인세"].append((d(y, 3, None), "12월 결산 정기신고"))
     if m == 8:
@@ -441,6 +446,7 @@ def default_annual_year(month: str) -> int:
 # ---------------- 부가가치세 · 법인세 · 종합소득세: 신고 구분(메뉴) · 납부 금액 · 기납부 금액 ----------------
 PERIODS: dict[str, list[tuple[str, str]]] = {
     "부가가치세": [("V1P", "1기 예정"), ("V1F", "1기 확정"), ("V2P", "2기 예정"), ("V2F", "2기 확정")],
+    "면세": [("REG", "사업장현황신고")],
     "법인세": [("MID", "중간예납"), ("REG", "정기신고")],
     "종합소득세": [("MID", "중간예납"), ("REG", "정기신고")],
 }
@@ -465,6 +471,8 @@ def default_period(tax: str, month: str) -> tuple[int, str]:
     종합소득세: 1~6월 → 전년 정기신고, 7~12월 그 해 중간예납 (11월)
     """
     y, m = int(month[:4]), int(month[5:7])
+    if tax == "면세":            # 2월 신고 (전년 귀속): 1~6월은 전년, 7~12월은 그 해
+        return (y - 1 if m <= 6 else y), "REG"
     if tax == "부가가치세":
         if m == 1:
             return y - 1, "V2F"
