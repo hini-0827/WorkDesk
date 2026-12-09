@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date, timedelta
 from typing import Callable, Optional
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetrics
 from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar,
                                QSizePolicy,
@@ -38,6 +38,53 @@ def _flat_icon_button(name: str, tip: str, color: str = theme.TEXT_SUB) -> QTool
     b.setToolTip(tip)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     return b
+
+
+class ResponsiveRow(QWidget):
+    """좁아지면 덜 중요한 것부터 숨겨 버튼 글자가 잘리지 않게 하는 한 줄.
+
+    optional: 공간이 모자라면 숨길 위젯(앞에서부터), compact_buttons: 그래도 모자라면 글자를 빼고 아이콘만.
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.optional: list = []
+        self.compact_buttons: list = []
+        self._texts: dict = {}
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def _need(self) -> int:
+        lay = self.layout()
+        return lay.minimumSize().width() if lay is not None else 0
+
+    def relayout(self) -> None:
+        for w in self.optional:
+            w.setVisible(True)
+        for b in self.compact_buttons:
+            if b in self._texts:
+                b.setText(self._texts.pop(b))
+        if self.layout() is not None:
+            self.layout().invalidate()
+        width = self.width()
+        for w in self.optional:
+            if self._need() <= width:
+                return
+            w.setVisible(False)
+            self.layout().invalidate()
+        for b in self.compact_buttons:
+            if self._need() <= width:
+                return
+            self._texts[b] = b.text()
+            b.setText("")
+            self.layout().invalidate()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.relayout()
+
+    def minimumSizeHint(self):
+        s = super().minimumSizeHint()
+        return QSize(0, s.height())
 
 
 def _dot(color: str) -> QLabel:
@@ -245,43 +292,67 @@ class HomePage(BasePage):
         head.addSpacing(6)
         head.addWidget(today_b)
         head.addStretch(1)
-        legend = head
-        if two_rows:   # 좁은 화면: 범례는 둘째 줄로
-            legend = QHBoxLayout()
-            legend.setSpacing(6)
+        legend_w = QWidget()
+        legend = QHBoxLayout(legend_w)
+        legend.setContentsMargins(0, 0, 0, 0)
+        legend.setSpacing(6)
         for text, kind in (("일정", "event"), ("신고기한", "deadline"), ("할 일", "task")):
             legend.addWidget(_dot(theme.KIND_DOT[kind]))
             legend.addWidget(label(text, "muted"))
             legend.addSpacing(6)
-        legend.addSpacing(2)
         self.range_lb = label("", "count")      # 기간 표시는 쓰지 않음(제목에 이미 기간이 있음)
         self.range_lb.hide()
-        legend.addSpacing(8)
         self.mode_seg = Segment(["주", "월"], default_mode)
         self.mode_seg.changed.connect(self._set_mode)
-        head.addWidget(self.mode_seg)
         add_ev = QPushButton(" 일정")
         add_ev.setIcon(icons.icon("plus", theme.ON_PRIMARY))
         add_ev.setProperty("primary", True)
         add_ev.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_ev.setToolTip("일정 추가")
         add_ev.clicked.connect(lambda: self._add_event(self.cal.selected))
-        head.addWidget(add_ev)
         self.cal_filter = "all"
+        add_task = None
         if with_task_button:
             self.cal_filter_seg = Segment(["모두", "일정", "할 일"], "모두")
             self.cal_filter_seg.setToolTip("캘린더에 표시할 항목: 모두 / 일정만(신고기한 포함) / 할 일만")
             self.cal_filter_seg.changed.connect(self._set_cal_filter)
-            head.insertWidget(head.indexOf(self.mode_seg), self.cal_filter_seg)
-            head.insertSpacing(head.indexOf(self.mode_seg), 8)
             add_task = QPushButton(" 할 일")
             add_task.setIcon(icons.icon("plus"))
             add_task.setCursor(Qt.CursorShape.PointingHandCursor)
+            add_task.setToolTip("할 일 추가")
             add_task.clicked.connect(lambda: self._edit_task(None))
-            head.addWidget(add_task)
-        cal_card.body.addLayout(head)
-        if two_rows:
-            legend.addStretch(1)
-            cal_card.body.addLayout(legend)
+        if not two_rows:
+            head.addWidget(legend_w)
+            head.addSpacing(8)
+            if with_task_button:
+                head.addWidget(self.cal_filter_seg)
+                head.addSpacing(8)
+            head.addWidget(self.mode_seg)
+            head.addWidget(add_ev)
+            if add_task is not None:
+                head.addWidget(add_task)
+            cal_card.body.addLayout(head)
+        else:
+            # 좁은 화면(일정관리): 첫 줄 = 기간 이동 + 주/월, 둘째 줄 = 표시 항목 + 범례 + 추가 버튼.
+            # 창을 줄이면 범례 → 추가 버튼 글자 순서로 숨겨 버튼 글자가 잘리지 않게 한다.
+            head.addWidget(self.mode_seg)
+            cal_card.body.addLayout(head)
+            row2 = ResponsiveRow()
+            r2 = QHBoxLayout(row2)
+            r2.setContentsMargins(0, 0, 0, 0)
+            r2.setSpacing(6)
+            if with_task_button:
+                r2.addWidget(self.cal_filter_seg)
+            r2.addStretch(1)
+            r2.addWidget(legend_w)
+            r2.addSpacing(4)
+            r2.addWidget(add_ev)
+            if add_task is not None:
+                r2.addWidget(add_task)
+            row2.optional = [legend_w]
+            row2.compact_buttons = [b for b in (add_ev, add_task) if b is not None]
+            self.cal_row2 = row2
+            cal_card.body.addWidget(row2)
         self.cal = CalendarView()
         self.cal.mode = "week" if default_mode == "주" else "month"
         self.cal.date_selected.connect(self._on_date_selected)
@@ -346,9 +417,13 @@ class HomePage(BasePage):
         card.body.addLayout(head)
         self.day_area = QScrollArea()
         self.day_area.setWidgetResizable(True)
+        # 스크롤바 없이: 가로는 칸 너비에 맞춰 글자를 줄바꿈, 세로는 넘치면 마우스 휠로 이동
+        self.day_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.day_area.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.day_area.setFrameShape(QFrame.Shape.NoFrame)
         wrap = QWidget()
         self.day_list = QVBoxLayout(wrap)
-        self.day_list.setContentsMargins(0, 0, 6, 0)
+        self.day_list.setContentsMargins(0, 0, 0, 0)
         self.day_list.setSpacing(2)
         self.day_area.setWidget(wrap)
         card.body.addWidget(self.day_area, 1)
@@ -574,9 +649,16 @@ class HomePage(BasePage):
             n += 1
         self.day_count.setText(f"{n}건")
         if n == 0:
-            empty = label("등록된 일정이 없습니다.\n+ 를 눌러 추가하세요. 캘린더 날짜를 더블클릭하면 그 날을 크게 볼 수 있습니다.", "empty")
+            empty = label("등록된 일정이 없습니다.", "empty")
             empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            empty.setWordWrap(True)
+            empty.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
             lay.addWidget(empty)
+            hint = label("+ 를 눌러 추가하세요. 날짜를 더블클릭하면 그 날을 크게 볼 수 있습니다.", "muted")
+            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            hint.setWordWrap(True)
+            hint.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            lay.addWidget(hint)
         lay.addStretch(1)
 
     def _day_row(self, kind: str, when: str, title: str, sub: str, on_click: Optional[Callable]) -> QFrame:
@@ -596,15 +678,22 @@ class HomePage(BasePage):
         w.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 6px; padding: 2px 4px;"
                         f" font-weight: 700;")
         h.addWidget(w)
+        # 제목과 부가 정보(기간·반복·거래처)를 위아래 두 줄로: 좁은 칸에서도 가로로 넘치지 않게 줄바꿈
+        texts = QVBoxLayout()
+        texts.setContentsMargins(0, 0, 0, 0)
+        texts.setSpacing(1)
         t = QLabel(_esc(title))
         t.setWordWrap(True)
         t.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        t.setMinimumWidth(60)
-        h.addWidget(t, 1)
+        t.setMinimumWidth(40)
+        texts.addWidget(t)
         if sub:
             tag = QLabel(sub)
-            tag.setProperty("tag", True)
-            h.addWidget(tag)
+            tag.setProperty("role", "muted")
+            tag.setWordWrap(True)
+            tag.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+            texts.addWidget(tag)
+        h.addLayout(texts, 1)
         return row
 
     # ================= 동작 =================

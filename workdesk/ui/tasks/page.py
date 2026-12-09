@@ -1,4 +1,4 @@
-"""할 일 탭: 날짜별 할 일 목록 전용 화면.
+"""할 일 탭: 주간 캘린더(할 일만) + 날짜별 할 일 목록.
 
 HOME·일정관리와 같은 할 일 데이터를 쓰므로 어디서 추가·완료·수정·삭제해도 모든 탭에 반영된다.
 """
@@ -20,9 +20,7 @@ class TasksPage(HomePage):
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
         self.scope = "date"
-        # 날짜 선택 상태만 쓰는 보이지 않는 캘린더 (HOME과 같은 할 일 로직 재사용)
-        self.cal = CalendarView(self)
-        self.cal.hide()
+        self.cal_filter = "task"          # 주간 캘린더에는 할 일만
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
@@ -58,7 +56,33 @@ class TasksPage(HomePage):
         nav.body.addLayout(row)
         root.addWidget(nav)
 
-        root.addWidget(self._build_todo_card(), 1)
+        # ---- 주간 캘린더 (할 일만, 날짜를 누르면 아래 목록이 그 날로) ----
+        week = Card(margins=(18, 12, 18, 12), spacing=8)
+        wh = QHBoxLayout()
+        wh.setSpacing(6)
+        wprev = _flat_icon_button("chev-left", "지난주")
+        wnext = _flat_icon_button("chev-right", "다음 주")
+        wprev.clicked.connect(lambda: self._shift_week(-1))
+        wnext.clicked.connect(lambda: self._shift_week(1))
+        self.period_lb = label("", "cardTitle")
+        self.range_lb = label("", "count")
+        self.range_lb.hide()
+        wh.addWidget(wprev)
+        wh.addWidget(self.period_lb)
+        wh.addWidget(wnext)
+        wh.addStretch(1)
+        wh.addWidget(label("날짜를 누르면 아래 목록이 그 날로 바뀌고, 할 일을 누르면 수정합니다.", "muted"))
+        week.body.addLayout(wh)
+        self.cal = CalendarView()
+        self.cal.mode = "week"
+        self.cal.setMinimumHeight(170)
+        self.cal.date_selected.connect(lambda _d: self._after_date_change())
+        self.cal.item_activated.connect(self._on_item_activated)
+        self.cal.day_open_requested.connect(self._open_day)
+        week.body.addWidget(self.cal, 1)
+        root.addWidget(week, 2)
+
+        root.addWidget(self._build_todo_card(), 3)
         ctx.clients_changed.connect(self._on_clients_changed)
         self.refresh()
 
@@ -69,6 +93,11 @@ class TasksPage(HomePage):
     def _refresh_calendar(self) -> None:
         sel = self.cal.selected
         self.day_lb.setText(kr_date(sel, with_year=True))
+        super()._refresh_calendar()            # 주간 캘린더에 할 일 표시
+
+    def _shift_week(self, step: int) -> None:
+        self.cal.shift(step)                   # 주 단위로 이동 (선택한 요일은 유지)
+        self._after_date_change()
 
     def _refresh_day(self) -> None:
         pass

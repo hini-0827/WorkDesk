@@ -10,7 +10,7 @@ import re
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QDate, Qt, Signal
+from PySide6.QtCore import QDate, QSize, Qt, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton,
@@ -151,10 +151,11 @@ class MemoPage(BasePage):
         self.adv_btn.setToolTip("모든 거래처의 메모를 거래처·내용·기간으로 검색")
         self.adv_btn.clicked.connect(self.open_advanced_search)
         bar.addWidget(self.adv_btn, 0, Qt.AlignmentFlag.AlignBottom)
-        self.add_btn = QToolButton()
-        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY, 20))
+        self.add_btn = QPushButton(" 메모 추가")
+        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY, 18))
+        self.add_btn.setIconSize(QSize(18, 18))
         self.add_btn.setProperty("primary", True)
-        self.add_btn.setFixedSize(38, 38)
+        self.add_btn.setMinimumHeight(38)
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.setToolTip("메모 추가 (Ctrl+N)")
         self.add_btn.clicked.connect(lambda: self.add_memo())

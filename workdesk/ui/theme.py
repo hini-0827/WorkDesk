@@ -73,6 +73,7 @@ def build_stylesheet(bg: str, pt: float, check_path: str) -> str:
     글자 크기는 모두 정수 픽셀(px)로 지정한다. 10pt 같은 값은 13.33px처럼 소수 픽셀이 되어
     Windows에서 글자가 뭉개지거나 이글거려 보이기 때문이다.
     """
+    arrow_path = (check_path.rsplit("/", 1)[0] + "/chev_down.png") if "/" in check_path else ""
     BG = bg  # noqa: N806
     px = base_px(pt)
     return f"""
@@ -170,7 +171,9 @@ QLineEdit:read-only {{ background: {BG}; }}
 QLineEdit[error="true"], QComboBox[error="true"] {{ border: 1px solid {DANGER}; background: {DANGER_LIGHT}; }}
 QFrame[error="true"] {{ border: 1px solid {DANGER}; border-radius: 9px; }}
 QLineEdit#SearchBox {{ padding-left: 8px; border-radius: 10px; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
+QComboBox::drop-down {{ border: none; width: 24px; }}
+QComboBox::down-arrow {{ image: url("{arrow_path}"); width: 11px; height: 11px; }}
+QComboBox::down-arrow:on {{ top: 1px; }}
 QComboBox QAbstractItemView {{ border: 1px solid {BORDER_STRONG}; selection-background-color: {PRIMARY_LIGHT}; selection-color: {TEXT}; }}
 QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator {{ width: 17px; height: 17px; border-radius: 5px; border: 1px solid {BORDER_STRONG}; background: white; }}

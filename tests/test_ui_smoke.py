@@ -217,6 +217,38 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(tasks.cal.selected, date(2027, 3, 2))
         self.assertEqual(tasks.todo_title.text(), "3월 2일 (화)")          # '할 일' 없이 날짜만
         tasks._go_today()
+        # 할 일 탭 주간 캘린더: 할 일만, 날짜를 누르면 목록이 그 날로
+        self.assertEqual(tasks.cal.mode, "week")
+        self.assertFalse(tasks.cal.isHidden())
+        tasks.refresh()
+        self.assertTrue(all(it.kind == "task" for lst in tasks.cal.items.values() for it in lst))
+        self.assertTrue(any(tasks.cal.items.values()))
+        s0, e0 = tasks.cal.range()
+        self.assertEqual((e0 - s0).days, 6)
+        tasks._shift_week(1)
+        self.assertEqual(tasks.cal.range()[0], s0 + timedelta(days=7))
+        tasks.cal.select(s0 + timedelta(days=2))
+        tasks.cal.date_selected.emit(tasks.cal.selected)
+        self.assertEqual(tasks.todo_title.text().split()[0], f"{(s0 + timedelta(days=2)).month}월")
+        tasks._go_today()
+        # 일정관리: 창을 줄여도 모두/일정/할 일 글자가 잘리지 않게 (범례 → 추가 버튼 글자 순으로 숨김)
+        from PySide6.QtGui import QFont as _F, QFontMetrics as _FM
+        row2 = schedule.cal_row2
+        for w in (900, 520, 380):
+            row2.resize(w, row2.height())
+            row2.relayout()
+            for b in schedule.cal_filter_seg.buttons.values():
+                bf = _F(b.font())
+                bf.setBold(True)
+                self.assertGreaterEqual(b.minimumSizeHint().width(), _FM(bf).horizontalAdvance(b.text()))
+        row2.resize(380, row2.height())
+        row2.relayout()
+        self.assertTrue(row2.optional[0].isHidden())                       # 좁으면 범례 숨김
+        self.assertLessEqual(row2.layout().minimumSize().width(), 380)    # 남은 것은 칸 안에 들어감
+        row2.resize(1400, row2.height())
+        row2.relayout()
+        self.assertFalse(row2.optional[0].isHidden())
+        self.assertTrue(all(b.text() for b in row2.compact_buttons))       # 넓으면 버튼 글자 다시
         # 선택(굵은 글씨) 상태에서도 글자가 잘리지 않게 버튼 폭 확보
         from PySide6.QtGui import QFont, QFontMetrics
         for b in tasks.scope_seg.buttons.values():
@@ -299,7 +331,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처 관리", "미수관리", "메모"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처", "미수관리", "메모"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
