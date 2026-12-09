@@ -60,14 +60,28 @@ class WhtRow:
         return r.filed and r.delivered and r.paid
 
 
-def rows_for_month(db, month: str, tax: str = "원천세") -> list[WhtRow]:
-    """그 세목 신고 리스트(거래처 화면에서 체크 + 직접 추가)와 그 달 기록. 집계 제외 줄은 맨 뒤로."""
+HALF_WHT = F.HALF_WHT
+HALF_MONTHS = (1, 7)          # 반기 원천세는 1월(7~12월분)·7월(1~6월분)에만 신고
+
+
+def is_half_off_month(c: Optional[Client], month: str) -> bool:
+    """원천세 신고유형이 반기인 거래처이고, 그 달이 반기 신고 달(1·7월)이 아니면 True."""
+    return bool(c is not None and c.wht_type in HALF_WHT and int(month[5:7]) not in HALF_MONTHS)
+
+
+def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = True) -> list[WhtRow]:
+    """그 세목 신고 리스트(거래처 화면에서 체크 + 직접 추가)와 그 달 기록. 집계 제외 줄은 맨 뒤로.
+
+    원천세: 신고유형이 반기인 거래처는 1월·7월 신고분에만 리스트에 올린다 (half_filter=False 면 모든 달).
+    """
     clients = {c.id: c for c in db.list_clients()}
     recs = db.filing_records(month)
     out = []
     for t in db.list_filing_targets(tax):
         c = clients.get(t.client_id) if t.client_id else None
         if t.client_id and c is None:
+            continue
+        if tax == "원천세" and half_filter and is_half_off_month(c, month):
             continue
         rec = recs.get(t.id)
         saved = rec is not None
@@ -185,7 +199,8 @@ def ps_rows_for_month(db, month: str) -> list[PsRow]:
         own[_key(c, t.name)] = (t, c)
     out: list[PsRow] = []
     used = set()
-    for w in rows_for_month(db, month, "원천세"):
+    # 반기 원천세 업체도 일용·사업·기타 간이지급명세서는 매월 내므로, 여기서는 반기 거르기를 하지 않는다
+    for w in rows_for_month(db, month, "원천세", half_filter=False):
         kinds = [k for k in w.record.kinds if k in PS_KINDS]
         if not kinds:
             continue

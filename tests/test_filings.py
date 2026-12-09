@@ -123,15 +123,19 @@ class WhtTests(unittest.TestCase):
     def test_list_from_client_checks_and_manual(self):
         W = self.W
         from workdesk.core.models import FilingTarget
-        self.assertEqual(W.rows_for_month(self.db, "2027-03"), [])              # 체크 전엔 빈 리스트
+        self.assertEqual(W.rows_for_month(self.db, "2027-01"), [])              # 체크 전엔 빈 리스트
         self.db.set_client_filing_taxes(self.a, ["원천세", "부가가치세"])         # 거래처 화면에서 체크
         self.db.set_client_filing_taxes(self.b, ["원천세"])
         self.assertEqual(sorted(self.db.client_filing_taxes(self.a)), ["부가가치세", "원천세"])
         tid = self.db.save_filing_target(FilingTarget(tax="원천세", name="수동상회", rep_name="박"))   # 직접 추가
-        rows = W.rows_for_month(self.db, "2027-03")
+        rows = W.rows_for_month(self.db, "2027-01")
         self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
         self.assertEqual(rows[0].record.kinds, ["근로", "사업"])               # 거래처 소득 종류로 미리 체크
         self.assertTrue(rows[2].manual and rows[2].rep_name == "박")
+        # 반기 업체(다라)는 1월·7월 신고분에만 원천세 리스트에 올라온다 (2·4월엔 빠짐)
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-01")], ["가나", "다라", "수동상회"])
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-07")], ["가나", "다라", "수동상회"])
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-04")], ["가나", "수동상회"])
         # 기록 · 급여일 · 집계 제외
         r = rows[0]
         r.target.pay_day = "25"
@@ -141,17 +145,17 @@ class WhtTests(unittest.TestCase):
         man = rows[2]
         man.record.excluded = True
         self.db.save_filing_record(man.record)
-        rows = W.rows_for_month(self.db, "2027-03")
+        rows = W.rows_for_month(self.db, "2027-01")
         self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
         self.assertEqual((rows[0].payday, rows[0].record.filed, rows[0].record.memo, rows[0].saved), ("25", True, "확인", True))
         self.assertTrue(rows[2].excluded)
         s = W.summarize(rows)
         self.assertEqual((s.total, s.filed, s.excluded), (2, 1, 1))             # 제외한 줄은 세지 않음
-        self.assertFalse(W.rows_for_month(self.db, "2027-04")[0].record.filed)   # 달마다 따로
+        self.assertFalse(W.rows_for_month(self.db, "2027-02")[0].record.filed)   # 달마다 따로
         # 체크를 풀면 리스트에서 빠짐, 직접 추가 업체는 삭제로
         self.db.set_client_filing_taxes(self.b, [])
         self.db.delete_filing_target(tid)
-        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-03")], ["가나"])
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-01")], ["가나"])
         self.assertEqual((W.payday_text("25"), W.payday_text("말일"), W.payday_text("")), ("25일", "말일", ""))
 
     def test_migration_from_v117(self):
@@ -159,7 +163,7 @@ class WhtTests(unittest.TestCase):
         W = self.W
         from workdesk.core.models import WhtRecord
         self.db.set_wht_payday(self.a, "10")
-        self.db.save_wht_record(WhtRecord(client_id=self.a, month="2027-03", kinds=["근로"], filed=True, memo="m"))
+        self.db.save_wht_record(WhtRecord(client_id=self.a, month="2027-01", kinds=["근로"], filed=True, memo="m"))
         self.db._set_meta("schema_version", "10")
         self.db.conn.execute("DELETE FROM filing_targets")
         self.db.conn.commit()
@@ -167,7 +171,7 @@ class WhtTests(unittest.TestCase):
         self.db.close()
         self.db = Database(path)
         self.db.unlock("pw")
-        rows = W.rows_for_month(self.db, "2027-03")
+        rows = W.rows_for_month(self.db, "2027-01")
         self.assertEqual(sorted(r.name for r in rows), ["가나", "다라"])          # 신고안함·폐업 제외
         a = next(r for r in rows if r.name == "가나")
         self.assertEqual((a.payday, a.record.kinds, a.record.filed, a.record.memo), ("10", ["근로"], True, "m"))
@@ -181,36 +185,36 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(W.KINDS, ["근로", "일용", "사업", "퇴직", "기타", "이자배당"])
         self.db.set_client_filing_taxes(self.a, ["원천세"])           # 가나: 근로·사업 (거래처 소득 종류)
         self.db.set_client_filing_taxes(self.b, ["원천세"])           # 다라: 소득 종류 없음
-        ps = W.ps_rows_for_month(self.db, "2027-03")
+        ps = W.ps_rows_for_month(self.db, "2027-01")
         self.assertEqual([(r.name, r.kinds, r.derived) for r in ps], [("가나", ["근로", "사업"], True)])
         # 원천세에서 다라에 일용 체크 → 지급명세서에도 자동
-        dara = next(r for r in W.rows_for_month(self.db, "2027-03") if r.name == "다라")
+        dara = next(r for r in W.rows_for_month(self.db, "2027-01") if r.name == "다라")
         dara.record.kinds = ["일용", "퇴직"]
         self.db.save_filing_record(dara.record)
-        ps = W.ps_rows_for_month(self.db, "2027-03")
+        ps = W.ps_rows_for_month(self.db, "2027-01")
         self.assertEqual([(r.name, r.kinds) for r in ps], [("가나", ["근로", "사업"]), ("다라", ["일용"])])
-        self.assertEqual(W.ps_rows_for_month(self.db, "2027-04")[1:], [])           # 4월 다라는 아직 체크 없음
+        self.assertEqual(W.ps_rows_for_month(self.db, "2027-02")[1:], [])           # 2월 다라는 아직 체크 없음
         # 자동 줄을 제출 체크 → 지급명세서 대상이 만들어지고 기록 저장
         row = ps[1]
         self.assertIsNone(row.target)
         W.ensure_ps_target(self.db, row)
         row.record.filed = True
         self.db.save_filing_record(row.record)
-        ps = W.ps_rows_for_month(self.db, "2027-03")
+        ps = W.ps_rows_for_month(self.db, "2027-01")
         self.assertTrue(next(r for r in ps if r.name == "다라").record.filed)
         self.assertEqual(len([r for r in ps if r.name == "다라"]), 1)               # 중복 없음
         s = W.ps_summarize(ps)
         self.assertEqual((s.total, s.filed), (2, 1))
         # 직접 추가(원천세 없음)
         self.db.save_filing_target(FilingTarget(tax="지급명세서", name="지급만상회", rep_name="최"))
-        ps = W.ps_rows_for_month(self.db, "2027-03")
+        ps = W.ps_rows_for_month(self.db, "2027-01")
         man = next(r for r in ps if r.name == "지급만상회")
         self.assertFalse(man.derived)
         # 원천세 체크를 풀면 자동 줄은 빠짐 (대상이 만들어진 경우엔 지급명세서 리스트에 남음)
-        gana = next(r for r in W.rows_for_month(self.db, "2027-03") if r.name == "가나")
+        gana = next(r for r in W.rows_for_month(self.db, "2027-01") if r.name == "가나")
         gana.record.kinds = ["퇴직"]
         self.db.save_filing_record(gana.record)
-        self.assertNotIn("가나", [r.name for r in W.ps_rows_for_month(self.db, "2027-03")])
+        self.assertNotIn("가나", [r.name for r in W.ps_rows_for_month(self.db, "2027-01")])
 
     def test_board_deadlines(self):
         W = self.W
