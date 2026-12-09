@@ -454,6 +454,38 @@ def apply_table_font(t: QTableWidget) -> None:
             t.setColumnWidth(c, w)
 
 
+def fit_columns(t: QTableWidget) -> None:
+    """표를 채운 뒤: 글자 칸은 모두 가운데 정렬, 대표자 · 급여일 같은 글자 칸과 체크 칸은 모두 같은 폭으로 맞춘다
+    (상호명 칸만 남는 폭). 칸 사이 간격이 고르게 보이도록."""
+    text_cols = getattr(t, "_text_cols", [])
+    checks = getattr(t, "_check_cols", [])
+    center = Qt.AlignmentFlag.AlignCenter
+    for r in range(t.rowCount()):
+        for c in range(t.columnCount()):
+            if c in checks:
+                continue
+            it = t.item(r, c)
+            if it is not None:
+                it.setTextAlignment(center)
+    hh = t.horizontalHeader()
+    hf = QFontMetrics(hh.font())
+    cf = QFontMetrics(t.font())
+    uniform = list(text_cols[1:]) + list(checks)
+    if not uniform:
+        return
+    w = 58
+    for c in uniform:
+        w = max(w, hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26)
+    for c in text_cols[1:]:
+        hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        for r in range(t.rowCount()):
+            it = t.item(r, c)
+            if it is not None and it.text():
+                w = max(w, cf.horizontalAdvance(it.text()) + 26)
+    for c in uniform:
+        t.setColumnWidth(c, w)
+
+
 def sep_item() -> QTableWidgetItem:
     it = QTableWidgetItem("")
     it.setFlags(Qt.ItemFlag.ItemIsEnabled)
@@ -774,6 +806,7 @@ class WithholdingPanel(TaxPanel):
                 for col in (C_NAME, C_REP, C_PAY):
                     t.item(i, col).setForeground(muted)
         self._filling = False
+        fit_columns(t)
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         if not self.rows:
@@ -1048,6 +1081,7 @@ class PsMonthlyPanel(TaxPanel):
                 for col in (P_NAME, P_REP):
                     t.item(i, col).setForeground(muted)
         self._filling = False
+        fit_columns(t)
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText("이 달 지급명세서(월별) 대상이 없습니다.\n원천세 리스트에서 근로 · 일용 · 사업 · 기타를 체크하거나, "
@@ -1217,6 +1251,7 @@ class PsAnnualPanel(TaxPanel):
                 it.setToolTip(f"{kind} 연간 지급명세서")
                 t.setItem(i, A_KIND0 + k, it)
         self._filling = False
+        fit_columns(t)
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText(f"{self.cur_year()}년 귀속 월별 지급명세서에 신고내역이 있는 업체가 없습니다."
@@ -1503,6 +1538,7 @@ class TaxListPanel(TaxPanel):
                 for col in (G_NAME, G_REP):
                     t.item(i, col).setForeground(muted)
         self._filling = False
+        fit_columns(t)
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         self.empty.setText(f"{self.tax} 신고 리스트가 비어 있습니다.\n거래처 정보에 맞는 거래처가 없습니다. "

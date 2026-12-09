@@ -816,7 +816,10 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_END))]
         self.assertLessEqual(max(widths) - min(widths), 2)                         # 체크 칸 폭이 고름
-        self.assertLessEqual(max(widths), 90)                                      # 체크 칸은 좁게 모으고
+        self.assertLessEqual(max(widths), 130)                                     # 체크 칸은 좁게 모으고
+        self.assertEqual(wp.table.columnWidth(FP.C_REP), wp.table.columnWidth(FP.C_KIND0))   # 대표자 · 급여일도 같은 폭
+        self.assertEqual(wp.table.columnWidth(FP.C_PAY), wp.table.columnWidth(FP.C_KIND0))
+        self.assertTrue(wp.table.item(0, FP.C_NAME).textAlignment() & int(Qt.AlignmentFlag.AlignHCenter))   # 가운데 정렬
         self.assertGreater(wp.table.columnWidth(FP.C_NAME), max(widths))           # 상호명이 남는 폭
         # 지급명세서 월별: 원천세에서 근로를 체크한 '원천상사'가 자동으로
         filing_page.select_tax("지급명세서")
