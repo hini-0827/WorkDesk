@@ -931,7 +931,7 @@ class PsMonthlyPanel(TaxPanel):
         stats = QHBoxLayout(board)
         stats.setContentsMargins(4, 2, 4, 2)
         stats.setSpacing(0)
-        self.t_total = StatTile("대상")
+        self.t_total = StatTile("신고 대상")
         self.t_filed = StatTile("근로내용")
         for i, t in enumerate((self.t_total, self.t_filed)):
             if i:
@@ -990,7 +990,7 @@ class PsMonthlyPanel(TaxPanel):
         self.rows = W.ps_rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
-        self.title.setText(f"지급명세서 월별 · {pm}월 지급분")
+        self.title.setText(f"{pm}월 지급분")
         self._update_stats()
         self._fill()
 

@@ -824,6 +824,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIs(filing_page.stack.currentWidget(), ps_panel)
         pp = ps_panel.monthly
         self.assertIs(ps_panel.inner.currentWidget(), pp)                          # 처음엔 월별
+        self.assertEqual(pp.title.text(), "2월 지급분")                             # 지급분만
+        self.assertEqual(pp.t_total.title.text(), "신고 대상")
         self.assertEqual([pp.table.horizontalHeaderItem(c).text() for c in range(pp.table.columnCount())],
                          ["상호명", "대표자", "근로", "일용", "사업", "기타", "근로내용"])   # 구분선 · 메모 없음
         prow = next(i for i, row in enumerate(pp.shown) if row.client and row.client.id == wid)
