@@ -6,12 +6,14 @@ from typing import Optional
 
 from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressDialog,
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QDialog, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
                                QPushButton, QVBoxLayout)
 
 from .. import APP_VERSION
 from ..core import updater
 from ..core.storage import load_config, save_config
+from . import theme
 from .widgets import Card, label
 
 
@@ -128,10 +130,23 @@ class UpdateDialog(QDialog):
         lb.setWordWrap(True)
         lb.setMinimumWidth(360)
         self._progress.setLabel(lb)
+        # 공통 테마의 진행 막대는 높이 6px 짜리 얇은 막대라 안에 그리는 'NN%' 글자가 잘린다.
+        # 다운로드 창에는 글자가 다 보이는 높이의 막대를 따로 쓴다.
+        bar = QProgressBar()
+        bar.setObjectName("UpdateProgress")
+        bar.setTextVisible(True)
+        bar.setFormat("%p%")
+        bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bar.setFixedHeight(24)
+        bar.setStyleSheet(
+            f"QProgressBar#UpdateProgress {{ border: none; border-radius: 6px; height: 24px; min-height: 24px;"
+            f" background: {theme.HOVER}; color: {theme.TEXT}; font-weight: 600; text-align: center; }}"
+            f"QProgressBar#UpdateProgress::chunk {{ border-radius: 6px; background: {theme.PRIMARY_FILL_HOVER}; }}")
+        self._progress.setBar(bar)
         self._progress.setCancelButtonText("취소")
         self._progress.setRange(0, 100)
         self._progress.setMinimumWidth(460)
-        self._progress.resize(480, 150)
+        self._progress.resize(480, 170)
         self._progress.setMinimumDuration(0)
         self._progress.setAutoClose(False)
         self._progress.setAutoReset(False)
