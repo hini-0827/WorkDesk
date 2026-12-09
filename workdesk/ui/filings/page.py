@@ -504,13 +504,22 @@ def layout_columns(t: QTableWidget) -> None:
 
 def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
     name_c = text_cols[0]
-    uniform = list(text_cols[1:]) + list(checks)
+    info = [c for c in getattr(t, "_info_cols", []) if c in text_cols[1:]]     # 내용 폭 칸 (사업자번호 · 구분 등)
+    uniform_text = [c for c in text_cols[1:] if c not in info]
+    uniform = uniform_text + list(checks)
     hh = t.horizontalHeader()
     hf = QFontMetrics(hh.font())
     cf = QFontMetrics(t.font())
     bold = QFontMetrics(theme.sized(t.font(), 0, bold=True))
     for c in range(t.columnCount()):
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+    for c in info:
+        w = hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26
+        for r in range(t.rowCount()):
+            it = t.item(r, c)
+            if it is not None and it.text():
+                w = max(w, cf.horizontalAdvance(it.text()) + 26)
+        t.setColumnWidth(c, w)
     # 상호명 폭
     name_w = hf.horizontalAdvance(t.horizontalHeaderItem(name_c).text()) + 40
     for r in range(t.rowCount()):
@@ -522,7 +531,7 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
     u_min = 58
     for c in uniform:
         u_min = max(u_min, hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26)
-    for c in text_cols[1:]:
+    for c in uniform_text:
         for r in range(t.rowCount()):
             it = t.item(r, c)
             if it is not None and it.text():
@@ -545,9 +554,9 @@ def sep_item() -> QTableWidgetItem:
     return it
 
 
-COLS = ["상호명", "대표자", "급여일"] + W.KINDS + [""] + [t for _k, t in W.STEPS]
-C_NAME, C_REP, C_PAY = 0, 1, 2
-C_KIND0 = 3
+COLS = ["상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일"] + W.KINDS + [""] + [t for _k, t in W.STEPS]
+C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY = 0, 1, 2, 3, 4, 5
+C_KIND0 = 6
 C_SEP = C_KIND0 + len(W.KINDS)
 C_STEP0 = C_SEP + 1
 C_END = C_STEP0 + len(W.STEPS)        # 신고·전달·납부 다음 (메모 칸은 없앰)
@@ -764,8 +773,9 @@ class WithholdingPanel(TaxPanel):
         card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
                                   "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서 바꿉니다.",
                                   "muted"))
-        self.table = make_check_table(COLS, [C_NAME, C_REP, C_PAY],
+        self.table = make_check_table(COLS, [C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY],
                                       list(range(C_KIND0, C_SEP)) + list(range(C_STEP0, C_END)), [C_SEP])
+        self.table._info_cols = [C_REP, C_BIZ, C_TYPE, C_WHT]      # 내용에 맞춘 폭
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellClicked.connect(self._on_cell_clicked)
         card.body.addWidget(self.table, 1)
@@ -835,6 +845,17 @@ class WithholdingPanel(TaxPanel):
             rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
             t.setItem(i, C_REP, rep)
+            if c is not None:
+                from ...core.validators import format_biz_no
+                info = (format_biz_no(c.biz_no), c.client_type or "-", c.wht_type or "-")
+            else:
+                info = ("-", "-", "-")
+            for col, v in zip((C_BIZ, C_TYPE, C_WHT), info):
+                x = QTableWidgetItem(v)
+                x.setFlags(fixed)
+                if v == "-":
+                    x.setForeground(muted)
+                t.setItem(i, col, x)
             pay = QTableWidgetItem(W.payday_text(row.payday) or "-")
             pay.setFlags(fixed)
             pay.setTextAlignment(center)
@@ -856,7 +877,7 @@ class WithholdingPanel(TaxPanel):
                 it.setToolTip(text)
                 t.setItem(i, C_STEP0 + k, it)
             if row.done or row.excluded:
-                for col in (C_NAME, C_REP, C_PAY):
+                for col in (C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY):
                     t.item(i, col).setForeground(muted)
         self._filling = False
         fit_columns(t)

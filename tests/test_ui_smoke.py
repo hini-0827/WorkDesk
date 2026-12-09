@@ -747,7 +747,7 @@ class UiSmokeTest(unittest.TestCase):
         wp = filing_page.panels["원천세"]
         self.assertIs(filing_page.stack.currentWidget(), wp)
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
-                         ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
+                         ["상호명", "대표자", "사업자번호", "구분", "원천구분", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
                           "납부"])                                                  # 메모 칸 없음
         # 원천신고유형이 신고안함이 아닌 거래처는 자동으로 리스트에 (거래처 화면의 '신고 대상'은 없어짐)
         from workdesk.core.models import Client as _WC
@@ -817,7 +817,9 @@ class UiSmokeTest(unittest.TestCase):
         widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_END))]
         self.assertLessEqual(max(widths) - min(widths), 2)                         # 체크 칸 폭이 고름
         self.assertLessEqual(max(widths), FP.UNIFORM_MAX)                         # 체크 칸은 넓어도 최대 폭까지
-        self.assertEqual(wp.table.columnWidth(FP.C_REP), wp.table.columnWidth(FP.C_KIND0))   # 대표자 · 급여일도 같은 폭
+        self.assertEqual(wp.table.item(ridx(), FP.C_TYPE).text(), "개인")            # 구분 · 원천구분
+        self.assertEqual(wp.table.item(ridx(), FP.C_WHT).text(), "당월")
+        self.assertIn("-", wp.table.item(ridx(), FP.C_BIZ).text())                    # 사업자번호
         self.assertEqual(wp.table.columnWidth(FP.C_PAY), wp.table.columnWidth(FP.C_KIND0))
         self.assertTrue(wp.table.item(0, FP.C_NAME).textAlignment() & int(Qt.AlignmentFlag.AlignHCenter))   # 가운데 정렬
         self.assertLessEqual(wp.table.columnWidth(FP.C_NAME), 320)                  # 상호명 칸이 너무 길지 않게
