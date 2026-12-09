@@ -4,10 +4,9 @@ from __future__ import annotations
 import sys
 from typing import Optional
 
-from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, QThread, QTimer, QUrl, Signal
+from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
+from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
                                QPushButton, QVBoxLayout)
 
 from .. import APP_VERSION
@@ -208,21 +207,96 @@ class UpdateDialog(QDialog):
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(path.parent)))
 
 
+class UpdateBanner(QFrame):
+    """프로그램을 쓰는 중에 새 버전이 나오면 창 맨 위에 뜨는 알림 띠."""
+
+    def __init__(self, info: updater.ReleaseInfo, on_open, on_close, parent=None):
+        super().__init__(parent)
+        self.info = info
+        self.setObjectName("UpdateBanner")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(
+            f"QFrame#UpdateBanner {{ background: {theme.PRIMARY_LIGHT}; border-bottom: 1px solid {theme.PRIMARY_FILL}; }}"
+            f"QFrame#UpdateBanner QLabel {{ color: {theme.TEXT}; background: transparent; }}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(20, 8, 12, 8)
+        lay.setSpacing(10)
+        self.text = QLabel(f"새 버전 {info.tag}이(가) 나왔습니다.  (지금 v{APP_VERSION})")
+        self.text.setStyleSheet("font-weight: 700;")
+        lay.addWidget(self.text)
+        lay.addStretch(1)
+        self.open_btn = QPushButton("  업데이트")
+        self.open_btn.setProperty("primary", True)
+        self.open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_btn.clicked.connect(on_open)
+        lay.addWidget(self.open_btn)
+        self.close_btn = QPushButton("닫기")
+        self.close_btn.setProperty("flat", True)
+        self.close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.close_btn.setToolTip("이번에는 닫기 (다시 켜면 또 알려 줍니다)")
+        self.close_btn.clicked.connect(on_close)
+        lay.addWidget(self.close_btn)
+
+
 class UpdateNotifier(QObject):
-    """메인 창이 뜬 뒤 백그라운드에서 새 버전을 확인한다."""
+    """새 버전 확인: 켤 때 한 번(창으로 알림) + 쓰는 동안 주기적으로(창 맨 위 알림 띠)."""
+
+    INTERVAL_MS = 15 * 60 * 1000          # 쓰는 동안 15분마다 확인
 
     def __init__(self, window):
         super().__init__(window)
         self.win = window
+        self._first = True                 # 켤 때 확인은 예전처럼 창으로
+        self._shown_version: Optional[str] = None   # 이미 알린 버전 (같은 버전은 다시 띄우지 않음)
+        self.banner: Optional[UpdateBanner] = None
         self._worker = _CheckWorker(self)
         self._worker.found.connect(self._on_found)
+        self._worker.finished.connect(self._after_check)
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.INTERVAL_MS)
+        self._timer.timeout.connect(self.check_now)
         # 종료할 때 확인 작업이 아직 돌고 있으면 끝날 때까지 잠시 기다린다 (임시 폴더 정리 오류 방지)
-        QCoreApplication.instance().aboutToQuit.connect(lambda: self._worker.wait(8000))
+        QCoreApplication.instance().aboutToQuit.connect(self._on_quit)
 
     def start(self, delay_ms: int = 1500):
-        QTimer.singleShot(delay_ms, self._worker.start)
+        QTimer.singleShot(delay_ms, self.check_now)
+        self._timer.start()
+
+    def check_now(self):
+        if not self._worker.isRunning():
+            self._worker.start()
+
+    def _after_check(self):
+        self._first = False                # 켤 때 확인이 끝나면, 그다음부터 찾은 새 버전은 알림 띠로
+
+    def _on_quit(self):
+        self._timer.stop()
+        self._worker.wait(8000)
 
     def _on_found(self, info: updater.ReleaseInfo):
-        if load_config().get("skip_version") == info.version:
+        if load_config().get("skip_version") == info.version or info.version == self._shown_version:
             return
+        self._shown_version = info.version
+        if self._first:
+            UpdateDialog(info, self.win).exec()
+            return
+        self.show_banner(info)
+
+    def show_banner(self, info: updater.ReleaseInfo):
+        self.hide_banner()
+        lay = getattr(self.win, "top_bar_lay", None)
+        if lay is None:                    # 알림 자리가 없는 창이면 예전처럼 창으로
+            UpdateDialog(info, self.win).exec()
+            return
+        self.banner = UpdateBanner(info, lambda: self._open(info), self.hide_banner)
+        lay.addWidget(self.banner)
+
+    def hide_banner(self):
+        if self.banner is not None:
+            self.banner.hide()
+            self.banner.deleteLater()
+            self.banner = None
+
+    def _open(self, info: updater.ReleaseInfo):
+        self.hide_banner()
         UpdateDialog(info, self.win).exec()

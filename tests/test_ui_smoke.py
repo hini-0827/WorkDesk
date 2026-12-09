@@ -1026,6 +1026,20 @@ class UiSmokeTest(unittest.TestCase):
         from workdesk.core.updater import ReleaseInfo
         from workdesk.ui.update import UpdateDialog
         UpdateDialog(ReleaseInfo("9.9.9", "v9.9.9", "t", "변경 내용", "https://x", "", "", 0), win)
+        # 쓰는 동안 새 버전이 나오면 창 맨 위 알림 띠 (켤 때 확인이 끝난 뒤)
+        from workdesk.ui.update import UpdateNotifier
+        n = UpdateNotifier(win)
+        n._first = False
+        info = ReleaseInfo("9.9.8", "v9.9.8", "t", "변경 내용", "https://x", "", "", 0)
+        n._on_found(info)
+        self.assertIsNotNone(n.banner)
+        self.assertIn("v9.9.8", n.banner.text.text())
+        self.assertIs(n.banner.parentWidget(), win.centralWidget())
+        n.hide_banner()
+        self.assertIsNone(n.banner)
+        n._on_found(info)                                   # 같은 버전은 다시 띄우지 않음
+        self.assertIsNone(n.banner)
+        n._timer.stop()
         win.close()
 
 
