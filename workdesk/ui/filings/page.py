@@ -12,7 +12,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFontMetrics, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
@@ -454,10 +454,20 @@ def apply_table_font(t: QTableWidget) -> None:
             t.setColumnWidth(c, w)
 
 
+class _ResizeWatcher(QObject):
+    """표 크기가 바뀌면 칸 폭을 다시 나눈다."""
+
+    def eventFilter(self, obj, e):
+        if e.type() == QEvent.Type.Resize:
+            layout_columns(obj.parent() if not isinstance(obj, QTableWidget) else obj)
+        return False
+
+
+UNIFORM_MAX = 140           # 대표자 · 급여일 · 체크 칸 한 칸의 최대 폭 (넓은 화면에서도 칸이 흩어지지 않게)
+
+
 def fit_columns(t: QTableWidget) -> None:
-    """표를 채운 뒤: 글자 칸은 모두 가운데 정렬, 대표자 · 급여일 같은 글자 칸과 체크 칸은 모두 같은 폭으로 맞춘다
-    (상호명 칸만 남는 폭). 칸 사이 간격이 고르게 보이도록."""
-    text_cols = getattr(t, "_text_cols", [])
+    """표를 채운 뒤: 글자는 모두 가운데 정렬, 칸 폭 다시 나누기."""
     checks = getattr(t, "_check_cols", [])
     center = Qt.AlignmentFlag.AlignCenter
     for r in range(t.rowCount()):
@@ -467,23 +477,66 @@ def fit_columns(t: QTableWidget) -> None:
             it = t.item(r, c)
             if it is not None:
                 it.setTextAlignment(center)
+    if not hasattr(t, "_watcher"):
+        t._watcher = _ResizeWatcher(t)
+        t.viewport().installEventFilter(t._watcher)
+    layout_columns(t)
+
+
+def layout_columns(t: QTableWidget) -> None:
+    """칸 폭 나누기.
+
+    - 상호명: 가장 긴 상호에 맞춘 폭 (너무 길지 않게)
+    - 대표자 · 급여일 · 체크 칸(근로 · 일용 … · 신고 · 전달 · 납부): 모두 같은 폭 → 칸 사이 간격이 고르게
+      남는 폭을 이 칸들이 똑같이 나누되 한 칸 최대 UNIFORM_MAX, 그래도 남으면 상호명 칸에
+    - 구분선 · 금액 칸은 정해진 폭
+    """
+    text_cols = getattr(t, "_text_cols", [])
+    checks = getattr(t, "_check_cols", [])
+    if not text_cols or getattr(t, "_laying", False):
+        return
+    t._laying = True
+    try:
+        _layout_columns(t, text_cols, checks)
+    finally:
+        t._laying = False
+
+
+def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
+    name_c = text_cols[0]
+    uniform = list(text_cols[1:]) + list(checks)
     hh = t.horizontalHeader()
     hf = QFontMetrics(hh.font())
     cf = QFontMetrics(t.font())
-    uniform = list(text_cols[1:]) + list(checks)
-    if not uniform:
-        return
-    w = 58
-    for c in uniform:
-        w = max(w, hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26)
-    for c in text_cols[1:]:
+    bold = QFontMetrics(theme.sized(t.font(), 0, bold=True))
+    for c in range(t.columnCount()):
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+    # 상호명 폭
+    name_w = hf.horizontalAdvance(t.horizontalHeaderItem(name_c).text()) + 40
+    for r in range(t.rowCount()):
+        it = t.item(r, name_c)
+        if it is not None:
+            name_w = max(name_w, bold.horizontalAdvance(it.text()) + 40)
+    name_w = max(140, min(name_w, 300))
+    # 같은 폭 칸의 최소 폭 (머리글 · 대표자 이름 · 급여일 글자가 다 보이게)
+    u_min = 58
+    for c in uniform:
+        u_min = max(u_min, hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26)
+    for c in text_cols[1:]:
         for r in range(t.rowCount()):
             it = t.item(r, c)
             if it is not None and it.text():
-                w = max(w, cf.horizontalAdvance(it.text()) + 26)
+                u_min = max(u_min, cf.horizontalAdvance(it.text()) + 26)
+    other = [c for c in range(t.columnCount()) if c != name_c and c not in uniform]
+    other_w = sum(t.columnWidth(c) for c in other)
+    avail = t.viewport().width() - name_w - other_w
+    u = u_min
+    if uniform and avail > u_min * len(uniform):
+        u = max(u_min, min(avail // len(uniform), max(UNIFORM_MAX, u_min)))
     for c in uniform:
-        t.setColumnWidth(c, w)
+        t.setColumnWidth(c, u)
+    left = avail - u * len(uniform)
+    t.setColumnWidth(name_c, name_w + max(0, left))
 
 
 def sep_item() -> QTableWidgetItem:
