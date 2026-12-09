@@ -68,5 +68,5 @@ jobs:
             "릴리스 $tag 가 이미 있습니다. 새 릴리스를 만들지 않습니다."
             exit 0
           }
-          gh release create $tag dist/WorkDesk.exe --target $env:GITHUB_SHA --title "업무데스크 $tag" --notes-file RELEASE_NOTES.md
+          gh release create $tag dist/WorkDesk.exe --target $env:GITHUB_SHA --title "OFFICE $tag" --notes-file RELEASE_NOTES.md
           "릴리스 $tag 를 만들었습니다."

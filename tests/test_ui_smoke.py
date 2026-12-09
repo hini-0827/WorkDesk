@@ -749,23 +749,36 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
                          ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "이자배당", "신고", "전달", "납부",
                           "메모"])
-        # 원천세 대상 거래처를 하나 만들어 체크
+        # 거래처 화면에서 '신고 대상 → 원천세'를 체크한 거래처가 리스트에 올라옴
         from workdesk.core.models import Client as _WC
         wid = db.add_client(_WC(code="W100", biz_no=biz("513456789"), name="원천상사", client_type="개인",
                                 rep_name="원대표", vat_type="일반", status="기장", wht_type="당월",
                                 income_types=["근로(상용)"]))
         filing_page.refresh()
-        r = next(i for i, row in enumerate(wp.shown) if row.client.id == wid)
+        self.assertFalse(any(row.client and row.client.id == wid for row in wp.rows))      # 체크 전엔 없음
+        win.switch_to(3)
+        clients.open_client(wid)
+        clients.form.filing_taxes.set_values(["원천세"])
+        self.assertTrue(clients.form.is_dirty())
+        self.assertTrue(clients.form.save())
+        self.assertEqual(db.client_filing_taxes(wid), ["원천세"])
+        win.switch_to(6)
+        filing_page.select_tax("원천세")
+
+        def ridx():
+            return next(i for i, row in enumerate(wp.shown) if row.client and row.client.id == wid)
+        r = ridx()
         self.assertEqual(wp.table.item(r, FP.C_KIND0).checkState(), Qt.CheckState.Checked)     # 근로 미리 체크
-        wp.edit_payday(wp.shown[r], "25")                                          # 상호명 → 급여일
+        wp.set_payday(wp.shown[r], "25")
         self.app.processEvents()
-        r = next(i for i, row in enumerate(wp.shown) if row.client.id == wid)
+        r = ridx()
         self.assertEqual(wp.table.item(r, FP.C_PAY).text(), "25일")
+        tid = wp.shown[r].target.id
         wp.table.item(r, FP.C_STEP0).setCheckState(Qt.CheckState.Checked)          # 신고
         wp.table.item(r, FP.C_KIND0 + 3).setCheckState(Qt.CheckState.Checked)      # 퇴직
         wp.table.item(r, FP.C_MEMO).setText("3월분 확인")
         self.app.processEvents()
-        rec = db.wht_records("2027-03")[wid]
+        rec = db.filing_records("2027-03")[tid]
         self.assertEqual((rec.filed, rec.kinds, rec.memo), (True, ["근로", "퇴직"], "3월분 확인"))
         self.assertIn("1 /", wp.t_filed.value.text())                              # 현황 보드
         self.assertFalse(hasattr(wp, "t_done"))                                    # 모두 완료 칸 없음
@@ -776,7 +789,30 @@ class UiSmokeTest(unittest.TestCase):
         from PySide6.QtTest import QTest
         QTest.mouseClick(wp.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
         self.app.processEvents()
-        self.assertTrue(db.wht_records("2027-03")[wid].delivered)
+        self.assertTrue(db.filing_records("2027-03")[tid].delivered)
+        # 직접 추가 (거래처에 없는 업체) + 상호명 → 상세: 집계 제외 · 리스트에서 빼기
+        wp.add_target((None, "수동추가상회", "김수동"))
+        self.app.processEvents()
+        man = next(row for row in wp.rows if row.manual)
+        self.assertEqual((man.name, man.rep_name), ("수동추가상회", "김수동"))
+        total_before = int(wp.t_total.value.text().split("곳")[0])
+        dlg = FP.TargetDialog(man, wp.month, wp)
+        dlg.exclude.setChecked(True)
+        dlg._save()
+        wp.apply_detail(dlg)
+        self.app.processEvents()
+        self.assertTrue(next(row for row in wp.rows if row.manual).excluded)
+        self.assertEqual(int(wp.t_total.value.text().split("곳")[0]), total_before - 1)   # 집계에서 빠짐
+        self.assertIn("제외 1", wp.t_total.value.text())
+        man = next(row for row in wp.rows if row.manual)
+        dlg = FP.TargetDialog(man, wp.month, wp)
+        dlg.removed = True
+        wp.apply_detail(dlg)
+        self.app.processEvents()
+        self.assertFalse(any(row.manual for row in wp.rows))
+        cdlg = FP.TargetDialog(next(row for row in wp.rows if row.client and row.client.id == wid), wp.month, wp)
+        self.assertIsNone(cdlg.name_edit)                                          # 거래처 업체는 상세만
+        cdlg.reject()
         filing_page.select_tax("부가가치세")
         self.assertIs(filing_page.stack.currentWidget(), filing_page.panels["부가가치세"])
         self.assertTrue(filing_page.cards["부가가치세"].property("selected"))

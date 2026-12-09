@@ -51,7 +51,7 @@ PAGE = """<!DOCTYPE html>
                         keepalive: true}})
       .then(function (r) {{ if (!r.ok) {{ throw new Error('bad'); }} window.close(); }})
       .catch(function () {{
-        document.body.innerHTML = '<div class="msg"><h3>업무데스크에 전달하지 못했습니다</h3>' +
+        document.body.innerHTML = '<div class="msg"><h3>OFFICE에 전달하지 못했습니다</h3>' +
           '<p>이 창을 닫고 ‘주소 검색’을 다시 눌러 주세요.</p></div>';
       }});
   }}

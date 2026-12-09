@@ -13,7 +13,7 @@ from ...core.repository import Database
 from .. import icons, theme
 from ..widgets import Card, label
 
-TEMPLATE_NAME = "업무데스크_거래처_일괄등록_양식.xlsx"
+TEMPLATE_NAME = "OFFICE_거래처_일괄등록_양식.xlsx"
 
 
 def download_template(parent) -> None:

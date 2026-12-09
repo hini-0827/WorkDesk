@@ -120,30 +120,60 @@ class WhtTests(unittest.TestCase):
         self.db.close()
         self.tmp.cleanup()
 
-    def test_rows_records_paydays(self):
+    def test_list_from_client_checks_and_manual(self):
         W = self.W
+        from workdesk.core.models import FilingTarget
+        self.assertEqual(W.rows_for_month(self.db, "2027-03"), [])              # 체크 전엔 빈 리스트
+        self.db.set_client_filing_taxes(self.a, ["원천세", "부가가치세"])         # 거래처 화면에서 체크
+        self.db.set_client_filing_taxes(self.b, ["원천세"])
+        self.assertEqual(sorted(self.db.client_filing_taxes(self.a)), ["부가가치세", "원천세"])
+        tid = self.db.save_filing_target(FilingTarget(tax="원천세", name="수동상회", rep_name="박"))   # 직접 추가
         rows = W.rows_for_month(self.db, "2027-03")
-        self.assertEqual([r.client.name for r in rows], ["가나"])             # 반기·신고안함·폐업 제외
-        self.assertEqual(rows[0].record.kinds, ["근로", "사업"])              # 거래처 소득 종류로 미리 체크
-        self.assertFalse(rows[0].saved)
-        self.assertEqual(len(W.rows_for_month(self.db, "2027-07")), 2)       # 7월엔 반기도
-        self.db.set_wht_payday(self.a, "25")
-        rec = rows[0].record
-        rec.kinds = ["근로", "퇴직"]
-        rec.filed, rec.delivered, rec.memo = True, True, "3월 신고 완료"
-        self.db.save_wht_record(rec)
-        rows = W.rows_for_month(self.db, "2027-03")
+        self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
+        self.assertEqual(rows[0].record.kinds, ["근로", "사업"])               # 거래처 소득 종류로 미리 체크
+        self.assertTrue(rows[2].manual and rows[2].rep_name == "박")
+        # 기록 · 급여일 · 집계 제외
         r = rows[0]
-        self.assertTrue(r.saved)
-        self.assertEqual((r.payday, r.record.kinds, r.record.filed, r.record.paid, r.record.memo),
-                         ("25", ["근로", "퇴직"], True, False, "3월 신고 완료"))
-        self.assertFalse(r.done)
+        r.target.pay_day = "25"
+        self.db.save_filing_target(r.target)
+        r.record.filed, r.record.memo = True, "확인"
+        self.db.save_filing_record(r.record)
+        man = rows[2]
+        man.record.excluded = True
+        self.db.save_filing_record(man.record)
+        rows = W.rows_for_month(self.db, "2027-03")
+        self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
+        self.assertEqual((rows[0].payday, rows[0].record.filed, rows[0].record.memo, rows[0].saved), ("25", True, "확인", True))
+        self.assertTrue(rows[2].excluded)
         s = W.summarize(rows)
-        self.assertEqual((s.total, s.filed, s.delivered, s.paid, s.done), (1, 1, 1, 0, 0))
-        self.assertEqual(W.rows_for_month(self.db, "2027-04")[0].record.filed, False)   # 달마다 따로
-        self.db.set_wht_payday(self.a, "")
-        self.assertEqual(self.db.wht_paydays(), {})
+        self.assertEqual((s.total, s.filed, s.excluded), (2, 1, 1))             # 제외한 줄은 세지 않음
+        self.assertFalse(W.rows_for_month(self.db, "2027-04")[0].record.filed)   # 달마다 따로
+        # 체크를 풀면 리스트에서 빠짐, 직접 추가 업체는 삭제로
+        self.db.set_client_filing_taxes(self.b, [])
+        self.db.delete_filing_target(tid)
+        self.assertEqual([r.name for r in W.rows_for_month(self.db, "2027-03")], ["가나"])
         self.assertEqual((W.payday_text("25"), W.payday_text("말일"), W.payday_text("")), ("25일", "말일", ""))
+
+    def test_migration_from_v117(self):
+        """v1.17 에서 쓰던 원천세 대상(신고유형)·급여일·체크가 새 신고 리스트로 옮겨짐."""
+        W = self.W
+        from workdesk.core.models import WhtRecord
+        self.db.set_wht_payday(self.a, "10")
+        self.db.save_wht_record(WhtRecord(client_id=self.a, month="2027-03", kinds=["근로"], filed=True, memo="m"))
+        self.db._set_meta("schema_version", "10")
+        self.db.conn.execute("DELETE FROM filing_targets")
+        self.db.conn.commit()
+        path = self.db.path
+        self.db.close()
+        self.db = Database(path)
+        self.db.unlock("pw")
+        rows = W.rows_for_month(self.db, "2027-03")
+        self.assertEqual(sorted(r.name for r in rows), ["가나", "다라"])          # 신고안함·폐업 제외
+        a = next(r for r in rows if r.name == "가나")
+        self.assertEqual((a.payday, a.record.kinds, a.record.filed, a.record.memo), ("10", ["근로"], True, "m"))
+        self.db.close()
+        self.db = Database(path)                                                  # 다시 열어도 두 번 옮기지 않음
+        self.assertEqual(len(self.db.list_filing_targets("원천세")), 2)
 
     def test_board_deadlines(self):
         W = self.W

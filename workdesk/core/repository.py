@@ -13,9 +13,10 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from . import crypto, recurrence
-from .models import AgencyFee, Client, ClientMemo, Event, Receivable, Task, WhtRecord
+from .models import (AgencyFee, Client, ClientMemo, Event, FilingRecord, FilingTarget, Receivable, Task,
+                     WhtRecord)
 
-SCHEMA_VERSION = 10
+SCHEMA_VERSION = 11
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -143,6 +144,31 @@ CREATE TABLE IF NOT EXISTS wht_records (
     PRIMARY KEY (client_id, month)
 );
 
+CREATE TABLE IF NOT EXISTS filing_targets (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tax        TEXT NOT NULL,
+    client_id  INTEGER REFERENCES clients(id) ON DELETE CASCADE,
+    name       TEXT NOT NULL DEFAULT '',
+    rep_name   TEXT NOT NULL DEFAULT '',
+    pay_day    TEXT NOT NULL DEFAULT '',
+    memo       TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ft_tax ON filing_targets(tax);
+
+CREATE TABLE IF NOT EXISTS filing_records (
+    target_id  INTEGER NOT NULL REFERENCES filing_targets(id) ON DELETE CASCADE,
+    month      TEXT NOT NULL,
+    kinds      TEXT NOT NULL DEFAULT '',
+    filed      INTEGER NOT NULL DEFAULT 0,
+    delivered  INTEGER NOT NULL DEFAULT 0,
+    paid       INTEGER NOT NULL DEFAULT 0,
+    skipped    INTEGER NOT NULL DEFAULT 0,
+    memo       TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (target_id, month)
+);
+
 CREATE TABLE IF NOT EXISTS filing_checks (
     client_id   INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
     filing_key  TEXT NOT NULL,
@@ -203,6 +229,8 @@ class Database:
             if col not in rcols:
                 self.conn.execute(f"ALTER TABLE receivables ADD COLUMN {col} {ddl}")
         old_ver = int(self._get_meta("schema_version") or 0)
+        if 0 < old_ver < 11:
+            self._migrate_wht_to_targets()
         if old_ver < 4:
             # v1.4.0 은 기장료에 부가세 10%를 자동으로 더했으나, 기장료가 곧 총 청구액이므로 자동 부가세를 없앤다
             self.conn.execute("UPDATE receivables SET vat = 0 WHERE vat > 0 AND vat = supply / 10")
@@ -651,3 +679,91 @@ class Database:
                 " updated_at=excluded.updated_at",
                 (w.client_id, w.month, ",".join(w.kinds), int(w.filed), int(w.delivered), int(w.paid), w.memo,
                  _now()))
+
+    # ---------------- 신고 리스트 (세목별 대상 업체 · 월별 기록) ----------------
+    def _migrate_wht_to_targets(self) -> None:
+        """v1.17 원천세 화면(원천세 신고유형으로 대상 추산)에서 쓰던 대상·급여일·체크를 신고 리스트로 옮긴다 (한 번만)."""
+        now = _now()
+        pays = {r[0]: r[1] for r in self.conn.execute("SELECT client_id, pay_day FROM wht_paydays").fetchall()}
+        ids = {r[0] for r in self.conn.execute(
+            "SELECT id FROM clients WHERE status IN ('기장', '신고대리') AND wht_type != '신고안함'").fetchall()}
+        ids |= {r[0] for r in self.conn.execute("SELECT DISTINCT client_id FROM wht_records").fetchall()}
+        ids |= set(pays)
+        for cid in sorted(ids):
+            have = self.conn.execute("SELECT id FROM filing_targets WHERE tax='원천세' AND client_id=?",
+                                     (cid,)).fetchone()
+            if have is None:
+                cur = self.conn.execute("INSERT INTO filing_targets(tax, client_id, pay_day, created_at)"
+                                        " VALUES('원천세', ?, ?, ?)", (cid, pays.get(cid, ""), now))
+                tid = cur.lastrowid
+            else:
+                tid = have[0]
+            for r in self.conn.execute("SELECT * FROM wht_records WHERE client_id=?", (cid,)).fetchall():
+                self.conn.execute(
+                    "INSERT OR IGNORE INTO filing_records(target_id, month, kinds, filed, delivered, paid, memo,"
+                    " updated_at) VALUES(?,?,?,?,?,?,?,?)",
+                    (tid, r["month"], r["kinds"], r["filed"], r["delivered"], r["paid"], r["memo"], now))
+
+    @staticmethod
+    def _row_to_target(r) -> FilingTarget:
+        return FilingTarget(id=r["id"], tax=r["tax"], client_id=r["client_id"], name=r["name"],
+                            rep_name=r["rep_name"], pay_day=r["pay_day"], memo=r["memo"])
+
+    def list_filing_targets(self, tax: Optional[str] = None) -> list[FilingTarget]:
+        if tax:
+            rows = self.conn.execute("SELECT * FROM filing_targets WHERE tax=? ORDER BY id", (tax,))
+        else:
+            rows = self.conn.execute("SELECT * FROM filing_targets ORDER BY tax, id")
+        return [self._row_to_target(r) for r in rows.fetchall()]
+
+    def save_filing_target(self, t: FilingTarget) -> int:
+        with self.conn:
+            if t.id is None:
+                cur = self.conn.execute(
+                    "INSERT INTO filing_targets(tax, client_id, name, rep_name, pay_day, memo, created_at)"
+                    " VALUES(?,?,?,?,?,?,?)", (t.tax, t.client_id, t.name.strip(), t.rep_name.strip(), t.pay_day,
+                                               t.memo, _now()))
+                t.id = int(cur.lastrowid)
+            else:
+                self.conn.execute("UPDATE filing_targets SET tax=?, client_id=?, name=?, rep_name=?, pay_day=?, memo=?"
+                                  " WHERE id=?", (t.tax, t.client_id, t.name.strip(), t.rep_name.strip(), t.pay_day,
+                                                  t.memo, t.id))
+        return t.id
+
+    def delete_filing_target(self, target_id: int) -> None:
+        with self.conn:
+            self.conn.execute("DELETE FROM filing_targets WHERE id=?", (target_id,))
+
+    def client_filing_taxes(self, client_id: int) -> list[str]:
+        return [r[0] for r in self.conn.execute(
+            "SELECT DISTINCT tax FROM filing_targets WHERE client_id=?", (client_id,)).fetchall()]
+
+    def set_client_filing_taxes(self, client_id: int, taxes: list[str]) -> None:
+        """거래처 화면의 '신고 대상' 체크: 체크한 세목 리스트에 넣고, 체크를 푼 세목에서는 뺀다."""
+        have = set(self.client_filing_taxes(client_id))
+        want = set(taxes)
+        with self.conn:
+            for tax in want - have:
+                self.conn.execute("INSERT INTO filing_targets(tax, client_id, created_at) VALUES(?,?,?)",
+                                  (tax, client_id, _now()))
+            for tax in have - want:
+                self.conn.execute("DELETE FROM filing_targets WHERE tax=? AND client_id=?", (tax, client_id))
+
+    def filing_records(self, month: str) -> dict[int, FilingRecord]:
+        out = {}
+        for r in self.conn.execute("SELECT * FROM filing_records WHERE month=?", (month,)).fetchall():
+            out[r["target_id"]] = FilingRecord(target_id=r["target_id"], month=r["month"],
+                                               kinds=[k for k in r["kinds"].split(",") if k],
+                                               filed=bool(r["filed"]), delivered=bool(r["delivered"]),
+                                               paid=bool(r["paid"]), excluded=bool(r["skipped"]), memo=r["memo"])
+        return out
+
+    def save_filing_record(self, f: FilingRecord) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO filing_records(target_id, month, kinds, filed, delivered, paid, skipped, memo,"
+                " updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(target_id, month) DO UPDATE SET"
+                " kinds=excluded.kinds, filed=excluded.filed, delivered=excluded.delivered, paid=excluded.paid,"
+                " skipped=excluded.skipped, memo=excluded.memo, updated_at=excluded.updated_at",
+                (f.target_id, f.month, ",".join(f.kinds), int(f.filed), int(f.delivered), int(f.paid),
+                 int(f.excluded), f.memo, _now()))

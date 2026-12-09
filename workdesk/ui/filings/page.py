@@ -13,8 +13,9 @@ from typing import Optional
 
 from PySide6.QtCore import QEvent, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QHeaderView,
-                               QLabel, QLineEdit, QProgressBar, QPushButton, QStackedWidget, QStyle,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QFormLayout, QFrame,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
+                               QProgressBar, QPushButton, QStackedWidget, QStyle,
                                QStyledItemDelegate, QStyleOptionViewItem, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
@@ -181,29 +182,58 @@ class StatTile(QWidget):
         self.bar.setVisible(text is None)
 
 
-class PaydayDialog(QDialog):
-    """급여일 입력 (상호명을 누르면)."""
+class TargetDialog(QDialog):
+    """신고 리스트에서 상호명을 누르면: 상세 내용 · 급여일 · 이 달 집계에서 제외 · 리스트에서 빼기."""
 
-    def __init__(self, client_name: str, current: str, parent=None):
+    def __init__(self, row: W.WhtRow, month: str, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("급여일")
-        self.setMinimumWidth(320)
+        self.row = row
+        self.removed = False
+        self.setWindowTitle("신고 리스트 상세")
+        self.setMinimumWidth(440)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
-        lay.setSpacing(12)
-        lay.addWidget(label(client_name, "cardTitle"))
-        row = QHBoxLayout()
-        row.addWidget(label("급여일", "muted"))
-        self.combo = QComboBox()
+        lay.setSpacing(10)
+        lay.addWidget(label(row.name, "cardTitle"))
+        form = QFormLayout()
+        form.setSpacing(8)
+        c = row.client
+        self.name_edit = self.rep_edit = None
+        if c is not None:
+            from ...core.validators import format_biz_no
+            for k, v in (("대표자", c.rep_name), ("사업자번호", format_biz_no(c.biz_no)),
+                         ("구분 · 상태", f"{c.client_type} · {c.status}"),
+                         ("부가세 구분", c.vat_type), ("원천신고유형", c.wht_type),
+                         ("소득 종류", ", ".join(c.income_types) or "-")):
+                form.addRow(label(k, "muted"), QLabel(v))
+            lay.addWidget(label("거래처에 등록된 업체입니다. 거래처 정보는 거래처 탭에서 고칩니다.", "muted"))
+        else:
+            self.name_edit = QLineEdit(row.target.name)
+            self.rep_edit = QLineEdit(row.target.rep_name)
+            form.addRow(label("상호명", "muted"), self.name_edit)
+            form.addRow(label("대표자", "muted"), self.rep_edit)
+            lay.addWidget(label("직접 추가한 업체입니다.", "muted"))
+        self.pay = QComboBox()
         for v in W.PAYDAY_CHOICES:
-            self.combo.addItem(W.payday_text(v) or "지정 안 함", v)
-        i = self.combo.findData(current)
-        self.combo.setCurrentIndex(max(i, 0))
-        self.combo.setMaxVisibleItems(12)
-        row.addWidget(self.combo, 1)
-        lay.addLayout(row)
-        lay.addWidget(label("매월 이 날짜에 급여를 지급합니다.", "muted"))
+            self.pay.addItem(W.payday_text(v) or "지정 안 함", v)
+        self.pay.setCurrentIndex(max(self.pay.findData(row.target.pay_day), 0))
+        self.pay.setMaxVisibleItems(12)
+        form.addRow(label("급여일", "muted"), self.pay)
+        self.memo = QPlainTextEdit(row.target.memo)
+        self.memo.setPlaceholderText("늘 참고할 내용 (달마다 바뀌는 내용은 목록의 메모 칸에)")
+        self.memo.setFixedHeight(64)
+        form.addRow(label("상세 메모", "muted"), self.memo)
+        lay.addLayout(form)
+        self.exclude = QCheckBox(f"{int(month[5:7])}월 집계에서 제외")
+        self.exclude.setChecked(row.record.excluded)
+        self.exclude.setToolTip("체크하면 이 달 현황(신고 대상 · 신고 · 전달 · 납부)에서 세지 않습니다")
+        lay.addWidget(self.exclude)
         btns = QHBoxLayout()
+        remove = QPushButton(" 리스트에서 빼기")
+        remove.setIcon(icons.icon("trash", theme.DANGER))
+        remove.setProperty("danger", True)
+        remove.clicked.connect(self._remove)
+        btns.addWidget(remove)
         btns.addStretch(1)
         cancel = QPushButton(" 취소")
         cancel.setIcon(icons.icon("x", theme.TEXT_SUB))
@@ -212,13 +242,99 @@ class PaydayDialog(QDialog):
         ok.setIcon(icons.icon("check", theme.ON_PRIMARY))
         ok.setProperty("primary", True)
         ok.setDefault(True)
-        ok.clicked.connect(self.accept)
+        ok.clicked.connect(self._save)
         btns.addWidget(cancel)
         btns.addWidget(ok)
         lay.addLayout(btns)
 
-    def value(self) -> str:
-        return self.combo.currentData() or ""
+    def _save(self) -> None:
+        t = self.row.target
+        if self.name_edit is not None:
+            if not self.name_edit.text().strip():
+                QMessageBox.warning(self, "신고 리스트", "상호명을 입력하세요.")
+                return
+            t.name, t.rep_name = self.name_edit.text().strip(), self.rep_edit.text().strip()
+        t.pay_day = self.pay.currentData() or ""
+        t.memo = self.memo.toPlainText()
+        self.row.record.excluded = self.exclude.isChecked()
+        self.accept()
+
+    def _remove(self) -> None:
+        if QMessageBox.question(self, "리스트에서 빼기", f"‘{self.row.name}’을(를) 이 세목 신고 리스트에서 뺄까요?\n"
+                                "(거래처 정보는 그대로이고, 이 리스트의 기록만 지워집니다)"
+                                ) == QMessageBox.StandardButton.Yes:
+            self.removed = True
+            self.accept()
+
+
+class AddTargetDialog(QDialog):
+    """신고 리스트에 직접 추가: 등록된 거래처를 고르거나, 거래처에 없는 업체를 상호명·대표자로."""
+
+    def __init__(self, tax: str, clients: list, existing_ids: set, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{tax} 신고 리스트에 추가")
+        self.setMinimumWidth(420)
+        self.clients = [c for c in clients if c.id not in existing_ids]
+        self.result_target: Optional[tuple] = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(10)
+        lay.addWidget(label(f"{tax} 신고 리스트에 추가", "cardTitle"))
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.name = QComboBox()
+        self.name.setEditable(True)
+        self.name.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.name.addItem("", None)
+        for c in sorted(self.clients, key=lambda c: "".join(c.name.split()).casefold()):
+            self.name.addItem(c.name, c.id)
+        self.name.completer().setFilterMode(Qt.MatchFlag.MatchContains)
+        self.name.completer().setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
+        self.name.lineEdit().setPlaceholderText("거래처를 고르거나 상호명을 입력")
+        self.name.currentTextChanged.connect(self._sync)
+        self.rep = QLineEdit()
+        self.rep.setPlaceholderText("대표자 (거래처에 없는 업체만)")
+        form.addRow(label("상호명", "muted"), self.name)
+        form.addRow(label("대표자", "muted"), self.rep)
+        lay.addLayout(form)
+        self.hint = label("", "muted")
+        lay.addWidget(self.hint)
+        btns = QHBoxLayout()
+        btns.addStretch(1)
+        cancel = QPushButton(" 취소")
+        cancel.setIcon(icons.icon("x", theme.TEXT_SUB))
+        cancel.clicked.connect(self.reject)
+        ok = QPushButton(" 추가")
+        ok.setIcon(icons.icon("plus", theme.ON_PRIMARY))
+        ok.setProperty("primary", True)
+        ok.setDefault(True)
+        ok.clicked.connect(self._ok)
+        btns.addWidget(cancel)
+        btns.addWidget(ok)
+        lay.addLayout(btns)
+        self._sync()
+
+    def _match(self):
+        from ...core.receivables import find_client_by_name
+        return find_client_by_name(self.clients, self.name.currentText())
+
+    def _sync(self, _t: str = "") -> None:
+        c = self._match()
+        self.rep.setEnabled(c is None)
+        if c is not None:
+            self.rep.setText(c.rep_name)
+            self.hint.setText("등록된 거래처로 추가합니다. (거래처 화면의 ‘신고 대상’에도 체크됩니다)")
+        else:
+            self.hint.setText("거래처에 없는 업체로 추가합니다." if self.name.currentText().strip() else "")
+
+    def _ok(self) -> None:
+        text = self.name.currentText().strip()
+        if not text:
+            QMessageBox.warning(self, "신고 리스트", "상호명을 입력하거나 거래처를 고르세요.")
+            return
+        c = self._match()
+        self.result_target = (c.id, "", "") if c is not None else (None, text, self.rep.text().strip())
+        self.accept()
 
 
 COLS = ["상호명", "대표자", "급여일"] + W.KINDS + [t for _k, t in W.STEPS] + ["메모"]
@@ -279,9 +395,17 @@ class WithholdingPanel(TaxPanel):
         self.search.setMaximumWidth(240)
         self.search.textChanged.connect(lambda _t: self._fill())
         head.addWidget(self.search)
+        self.add_btn = QPushButton(" 추가")
+        self.add_btn.setIcon(icons.icon("plus", theme.ON_PRIMARY))
+        self.add_btn.setProperty("primary", True)
+        self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.add_btn.setToolTip("신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
+        self.add_btn.clicked.connect(lambda: self.add_target())
+        head.addWidget(self.add_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label("  상호명을 누르면 급여일을 입력합니다. 소득 종류와 신고 · 전달 · 납부는 칸을 눌러 체크하고, "
-                                  "메모는 더블클릭해 적습니다. (그 달 기록으로 저장)", "muted"))
+        card.body.addWidget(label("  거래처 화면의 ‘신고 대상’에서 원천세를 체크하거나 ‘추가’로 넣은 업체가 보입니다. "
+                                  "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서, 메모는 더블클릭해 적습니다.",
+                                  "muted"))
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.verticalHeader().setVisible(False)
@@ -318,7 +442,7 @@ class WithholdingPanel(TaxPanel):
 
     def _update_stats(self) -> None:
         s = W.summarize(self.rows)
-        self.t_total.set(s.total, s.total, f"{s.total}곳")
+        self.t_total.set(s.total, s.total, f"{s.total}곳" + (f"  (제외 {s.excluded})" if s.excluded else ""))
         self.t_filed.set(s.filed, s.total)
         self.t_delivered.set(s.delivered, s.total)
         self.t_paid.set(s.paid, s.total)
@@ -328,9 +452,9 @@ class WithholdingPanel(TaxPanel):
         q = "".join(self.search.text().split()).casefold()
         out = []
         for r in self.rows:
-            if (mode == "미완료" and r.done) or (mode == "완료" and not r.done):
+            if (mode == "미완료" and (r.done or r.excluded)) or (mode == "완료" and not r.done):
                 continue
-            if q and q not in "".join(r.client.name.split()).casefold() and q not in r.client.rep_name.casefold():
+            if q and q not in "".join(r.name.split()).casefold() and q not in r.rep_name.casefold():
                 continue
             out.append(r)
         return out
@@ -350,16 +474,19 @@ class WithholdingPanel(TaxPanel):
         check = fixed | Qt.ItemFlag.ItemIsUserCheckable
         for i, row in enumerate(rows):
             c, rec = row.client, row.record
-            name = QTableWidgetItem(c.name)
+            name = QTableWidgetItem(row.name + ("  (집계 제외)" if row.excluded else ""))
             name.setFlags(fixed)
             name.setFont(bold)
-            tip = f"{c.name}\n대표자 {c.rep_name}\n원천세 신고유형 {c.wht_type}\n누르면 급여일 입력"
-            if row.filing.note:
-                tip += "\n" + row.filing.note
-                name.setForeground(QColor(theme.WARN))
-            name.setToolTip(tip)
+            tip = f"{row.name}\n대표자 {row.rep_name}"
+            if c is not None:
+                tip += f"\n원천신고유형 {c.wht_type}"
+            else:
+                tip += "\n(직접 추가한 업체)"
+            if row.target.memo:
+                tip += "\n\n" + row.target.memo
+            name.setToolTip(tip + "\n\n누르면 상세 · 급여일 · 집계 제외")
             t.setItem(i, C_NAME, name)
-            rep = QTableWidgetItem(c.rep_name)
+            rep = QTableWidgetItem(row.rep_name)
             rep.setFlags(fixed)
             t.setItem(i, C_REP, rep)
             pay = QTableWidgetItem(W.payday_text(row.payday) or "-")
@@ -384,7 +511,7 @@ class WithholdingPanel(TaxPanel):
             memo = QTableWidgetItem(rec.memo)
             memo.setToolTip("더블클릭해 입력")
             t.setItem(i, C_MEMO, memo)
-            if row.done:
+            if row.done or row.excluded:
                 for col in (C_NAME, C_REP, C_PAY):
                     t.item(i, col).setForeground(muted)
         t.verticalHeader().setDefaultSectionSize(max(36, t.fontMetrics().height() + 18))
@@ -392,8 +519,8 @@ class WithholdingPanel(TaxPanel):
         total = len(self.rows)
         self.count_lb.setText(f"{len(rows)}곳" if len(rows) == total else f"{len(rows)}곳 / 전체 {total}곳")
         if not self.rows:
-            self.empty.setText(f"{int(self.month[5:7])}월에는 원천세 신고 대상 거래처가 없습니다.\n"
-                               "거래처의 원천세 신고유형을 정하면 여기에 나타납니다 (신고안함 제외).")
+            self.empty.setText("원천세 신고 리스트가 비어 있습니다.\n"
+                               "거래처 화면의 ‘신고 대상’에서 원천세를 체크하거나, 오른쪽 위 ‘추가’로 넣으세요.")
         else:
             self.empty.setText("조건에 맞는 거래처가 없습니다.")
         self.empty.setVisible(not rows)
@@ -402,17 +529,40 @@ class WithholdingPanel(TaxPanel):
     # ---------- 동작 ----------
     def _on_cell_clicked(self, r: int, col: int) -> None:
         if col == C_NAME and 0 <= r < len(self.shown):
-            self.edit_payday(self.shown[r])
+            self.open_detail(self.shown[r])
 
-    def edit_payday(self, row: W.WhtRow, value: Optional[str] = None) -> None:
-        """급여일 입력 (value 를 주면 창 없이 바로 저장)."""
-        if value is None:
-            dlg = PaydayDialog(row.client.name, row.payday, self)
-            if not dlg.exec():
+    def open_detail(self, row: W.WhtRow) -> None:
+        dlg = TargetDialog(row, self.month, self)
+        if dlg.exec():
+            self.apply_detail(dlg)
+
+    def apply_detail(self, dlg: "TargetDialog") -> None:
+        row = dlg.row
+        if dlg.removed:
+            self.ctx.db.delete_filing_target(row.target.id)
+            self.ctx.notify.emit(f"{row.name}을(를) {self.tax} 신고 리스트에서 뺐습니다.")
+        else:
+            self.ctx.db.save_filing_target(row.target)
+            self.ctx.db.save_filing_record(row.record)
+        QTimer.singleShot(0, self.refresh)
+
+    def set_payday(self, row: W.WhtRow, value: str) -> None:
+        row.target.pay_day = value
+        self.ctx.db.save_filing_target(row.target)
+        QTimer.singleShot(0, self.refresh)
+
+    def add_target(self, result: Optional[tuple] = None) -> None:
+        """신고 리스트에 업체 추가. result = (거래처 id, 상호명, 대표자) 를 주면 창 없이."""
+        if result is None:
+            existing = {r.client.id for r in self.rows if r.client is not None}
+            dlg = AddTargetDialog(self.tax, self.ctx.db.list_clients(), existing, self)
+            if not dlg.exec() or dlg.result_target is None:
                 return
-            value = dlg.value()
-        self.ctx.db.set_wht_payday(row.client.id, value)
-        self.ctx.notify.emit(f"{row.client.name} 급여일: {W.payday_text(value) or '지정 안 함'}")
+            result = dlg.result_target
+        cid, name, rep = result
+        from ...core.models import FilingTarget
+        self.ctx.db.save_filing_target(FilingTarget(tax=self.tax, client_id=cid, name=name, rep_name=rep))
+        self.ctx.notify.emit(f"{self.tax} 신고 리스트에 추가했습니다.")
         QTimer.singleShot(0, self.refresh)
 
     def _on_item_changed(self, it: QTableWidgetItem) -> None:
@@ -431,7 +581,7 @@ class WithholdingPanel(TaxPanel):
             rec.memo = it.text()
         else:
             return
-        self.ctx.db.save_wht_record(rec)
+        self.ctx.db.save_filing_record(rec)
         row.saved = True
         QTimer.singleShot(0, self._after_change)
 

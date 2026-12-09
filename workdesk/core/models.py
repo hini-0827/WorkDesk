@@ -145,3 +145,28 @@ class WhtRecord:
     delivered: bool = False     # 전달 (납부서 등 거래처에 전달)
     paid: bool = False          # 납부
     memo: str = ""
+
+
+@dataclass
+class FilingTarget:
+    """신고 리스트의 한 줄: 거래처(등록해 둔 거래처에서 체크) 또는 직접 추가한 업체."""
+    id: Optional[int] = None
+    tax: str = ""                       # 세목 (원천세 · 지급명세서 · 부가가치세 · 법인세 · 종합소득세)
+    client_id: Optional[int] = None     # 거래처와 연결 (직접 추가한 업체는 None)
+    name: str = ""                      # 직접 추가한 업체의 상호명 (거래처와 연결되면 거래처 상호명을 씀)
+    rep_name: str = ""
+    pay_day: str = ""                   # 원천세: 급여일 ("1"~"31", "말일")
+    memo: str = ""                      # 상세 메모 (늘 쓰는 것)
+
+
+@dataclass
+class FilingRecord:
+    """신고 리스트 한 줄의 그 달 기록."""
+    target_id: int = 0
+    month: str = ""
+    kinds: list = field(default_factory=list)   # 원천세: 근로 · 일용 · 사업 · 퇴직 · 이자배당
+    filed: bool = False
+    delivered: bool = False
+    paid: bool = False
+    excluded: bool = False              # 이 달 집계에서 제외
+    memo: str = ""

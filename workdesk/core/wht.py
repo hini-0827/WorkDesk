@@ -1,4 +1,4 @@
-"""신고관리 · 원천세: 그 달(신고하는 달) 원천세 신고 대상 거래처와 체크 기록, 세목별 그 달 마감일."""
+"""신고 관리 · 원천세: 신고 리스트(거래처에서 체크 + 직접 추가)와 그 달 기록, 세목별 그 달 마감일."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -6,7 +6,7 @@ from datetime import date
 from typing import Optional
 
 from . import filings as F
-from .models import Client, WhtRecord
+from .models import Client, FilingRecord, FilingTarget
 
 KINDS = ["근로", "일용", "사업", "퇴직", "이자배당"]
 STEPS = [("filed", "신고"), ("delivered", "전달"), ("paid", "납부")]
@@ -28,11 +28,31 @@ def default_kinds(c: Client) -> list[str]:
 
 @dataclass
 class WhtRow:
-    client: Client
-    filing: F.Filing
-    record: WhtRecord
+    """원천세 신고 리스트의 한 줄 (거래처에서 체크했거나 직접 추가한 업체) + 그 달 기록."""
+    target: FilingTarget
+    client: Optional[Client]
+    record: FilingRecord
     saved: bool               # 이 달 기록이 저장돼 있는지 (아니면 거래처 정보로 미리 채운 상태)
-    payday: str = ""
+
+    @property
+    def name(self) -> str:
+        return self.client.name if self.client else self.target.name
+
+    @property
+    def rep_name(self) -> str:
+        return self.client.rep_name if self.client else self.target.rep_name
+
+    @property
+    def payday(self) -> str:
+        return self.target.pay_day
+
+    @property
+    def manual(self) -> bool:
+        return self.client is None
+
+    @property
+    def excluded(self) -> bool:
+        return self.record.excluded
 
     @property
     def done(self) -> bool:
@@ -40,20 +60,21 @@ class WhtRow:
         return r.filed and r.delivered and r.paid
 
 
-def rows_for_month(db, month: str) -> list[WhtRow]:
-    """그 달 원천세 신고 대상(상태 기장·신고대리, 유형별 주기)과 기록."""
-    clients = db.list_clients()
-    recs = db.wht_records(month)
-    pays = db.wht_paydays()
+def rows_for_month(db, month: str, tax: str = "원천세") -> list[WhtRow]:
+    """그 세목 신고 리스트(거래처 화면에서 체크 + 직접 추가)와 그 달 기록. 집계 제외 줄은 맨 뒤로."""
+    clients = {c.id: c for c in db.list_clients()}
+    recs = db.filing_records(month)
     out = []
-    for f in F.filings_for_month(clients, month, "원천세"):
-        c = f.client
-        rec = recs.get(c.id)
+    for t in db.list_filing_targets(tax):
+        c = clients.get(t.client_id) if t.client_id else None
+        if t.client_id and c is None:
+            continue
+        rec = recs.get(t.id)
         saved = rec is not None
         if rec is None:
-            rec = WhtRecord(client_id=c.id, month=month, kinds=default_kinds(c))
-        out.append(WhtRow(c, f, rec, saved, pays.get(c.id, "")))
-    out.sort(key=lambda r: ("".join(r.client.name.split()).casefold(), r.client.code))
+            rec = FilingRecord(target_id=t.id, month=month, kinds=default_kinds(c) if c else [])
+        out.append(WhtRow(t, c, rec, saved))
+    out.sort(key=lambda r: (r.excluded, "".join(r.name.split()).casefold()))
     return out
 
 
@@ -64,11 +85,17 @@ class WhtSummary:
     delivered: int = 0
     paid: int = 0
     done: int = 0
+    excluded: int = 0
 
 
 def summarize(rows: list[WhtRow]) -> WhtSummary:
-    s = WhtSummary(total=len(rows))
+    """집계에서 제외한 줄은 세지 않는다."""
+    s = WhtSummary()
     for r in rows:
+        if r.excluded:
+            s.excluded += 1
+            continue
+        s.total += 1
         s.filed += r.record.filed
         s.delivered += r.record.delivered
         s.paid += r.record.paid

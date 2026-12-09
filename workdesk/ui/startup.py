@@ -38,7 +38,7 @@ class _Frame(QDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(28, 28, 28, 24)
         outer.setSpacing(16)
-        logo = QLabel(f'업무데스크<span style="color:{theme.PRIMARY}">.</span>')
+        logo = QLabel(f'OFFICE<span style="color:{theme.PRIMARY}">.</span>')
         logo.setObjectName("Logo")
         logo.setTextFormat(Qt.TextFormat.RichText)
         outer.addWidget(logo)
@@ -79,7 +79,7 @@ class DataFileDialog(_Frame):
 
     def _new(self):
         start = os.path.join(_cloud_folder_guess(), DEFAULT_DB_NAME)
-        path, _ = QFileDialog.getSaveFileName(self, "새 데이터 파일 위치", start, "업무데스크 데이터 (*.db)")
+        path, _ = QFileDialog.getSaveFileName(self, "새 데이터 파일 위치", start, "OFFICE 데이터 (*.db)")
         if path:
             if not path.lower().endswith(".db"):
                 path += ".db"
@@ -88,7 +88,7 @@ class DataFileDialog(_Frame):
 
     def _open(self):
         path, _ = QFileDialog.getOpenFileName(self, "데이터 파일 열기", _cloud_folder_guess(),
-                                              "업무데스크 데이터 (*.db)")
+                                              "OFFICE 데이터 (*.db)")
         if path:
             self.path = path
             self.accept()

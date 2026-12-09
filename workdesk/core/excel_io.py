@@ -164,7 +164,7 @@ def write_template(path: str) -> None:
             ws.add_data_validation(dv)
 
     guide = wb.create_sheet("작성안내")
-    guide["A1"] = "업무데스크 거래처 일괄 등록 양식"
+    guide["A1"] = "OFFICE 거래처 일괄 등록 양식"
     guide["A1"].font = Font(bold=True, size=14)
     guide["A2"] = "'거래처' 시트의 2행부터 한 줄에 거래처 1건씩 입력하세요. 주황색 머리글(*)은 필수 항목입니다."
     guide["A3"] = "사업자번호가 이미 등록된 거래처와 같거나, 형식이 맞지 않는 행은 등록되지 않고 오류 사유가 표시됩니다."

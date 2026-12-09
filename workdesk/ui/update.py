@@ -181,7 +181,7 @@ class UpdateDialog(QDialog):
                 return
             r = QMessageBox.question(
                 win, "업데이트 준비 완료",
-                f"새 버전({self.info.tag})을 설치했습니다.\n지금 업무데스크를 다시 시작할까요?\n\n"
+                f"새 버전({self.info.tag})을 설치했습니다.\n지금 OFFICE를 다시 시작할까요?\n\n"
                 "‘아니요’를 누르면 다음에 실행할 때부터 새 버전이 열립니다.",
                 QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes)
             if r == QMessageBox.StandardButton.Yes and win is not None and win.close():
