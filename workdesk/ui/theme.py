@@ -100,6 +100,9 @@ QPushButton#NavSubButton:hover {{ background: {HOVER}; }}
 QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent; padding: 0px; }}
 QToolButton#NavFold:hover {{ background: {PRIMARY_FILL}; }}
 QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
+QFrame#BoardCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
+QFrame#BoardCard:hover {{ border: 1px solid {PRIMARY_FILL}; }}
+QFrame#BoardCard[selected="true"] {{ background: {PRIMARY_TINT}; border: 2px solid {PRIMARY}; }}
 QFrame#MemoCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
 QFrame#MemoCard:hover {{ border: 1px solid {BORDER_STRONG}; }}
 QFrame#MemoCard[pinned="true"] {{ background: {PRIMARY_TINT}; border: 1px solid {PRIMARY_FILL}; }}

@@ -15,7 +15,7 @@ from typing import Iterable, Optional
 from . import crypto, recurrence
 from .models import AgencyFee, Client, ClientMemo, Event, Receivable, Task
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -125,6 +125,13 @@ CREATE TABLE IF NOT EXISTS client_memos (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memo_client ON client_memos(client_id);
+
+CREATE TABLE IF NOT EXISTS filing_checks (
+    client_id   INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    filing_key  TEXT NOT NULL,
+    done_date   TEXT NOT NULL,
+    PRIMARY KEY (client_id, filing_key)
+);
 """
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, zip_code, rep_name, vat_type, status, "
@@ -581,3 +588,18 @@ class Database:
     def delete_memo(self, memo_id: int) -> None:
         with self.conn:
             self.conn.execute("DELETE FROM client_memos WHERE id=?", (memo_id,))
+
+    # ---------------- 신고관리 완료 체크 ----------------
+    def done_filings(self) -> dict[tuple[int, str], str]:
+        """(거래처 id, 신고 키) → 완료한 날."""
+        return {(r[0], r[1]): r[2] for r in self.conn.execute(
+            "SELECT client_id, filing_key, done_date FROM filing_checks").fetchall()}
+
+    def set_filing_done(self, client_id: int, key: str, done: bool, when: str = "") -> None:
+        with self.conn:
+            if done:
+                self.conn.execute("INSERT INTO filing_checks(client_id, filing_key, done_date) VALUES(?,?,?)"
+                                  " ON CONFLICT(client_id, filing_key) DO UPDATE SET done_date=excluded.done_date",
+                                  (client_id, key, when or date.today().isoformat()))
+            else:
+                self.conn.execute("DELETE FROM filing_checks WHERE client_id=? AND filing_key=?", (client_id, key))

@@ -86,7 +86,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db))
         win.show()
         self.app.processEvents()
-        home, schedule, tasks, clients, recv, memo_page = win.pages
+        home, schedule, tasks, clients, recv, memo_page, filing_page = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -331,7 +331,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처", "미수관리", "메모"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처", "미수관리", "메모", "신고관리"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -727,6 +727,36 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn("<span", MP.highlight("부가세 <b>", "부가세"))
         self.assertNotIn("<b>", MP.highlight("부가세 <b>", "부가세"))
         self.assertTrue(p2.id)
+
+        # 신고관리: 맨 위 세목 보드에서 고르면 그 달 신고 목록, 완료 체크 저장
+        from workdesk.ui.filings import page as FP
+        from workdesk.core import filings as FL
+        win.switch_to(6)
+        self.assertIs(win.stack.currentWidget(), filing_page)
+        self.assertEqual(list(filing_page.cards), ["원천세", "지급명세서", "부가가치세", "법인세", "종합소득세"])
+        self.assertTrue(filing_page.cards["원천세"].property("selected"))
+        filing_page.set_month("2027-01")                                     # 1월: 부가세 확정(일반) 등
+        filing_page.cards["부가가치세"].clicked.emit("부가가치세")
+        self.assertEqual(filing_page.tax, "부가가치세")
+        self.assertTrue(filing_page.cards["부가가치세"].property("selected"))
+        self.assertFalse(filing_page.cards["원천세"].property("selected"))
+        expect = [f for f in FL.filings_for_month(db.list_clients(), "2027-01", "부가가치세")]
+        self.assertEqual(filing_page.table.rowCount(), len(expect))
+        if expect:
+            self.assertEqual(filing_page.table.item(0, FP.C_DUE).text(), FP.due_text(expect[0].due))
+            filing_page.table.item(0, FP.C_DONE).setCheckState(Qt.CheckState.Checked)
+            self.app.processEvents()
+            self.assertIn(expect[0].check_key, db.done_filings())
+            self.assertIn("완료 1", filing_page.cards["부가가치세"].sub.text())
+            filing_page.view_seg.set_value("미완료")
+            filing_page._fill()
+            self.assertEqual(filing_page.table.rowCount(), len(expect) - 1)
+            filing_page.view_seg.set_value("전체")
+            filing_page._fill()
+        filing_page.set_month("2027-06")
+        filing_page.select_tax("종합소득세")
+        self.assertTrue(filing_page.empty.isVisibleTo(filing_page))          # 6월엔 종소세 없음
+        self.assertEqual(FP.due_text(date(2027, 1, 11)), "01/11 (월)")
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")

@@ -20,6 +20,7 @@ from .clients.page import ClientsPage
 from .home.page import HomePage
 from .schedule.page import SchedulePage
 from .tasks.page import TasksPage
+from .filings.page import FilingPage
 from .memos.page import MemoPage
 from .receivables.page import ReceivablesPage
 from .widgets import AppContext, BasePage, label
@@ -64,6 +65,7 @@ PAGES: list[PageSpec] = [
     PageSpec("clients", "거래처", "building", ClientsPage),
     PageSpec("receivables", "미수관리", "receipt", ReceivablesPage),
     PageSpec("memos", "메모", "note", MemoPage),
+    PageSpec("filings", "신고관리", "file", FilingPage),
     # PageSpec("filing", "신고 관리", "file", FilingPage),   ← 추후 탭 추가 예시
 ]
 
