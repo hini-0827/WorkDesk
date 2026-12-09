@@ -46,6 +46,16 @@ class _CheckWorker(QThread):
             self.found.emit(info)
 
 
+class StatusCheckWorker(QThread):
+    """환경 설정의 '업데이트 확인': 새 버전 정보(없으면 None)와 확인 성공 여부를 함께 알려 준다."""
+    result = Signal(object, bool)
+
+    def run(self):
+        ext = ".exe" if sys.platform.startswith("win") else ""
+        info, ok = updater.check_latest_status(APP_VERSION, prefer_ext=ext or ".exe")
+        self.result.emit(info, ok)
+
+
 class _DownloadWorker(QThread):
     progressed = Signal(int, int)
     finished_ok = Signal(object)

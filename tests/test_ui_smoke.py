@@ -10,6 +10,7 @@ from datetime import date
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("WORKDESK_NO_UPDATE_CHECK", "1")     # 테스트 중에는 인터넷으로 새 버전 확인 안 함
 
 try:
     from PySide6.QtCore import Qt

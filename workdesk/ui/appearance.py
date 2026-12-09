@@ -179,6 +179,30 @@ class AppearanceDialog(QDialog):
         note.setWordWrap(True)
         card.body.addWidget(note)
 
+        # ---- 프로그램 버전 · 업데이트 확인 ----
+        ver_card = Card(margins=(20, 14, 20, 14), spacing=6)
+        ver_card.body.addWidget(label("프로그램 버전", "sectionTitle"))
+        vrow = QHBoxLayout()
+        from .. import APP_VERSION
+        vrow.addWidget(QLabel(f"현재 v{APP_VERSION}"))
+        vrow.addSpacing(10)
+        self.ver_status = label("", "muted")
+        vrow.addWidget(self.ver_status, 1)
+        self.update_btn = QPushButton(" 업데이트")
+        self.update_btn.setProperty("primary", True)
+        self.update_btn.setIcon(icons.icon("download", theme.ON_PRIMARY))
+        self.update_btn.clicked.connect(self._open_update)
+        self.update_btn.hide()
+        vrow.addWidget(self.update_btn)
+        self.check_btn = QPushButton("다시 확인")
+        self.check_btn.clicked.connect(self.check_version)
+        vrow.addWidget(self.check_btn)
+        ver_card.body.addLayout(vrow)
+        lay.addWidget(ver_card)
+        self._latest = None
+        self._ver_worker = None
+        QTimer.singleShot(0, self.check_version)        # 열면 바로 최신인지 확인
+
         btns = QHBoxLayout()
         reset = QPushButton("기본값으로")
         reset.clicked.connect(self._reset)
@@ -194,6 +218,43 @@ class AppearanceDialog(QDialog):
         btns.addWidget(save)
         lay.addLayout(btns)
         self._sync_swatches()
+
+    # ---------- 버전 확인 ----------
+    def check_version(self) -> None:
+        from .update import StatusCheckWorker
+        if self._ver_worker is not None and self._ver_worker.isRunning():
+            return
+        self.ver_status.setText("최신 버전인지 확인하는 중…")
+        self.update_btn.hide()
+        self.check_btn.setEnabled(False)
+        self._ver_worker = StatusCheckWorker(self)
+        self._ver_worker.result.connect(self._on_version)
+        self._ver_worker.start()
+
+    def _on_version(self, info, ok: bool) -> None:
+        self.check_btn.setEnabled(True)
+        self._latest = info
+        if info is not None:
+            self.ver_status.setText(f"새 버전 {info.tag}이(가) 있습니다.")
+            self.ver_status.setStyleSheet(f"color: {theme.DANGER}; font-weight: 700;")
+            self.update_btn.show()
+        elif ok:
+            self.ver_status.setText("최신 버전입니다.")
+            self.ver_status.setStyleSheet("")
+        else:
+            self.ver_status.setText("확인하지 못했습니다 (인터넷 연결을 확인하세요).")
+            self.ver_status.setStyleSheet("")
+
+    def _open_update(self) -> None:
+        if self._latest is None:
+            return
+        from .update import UpdateDialog
+        UpdateDialog(self._latest, self.parent() or self).exec()
+
+    def done(self, r: int) -> None:
+        if self._ver_worker is not None and self._ver_worker.isRunning():
+            self._ver_worker.wait(3000)
+        super().done(r)
 
     # ---------- 구성 ----------
     @staticmethod

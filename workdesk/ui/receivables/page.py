@@ -13,7 +13,7 @@ from PySide6.QtCore import QDate, QEvent, QStandardPaths, Qt, QTimer, QUrl, Sign
 from PySide6.QtGui import QAction, QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QDateEdit, QDialog, QFileDialog, QFormLayout,
                                QCompleter, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
-                               QMenu, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton,
+                               QMenu, QPushButton, QStackedWidget, QStyledItemDelegate, QTableWidget, QTableWidgetItem, QToolButton,
                                QVBoxLayout, QWidget)
 
 from ...core import receivables as R
@@ -58,6 +58,15 @@ GROUP_EMPTY = {
 def fee_label(group: str) -> str:
     """기장료 칸 이름: 기장 페이지는 ‘월 기장료’, 나머지는 ‘수수료’."""
     return "월 기장료" if group == "기장" else "수수료"
+
+
+class _DashClearDelegate(QStyledItemDelegate):
+    """금액 칸을 고치려고 열면 빈 칸 표시 '-' 는 바로 지워서, 지우지 않고 바로 숫자를 칠 수 있게."""
+
+    def setEditorData(self, editor, index):
+        super().setEditorData(editor, index)
+        if isinstance(editor, QLineEdit) and editor.text().strip() in ("-", "0"):
+            editor.clear()
 
 
 def _money(v: int) -> str:
@@ -286,6 +295,8 @@ class ReceivablesPage(BasePage):
         self.table.setColumnWidth(C_CHECK, 40)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                    | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self._dash_clear = _DashClearDelegate(self)
+        self.table.setItemDelegate(self._dash_clear)            # 입금액 · 조정료 등 '-' 칸을 열면 바로 비움
         self.table.cellDoubleClicked.connect(self._on_double_click)
         self.table.itemChanged.connect(self._on_item_changed)
         card.body.addWidget(self.table, 1)
@@ -297,6 +308,7 @@ class ReceivablesPage(BasePage):
         self.atable.setColumnWidth(A_CHECK, 40)
         self.atable.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                     | QAbstractItemView.EditTrigger.EditKeyPressed)
+        self.atable.setItemDelegate(self._dash_clear)
         self.atable.cellDoubleClicked.connect(self._agency_double_click)
         self.atable.itemChanged.connect(self._agency_item_changed)
         self.atable.setVisible(False)

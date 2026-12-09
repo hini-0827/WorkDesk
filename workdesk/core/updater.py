@@ -84,21 +84,26 @@ def parse_release(data: dict, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]
     )
 
 
-def check_latest(current_version: str, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:
-    """새 버전이 있으면 ReleaseInfo, 없거나 확인할 수 없으면 None."""
+def check_latest_status(current_version: str, prefer_ext: str = ".exe") -> tuple[Optional[ReleaseInfo], bool]:
+    """(새 버전 ReleaseInfo 또는 None, 확인 성공 여부). 인터넷 연결이 없으면 (None, False)."""
     if os.environ.get("WORKDESK_NO_UPDATE_CHECK"):
-        return None
+        return None, False
     req = urllib.request.Request(API_URL, headers={"Accept": "application/vnd.github+json",
                                                    "User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:
             data = json.loads(r.read().decode("utf-8"))
     except (urllib.error.URLError, OSError, ValueError):
-        return None
+        return None, False
     info = parse_release(data, prefer_ext)
     if info and is_newer(info.version, current_version):
-        return info
-    return None
+        return info, True
+    return None, info is not None
+
+
+def check_latest(current_version: str, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:
+    """새 버전이 있으면 ReleaseInfo, 없거나 확인할 수 없으면 None."""
+    return check_latest_status(current_version, prefer_ext)[0]
 
 
 def default_download_dir() -> Path:

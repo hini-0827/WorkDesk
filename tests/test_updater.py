@@ -31,8 +31,35 @@ class UpdaterTests(unittest.TestCase):
         os.environ["WORKDESK_NO_UPDATE_CHECK"] = "1"
         try:
             self.assertIsNone(updater.check_latest("1.0.0"))
+            self.assertEqual(updater.check_latest_status("1.0.0"), (None, False))   # 확인 못 함
         finally:
             del os.environ["WORKDESK_NO_UPDATE_CHECK"]
+
+    def test_check_status(self):
+        """새 버전 있음 / 최신 / 확인 실패 구분 (환경 설정의 버전 확인)."""
+        from unittest import mock
+        data = {"tag_name": "v9.0.0", "body": "n", "html_url": "p", "prerelease": False, "draft": False,
+                "assets": [{"name": "WorkDesk.exe", "browser_download_url": "u", "size": 1}]}
+
+        class _R:
+            def __init__(self, d):
+                import json
+                self.b = json.dumps(d).encode()
+
+            def read(self):
+                return self.b
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        with mock.patch.object(updater.urllib.request, "urlopen", lambda *a, **k: _R(data)):
+            info, ok = updater.check_latest_status("1.0.0")
+            self.assertTrue(ok and info.version == "9.0.0")
+            self.assertEqual(updater.check_latest_status("9.0.0"), (None, True))      # 최신
+        with mock.patch.object(updater.urllib.request, "urlopen", mock.Mock(side_effect=OSError("x"))):
+            self.assertEqual(updater.check_latest_status("1.0.0"), (None, False))
 
     def test_download(self):
         with tempfile.TemporaryDirectory() as tmp:
