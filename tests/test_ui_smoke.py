@@ -855,7 +855,8 @@ class UiSmokeTest(unittest.TestCase):
         pp.month_bar.changed.emit("2027-03")
         picker = pp.month_bar.open_picker()                                       # 연도별 달 캘린더
         self.assertTrue(picker.buttons[2].isChecked())                            # 3월 표시
-        picker.set_year(2026)
+        picker.year_list.setCurrentRow(picker._years.index(2026))                # 왼쪽 연도 목록에서 2026년
+        self.assertEqual(picker.year, 2026)
         picker.buttons[10].click()                                                # 2026년 11월
         self.assertEqual(filing_page.month, "2026-11")
         pp.month_bar.changed.emit("2027-03")
@@ -877,7 +878,8 @@ class UiSmokeTest(unittest.TestCase):
         vp.set_period(2026, "V2F")
         self.assertEqual(vp.cur_period(), (2026, "V2F"))
         filing_page.select_tax("원천세")
-        self.assertEqual(wp.month_bar.lb.text(), "2027년 3월")                      # 원천세는 화면 안에서 달
+        self.assertEqual(wp.month_bar.lb.text(), "2027년 3월")
+        self.assertEqual(wp.title.text(), "2월 지급분")                             # 지급분만                      # 원천세는 화면 안에서 달
         filing_page.select_tax("부가가치세")
         self.assertEqual(vp.cur_period(), (2026, "V2F"))                          # 고른 기간 유지
         vp.set_period(2027, "V1P")

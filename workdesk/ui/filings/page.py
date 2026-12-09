@@ -469,7 +469,7 @@ C_END = C_STEP0 + len(W.STEPS)        # 신고·전달·납부 다음 (메모 �
 
 
 class MonthPicker(QFrame):
-    """달 고르기 캘린더 (팝업): ◀ 2027년 ▶ + 1월~12월. 누르면 그 달로."""
+    """달 고르기 캘린더 (팝업): 왼쪽 연도 목록 + ◀ 2027년 ▶ + 1월~12월. 연도 → 달 순서로 눌러 한 번에 이동."""
     picked = Signal(str)
 
     def __init__(self, month: str, parent=None):
@@ -485,9 +485,29 @@ class MonthPicker(QFrame):
             f"QPushButton[mp=\"m\"][today=\"true\"] {{ color: {theme.PRIMARY}; font-weight: 700; }}")
         self.month = month
         self.year = int(month[:4])
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 10, 12, 12)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(12, 10, 12, 12)
+        outer.setSpacing(12)
+        # 왼쪽: 연도 목록 (눌러서 바로 그 해로)
+        from PySide6.QtWidgets import QListWidget
+        self.year_list = QListWidget()
+        self.year_list.setObjectName("MonthPickerYears")
+        self.year_list.setFixedWidth(84)
+        self.year_list.setStyleSheet(
+            f"QListWidget#MonthPickerYears {{ border: none; border-right: 1px solid {theme.BORDER}; background: transparent; outline: 0; }}"
+            f"QListWidget#MonthPickerYears::item {{ padding: 5px 8px; border-radius: 6px; }}"
+            f"QListWidget#MonthPickerYears::item:selected {{ background: {theme.PRIMARY_LIGHT}; color: {theme.TEXT}; font-weight: 700; }}")
+        base_y = int(month[:4])
+        this_y = date.today().year
+        self._years = list(range(min(base_y, this_y) - 5, max(base_y, this_y) + 2))
+        for y in self._years:
+            self.year_list.addItem(f"{y}년")
+        self.year_list.currentRowChanged.connect(
+            lambda r: self.set_year(self._years[r]) if 0 <= r < len(self._years) else None)
+        outer.addWidget(self.year_list)
+        lay = QVBoxLayout()
         lay.setSpacing(8)
+        outer.addLayout(lay)
         head = QHBoxLayout()
         prev_b = _flat_icon_button("chev-left", "이전 해")
         next_b = _flat_icon_button("chev-right", "다음 해")
@@ -518,6 +538,11 @@ class MonthPicker(QFrame):
     def set_year(self, year: int) -> None:
         self.year = year
         self.year_lb.setText(f"{year}년")
+        if year in self._years and self.year_list.currentRow() != self._years.index(year):
+            self.year_list.blockSignals(True)
+            self.year_list.setCurrentRow(self._years.index(year))
+            self.year_list.scrollToItem(self.year_list.currentItem())
+            self.year_list.blockSignals(False)
         today = R.month_str(date.today())
         for m, b in enumerate(self.buttons, 1):
             key = f"{year}-{m:02d}"
@@ -671,7 +696,7 @@ class WithholdingPanel(TaxPanel):
         self.rows = W.rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
-        self.title.setText(f"원천세 · {pm}월 지급분")
+        self.title.setText(f"{pm}월 지급분")
         self._update_stats()
         self._fill()
 
