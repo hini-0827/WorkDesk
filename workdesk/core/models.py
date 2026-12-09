@@ -133,3 +133,15 @@ class ClientMemo:
     important: bool = False
     created_at: str = ""
     updated_at: str = ""
+
+
+@dataclass
+class WhtRecord:
+    """원천세: 거래처별 그 달(신고하는 달) 기록 — 소득 종류 체크, 신고·전달·납부 체크, 메모."""
+    client_id: int = 0
+    month: str = ""             # YYYY-MM (신고하는 달)
+    kinds: list = field(default_factory=list)    # 근로 · 일용 · 사업 · 퇴직 · 이자배당
+    filed: bool = False         # 신고
+    delivered: bool = False     # 전달 (납부서 등 거래처에 전달)
+    paid: bool = False          # 납부
+    memo: str = ""

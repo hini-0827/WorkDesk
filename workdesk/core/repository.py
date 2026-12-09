@@ -13,9 +13,9 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from . import crypto, recurrence
-from .models import AgencyFee, Client, ClientMemo, Event, Receivable, Task
+from .models import AgencyFee, Client, ClientMemo, Event, Receivable, Task, WhtRecord
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -125,6 +125,23 @@ CREATE TABLE IF NOT EXISTS client_memos (
     updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_memo_client ON client_memos(client_id);
+
+CREATE TABLE IF NOT EXISTS wht_paydays (
+    client_id  INTEGER PRIMARY KEY REFERENCES clients(id) ON DELETE CASCADE,
+    pay_day    TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS wht_records (
+    client_id  INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+    month      TEXT NOT NULL,
+    kinds      TEXT NOT NULL DEFAULT '',
+    filed      INTEGER NOT NULL DEFAULT 0,
+    delivered  INTEGER NOT NULL DEFAULT 0,
+    paid       INTEGER NOT NULL DEFAULT 0,
+    memo       TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (client_id, month)
+);
 
 CREATE TABLE IF NOT EXISTS filing_checks (
     client_id   INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -603,3 +620,34 @@ class Database:
                                   (client_id, key, when or date.today().isoformat()))
             else:
                 self.conn.execute("DELETE FROM filing_checks WHERE client_id=? AND filing_key=?", (client_id, key))
+
+    # ---------------- 원천세 (급여일 · 월별 체크) ----------------
+    def wht_paydays(self) -> dict[int, str]:
+        return {r[0]: r[1] for r in self.conn.execute("SELECT client_id, pay_day FROM wht_paydays").fetchall()}
+
+    def set_wht_payday(self, client_id: int, pay_day: str) -> None:
+        with self.conn:
+            if pay_day:
+                self.conn.execute("INSERT INTO wht_paydays(client_id, pay_day) VALUES(?,?)"
+                                  " ON CONFLICT(client_id) DO UPDATE SET pay_day=excluded.pay_day", (client_id, pay_day))
+            else:
+                self.conn.execute("DELETE FROM wht_paydays WHERE client_id=?", (client_id,))
+
+    def wht_records(self, month: str) -> dict[int, WhtRecord]:
+        out = {}
+        for r in self.conn.execute("SELECT * FROM wht_records WHERE month=?", (month,)).fetchall():
+            out[r["client_id"]] = WhtRecord(client_id=r["client_id"], month=r["month"],
+                                            kinds=[k for k in r["kinds"].split(",") if k],
+                                            filed=bool(r["filed"]), delivered=bool(r["delivered"]),
+                                            paid=bool(r["paid"]), memo=r["memo"])
+        return out
+
+    def save_wht_record(self, w: WhtRecord) -> None:
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO wht_records(client_id, month, kinds, filed, delivered, paid, memo, updated_at)"
+                " VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(client_id, month) DO UPDATE SET kinds=excluded.kinds,"
+                " filed=excluded.filed, delivered=excluded.delivered, paid=excluded.paid, memo=excluded.memo,"
+                " updated_at=excluded.updated_at",
+                (w.client_id, w.month, ",".join(w.kinds), int(w.filed), int(w.delivered), int(w.paid), w.memo,
+                 _now()))

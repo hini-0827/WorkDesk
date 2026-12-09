@@ -97,5 +97,64 @@ class FilingRuleTests(unittest.TestCase):
         tmp.cleanup()
 
 
+class WhtTests(unittest.TestCase):
+    def setUp(self):
+        from workdesk.core import wht as W
+        self.W = W
+        self.tmp = tempfile.TemporaryDirectory()
+        self.db = Database(os.path.join(self.tmp.name, "w.db"))
+        self.db.set_password("pw")
+
+        def add(code, name, **kw):
+            b = next(f"2{code:0>8}" + str(i) for i in range(10) if V.biz_no_checksum_ok(f"2{code:0>8}" + str(i)))
+            base = dict(code=code, biz_no=b, name=name, client_type="개인", rep_name="대표", vat_type="일반",
+                        status="기장")
+            base.update(kw)
+            return self.db.add_client(Client(**base))
+        self.a = add("1", "가나", wht_type="당월", income_types=["근로(상용)", "사업"])
+        self.b = add("2", "다라", wht_type="반기")
+        self.c = add("3", "마바", wht_type="신고안함")
+        self.d = add("4", "사아", wht_type="당월", status="폐업")
+
+    def tearDown(self):
+        self.db.close()
+        self.tmp.cleanup()
+
+    def test_rows_records_paydays(self):
+        W = self.W
+        rows = W.rows_for_month(self.db, "2027-03")
+        self.assertEqual([r.client.name for r in rows], ["가나"])             # 반기·신고안함·폐업 제외
+        self.assertEqual(rows[0].record.kinds, ["근로", "사업"])              # 거래처 소득 종류로 미리 체크
+        self.assertFalse(rows[0].saved)
+        self.assertEqual(len(W.rows_for_month(self.db, "2027-07")), 2)       # 7월엔 반기도
+        self.db.set_wht_payday(self.a, "25")
+        rec = rows[0].record
+        rec.kinds = ["근로", "퇴직"]
+        rec.filed, rec.delivered, rec.memo = True, True, "3월 신고 완료"
+        self.db.save_wht_record(rec)
+        rows = W.rows_for_month(self.db, "2027-03")
+        r = rows[0]
+        self.assertTrue(r.saved)
+        self.assertEqual((r.payday, r.record.kinds, r.record.filed, r.record.paid, r.record.memo),
+                         ("25", ["근로", "퇴직"], True, False, "3월 신고 완료"))
+        self.assertFalse(r.done)
+        s = W.summarize(rows)
+        self.assertEqual((s.total, s.filed, s.delivered, s.paid, s.done), (1, 1, 1, 0, 0))
+        self.assertEqual(W.rows_for_month(self.db, "2027-04")[0].record.filed, False)   # 달마다 따로
+        self.db.set_wht_payday(self.a, "")
+        self.assertEqual(self.db.wht_paydays(), {})
+        self.assertEqual((W.payday_text("25"), W.payday_text("말일"), W.payday_text("")), ("25일", "말일", ""))
+
+    def test_board_deadlines(self):
+        W = self.W
+        dl = W.deadlines("2027-03")
+        self.assertEqual(dl["원천세"][0][0], date(2027, 3, 10))
+        self.assertEqual([d for d, _ in dl["지급명세서"]], [date(2027, 3, 10), date(2027, 3, 31)])
+        self.assertEqual(dl["법인세"][0][0], date(2027, 3, 31))
+        self.assertEqual(dl["부가가치세"], [])
+        self.assertEqual(W.deadlines("2027-07")["부가가치세"][0][0], date(2027, 7, 26))   # 25일 일요일 → 26일
+        self.assertEqual(W.first_deadline("2027-05", "종합소득세")[0], date(2027, 5, 31))
+        self.assertIsNone(W.first_deadline("2027-06", "부가가치세"))
+
 if __name__ == "__main__":
     unittest.main()

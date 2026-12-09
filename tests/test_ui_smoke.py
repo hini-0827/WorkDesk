@@ -728,16 +728,55 @@ class UiSmokeTest(unittest.TestCase):
         self.assertNotIn("<b>", MP.highlight("부가세 <b>", "부가세"))
         self.assertTrue(p2.id)
 
-        # 신고관리: 맨 위 세목 보드에서 고르면 아래에 그 세목 화면 (세목별 내용은 이후에)
+        # 신고관리: 맨 위 세목 보드(마감일 표시, 아이콘 없음) → 원천세 화면 (현황 보드 + 목록)
+        from workdesk.ui.filings import page as FP
+        from workdesk.core import wht as WH
         win.switch_to(6)
         self.assertIs(win.stack.currentWidget(), filing_page)
         self.assertEqual(list(filing_page.cards), ["원천세", "지급명세서", "부가가치세", "법인세", "종합소득세"])
-        self.assertTrue(filing_page.cards["원천세"].property("selected"))
-        filing_page.cards["부가가치세"].clicked.emit("부가가치세")
-        self.assertEqual(filing_page.tax, "부가가치세")
+        self.assertLessEqual(filing_page.cards["원천세"].height(), 60)               # 예전의 절반 정도
+        from PySide6.QtWidgets import QLabel as _QL
+        self.assertFalse(any(not lb.pixmap().isNull() for lb in filing_page.cards["원천세"].findChildren(_QL)))
+        filing_page.set_month("2027-03")
+        self.assertIn("03/10", filing_page.cards["원천세"].due.text())               # 보드 안에 마감일
+        self.assertIn("03/31", filing_page.cards["법인세"].due.text())
+        self.assertIn("없음", filing_page.cards["부가가치세"].due.text())
+        wp = filing_page.panels["원천세"]
+        self.assertIs(filing_page.stack.currentWidget(), wp)
+        self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
+                         ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "이자배당", "신고", "전달", "납부",
+                          "메모"])
+        # 원천세 대상 거래처를 하나 만들어 체크
+        from workdesk.core.models import Client as _WC
+        wid = db.add_client(_WC(code="W100", biz_no=biz("513456789"), name="원천상사", client_type="개인",
+                                rep_name="원대표", vat_type="일반", status="기장", wht_type="당월",
+                                income_types=["근로(상용)"]))
+        filing_page.refresh()
+        r = next(i for i, row in enumerate(wp.shown) if row.client.id == wid)
+        self.assertEqual(wp.table.item(r, FP.C_KIND0).checkState(), Qt.CheckState.Checked)     # 근로 미리 체크
+        wp.edit_payday(wp.shown[r], "25")                                          # 상호명 → 급여일
+        self.app.processEvents()
+        r = next(i for i, row in enumerate(wp.shown) if row.client.id == wid)
+        self.assertEqual(wp.table.item(r, FP.C_PAY).text(), "25일")
+        wp.table.item(r, FP.C_STEP0).setCheckState(Qt.CheckState.Checked)          # 신고
+        wp.table.item(r, FP.C_KIND0 + 3).setCheckState(Qt.CheckState.Checked)      # 퇴직
+        wp.table.item(r, FP.C_MEMO).setText("3월분 확인")
+        self.app.processEvents()
+        rec = db.wht_records("2027-03")[wid]
+        self.assertEqual((rec.filed, rec.kinds, rec.memo), (True, ["근로", "퇴직"], "3월분 확인"))
+        self.assertIn("1 /", wp.t_filed.value.text())                              # 현황 보드
+        # 가운데 체크 상자를 누르면 바뀜
+        rect = wp.table.visualItemRect(wp.table.item(r, FP.C_STEP0 + 1))
+        from PySide6.QtTest import QTest
+        QTest.mouseClick(wp.table.viewport(), Qt.MouseButton.LeftButton, pos=rect.center())
+        self.app.processEvents()
+        self.assertTrue(db.wht_records("2027-03")[wid].delivered)
+        filing_page.select_tax("부가가치세")
         self.assertIs(filing_page.stack.currentWidget(), filing_page.panels["부가가치세"])
         self.assertTrue(filing_page.cards["부가가치세"].property("selected"))
-        self.assertFalse(filing_page.cards["원천세"].property("selected"))
+        self.assertEqual(FP.due_text(date(2027, 1, 11)), "01/11 (월)")
+        self.assertEqual(WH.payday_text("말일"), "말일")
+        filing_page.select_tax("원천세")
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")
