@@ -851,6 +851,12 @@ class UiSmokeTest(unittest.TestCase):
         pp.month_bar.changed.emit("2027-04")                                      # 화면 안에서 달 바꾸기
         self.assertEqual((filing_page.month, pp.month, pp.month_bar.lb.text()), ("2027-04", "2027-04", "2027년 4월"))
         pp.month_bar.changed.emit("2027-03")
+        picker = pp.month_bar.open_picker()                                       # 연도별 달 캘린더
+        self.assertTrue(picker.buttons[2].isChecked())                            # 3월 표시
+        picker.set_year(2026)
+        picker.buttons[10].click()                                                # 2026년 11월
+        self.assertEqual(filing_page.month, "2026-11")
+        pp.month_bar.changed.emit("2027-03")
         # 부가가치세 · 종합소득세: 개인 · 일반과세 '원천상사'가 자동으로, 법인세에는 없음
         for tax in ("부가가치세", "종합소득세"):
             filing_page.select_tax(tax)

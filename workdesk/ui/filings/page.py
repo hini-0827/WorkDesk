@@ -455,8 +455,71 @@ C_STEP0 = C_SEP + 1
 C_END = C_STEP0 + len(W.STEPS)        # 신고·전달·납부 다음 (메모 칸은 없앰)
 
 
+class MonthPicker(QFrame):
+    """달 고르기 캘린더 (팝업): ◀ 2027년 ▶ + 1월~12월. 누르면 그 달로."""
+    picked = Signal(str)
+
+    def __init__(self, month: str, parent=None):
+        super().__init__(parent, Qt.WindowType.Popup)
+        self.setObjectName("MonthPicker")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+        self.setStyleSheet(
+            f"QFrame#MonthPicker {{ background: {theme.SURFACE}; border: 1px solid {theme.BORDER_STRONG}; border-radius: 10px; }}"
+            f"QPushButton[mp=\"m\"] {{ border: 1px solid transparent; border-radius: 8px; padding: 6px 0px; background: transparent; }}"
+            f"QPushButton[mp=\"m\"]:hover {{ background: {theme.HOVER}; }}"
+            f"QPushButton[mp=\"m\"]:checked {{ background: {theme.PRIMARY_LIGHT}; border-color: {theme.PRIMARY_FILL}; font-weight: 700; }}"
+            f"QPushButton[mp=\"m\"][today=\"true\"] {{ color: {theme.PRIMARY}; font-weight: 700; }}")
+        self.month = month
+        self.year = int(month[:4])
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 12)
+        lay.setSpacing(8)
+        head = QHBoxLayout()
+        prev_b = _flat_icon_button("chev-left", "이전 해")
+        next_b = _flat_icon_button("chev-right", "다음 해")
+        prev_b.clicked.connect(lambda: self.set_year(self.year - 1))
+        next_b.clicked.connect(lambda: self.set_year(self.year + 1))
+        self.year_lb = label("", "cardTitle")
+        self.year_lb.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        head.addWidget(prev_b)
+        head.addWidget(self.year_lb, 1)
+        head.addWidget(next_b)
+        lay.addLayout(head)
+        from PySide6.QtWidgets import QGridLayout
+        grid = QGridLayout()
+        grid.setSpacing(4)
+        self.buttons: list[QPushButton] = []
+        for m in range(1, 13):
+            b = QPushButton(f"{m}월")
+            b.setProperty("mp", "m")
+            b.setCheckable(True)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setMinimumWidth(56)
+            b.clicked.connect(lambda _c=False, m=m: self._pick(m))
+            grid.addWidget(b, (m - 1) // 4, (m - 1) % 4)
+            self.buttons.append(b)
+        lay.addLayout(grid)
+        self.set_year(self.year)
+
+    def set_year(self, year: int) -> None:
+        self.year = year
+        self.year_lb.setText(f"{year}년")
+        today = R.month_str(date.today())
+        for m, b in enumerate(self.buttons, 1):
+            key = f"{year}-{m:02d}"
+            b.setChecked(key == self.month)
+            b.setProperty("today", key == today)
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _pick(self, m: int) -> None:
+        self.picked.emit(f"{self.year}-{m:02d}")
+        self.close()
+
+
 class MonthBar(QWidget):
-    """화면 안의 달 고르기: ◀ 2027년 3월 ▶ · 이번 달."""
+    """제목 줄에 붙는 달 고르기: ◀ [2027년 3월 ▾] ▶ · 이번 달. 가운데를 누르면 연도별 달 캘린더."""
     changed = Signal(str)
 
     def __init__(self, parent=None):
@@ -464,24 +527,43 @@ class MonthBar(QWidget):
         self.month = R.month_str(date.today())
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(2)
         prev_b = _flat_icon_button("chev-left", "이전 달")
         next_b = _flat_icon_button("chev-right", "다음 달")
         prev_b.clicked.connect(lambda: self.changed.emit(R.shift_month(self.month, -1)))
         next_b.clicked.connect(lambda: self.changed.emit(R.shift_month(self.month, 1)))
-        self.lb = label("", "cardTitle")
-        for w in (prev_b, self.lb, next_b):
+        self.pick_btn = QPushButton()
+        self.pick_btn.setProperty("flat", True)
+        self.pick_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.pick_btn.setToolTip("눌러서 연도별 달 캘린더에서 고르기")
+        self.pick_btn.setIcon(icons.icon("calendar", theme.TEXT_SUB, 15))
+        self.pick_btn.setStyleSheet("font-weight: 700;")
+        self.pick_btn.clicked.connect(self.open_picker)
+        for w in (prev_b, self.pick_btn, next_b):
             lay.addWidget(w, 0, Qt.AlignmentFlag.AlignVCenter)
-        lay.addSpacing(6)
+        lay.addSpacing(4)
         this_b = QPushButton("이번 달")
         this_b.setCursor(Qt.CursorShape.PointingHandCursor)
         this_b.clicked.connect(lambda: self.changed.emit(R.month_str(date.today())))
         lay.addWidget(this_b, 0, Qt.AlignmentFlag.AlignVCenter)
+        self.picker: Optional[MonthPicker] = None
         self.set_month(self.month)
+
+    @property
+    def lb(self) -> QPushButton:          # 예전 이름 (글자 확인용)
+        return self.pick_btn
 
     def set_month(self, month: str) -> None:
         self.month = month
-        self.lb.setText(f"{int(month[:4])}년 {int(month[5:7])}월")
+        self.pick_btn.setText(f"{int(month[:4])}년 {int(month[5:7])}월")
+
+    def open_picker(self) -> MonthPicker:
+        self.picker = MonthPicker(self.month, self)
+        self.picker.picked.connect(self.changed.emit)
+        self.picker.adjustSize()
+        self.picker.move(self.pick_btn.mapToGlobal(self.pick_btn.rect().bottomLeft()))
+        self.picker.show()
+        return self.picker
 
 
 def nav_row(w: QWidget) -> QHBoxLayout:
@@ -528,6 +610,10 @@ class WithholdingPanel(TaxPanel):
         card = Card(margins=(8, 14, 8, 8), spacing=8)
         head = QHBoxLayout()
         head.setContentsMargins(12, 0, 12, 0)
+        self.month_bar = MonthBar()
+        self.month_bar.changed.connect(self.month_changed.emit)
+        head.addWidget(self.month_bar)
+        head.addSpacing(10)
         self.title = label("", "cardTitle")
         head.addWidget(self.title)
         self.count_lb = label("", "count")
@@ -551,9 +637,6 @@ class WithholdingPanel(TaxPanel):
         self.add_btn.setToolTip("신고 리스트에 업체 추가 (등록된 거래처 또는 직접 입력)")
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
-        self.month_bar = MonthBar()
-        self.month_bar.changed.connect(self.month_changed.emit)
-        card.body.addLayout(nav_row(self.month_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
                                   "상호명을 누르면 상세 · 급여일 · 집계 제외, 체크 칸은 눌러서 바꿉니다.",
@@ -575,7 +658,7 @@ class WithholdingPanel(TaxPanel):
         self.rows = W.rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
-        self.title.setText(f"{m}월 원천세 신고  ·  {pm}월 지급분")
+        self.title.setText(f"원천세 · {pm}월 지급분")
         self._update_stats()
         self._fill()
 
@@ -825,6 +908,10 @@ class PsMonthlyPanel(TaxPanel):
         card = Card(margins=(8, 14, 8, 8), spacing=8)
         head = QHBoxLayout()
         head.setContentsMargins(12, 0, 12, 0)
+        self.month_bar = MonthBar()
+        self.month_bar.changed.connect(self.month_changed.emit)
+        head.addWidget(self.month_bar)
+        head.addSpacing(10)
         self.title = label("", "cardTitle")
         head.addWidget(self.title)
         self.count_lb = label("", "count")
@@ -847,9 +934,6 @@ class PsMonthlyPanel(TaxPanel):
         self.add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.add_btn.clicked.connect(lambda: self.add_target())
         head.addWidget(self.add_btn)
-        self.month_bar = MonthBar()
-        self.month_bar.changed.connect(self.month_changed.emit)
-        card.body.addLayout(nav_row(self.month_bar))
         card.body.addLayout(head)
         card.body.addWidget(label("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
                                   "체크한 업체가 자동으로 올라옵니다. 상호명을 누르면 상세 · 집계 제외.", "muted"))
@@ -868,7 +952,7 @@ class PsMonthlyPanel(TaxPanel):
         self.rows = W.ps_rows_for_month(self.ctx.db, self.month)
         m = int(self.month[5:7])
         pm = int(R.shift_month(self.month, -1)[5:7])
-        self.title.setText(f"{m}월 지급명세서 (월별)  ·  {pm}월 지급분")
+        self.title.setText(f"지급명세서 월별 · {pm}월 지급분")
         self._update_stats()
         self._fill()
 
