@@ -5,10 +5,10 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontDatabase
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QCompleter, QDialog,
-                               QFormLayout, QGridLayout, QHBoxLayout, QLabel, QMessageBox, QPushButton,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QDialog,
+                               QFormLayout, QGridLayout, QHBoxLayout, QLabel, QListView, QMessageBox, QPushButton,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from ..core.storage import load_config, save_config
@@ -68,22 +68,30 @@ class AppearanceDialog(QDialog):
         form.setVerticalSpacing(14)
         form.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
 
-        # 글꼴 이름만 보이는 목록 (Qt 기본 글꼴 선택 상자는 이름 옆에 '가각갂갃' 같은 예시 글자를 붙여 보여줌)
+        # 글꼴 이름만 보이는 드롭다운 (Qt 기본 글꼴 선택 상자는 이름 옆에 '가각갂갃' 같은 예시 글자를 붙임).
+        # 칸 어디를 눌러도 목록이 펼쳐지고, 글자를 치면 그 글자로 시작하는 글꼴로 이동한다.
         self.font_box = QComboBox()
-        self.font_box.setEditable(True)
-        self.font_box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
-        # 목록의 각 글꼴 이름을 그 글꼴 모양으로 보여줌 (고르기 전에 모양을 비교)
+        self.font_box.setEditable(False)
+        self.font_box.setCursor(Qt.CursorShape.PointingHandCursor)
+        # 목록의 각 글꼴 이름을 그 글꼴 모양으로 보여줌 (고르기 전에 모양을 비교).
+        # 항목 높이를 모두 같게 해서, 펼칠 때 모든 글꼴을 한꺼번에 재지 않도록 (버벅거림 방지)
+        view = QListView()
+        view.setUniformItemSizes(True)
+        self.font_box.setView(view)
         for fam in korean_font_families():
             self.font_box.addItem(fam)
             self._style_item(self.font_box.count() - 1, fam)
-        comp = QCompleter(self.font_box.model(), self.font_box)
-        comp.setFilterMode(Qt.MatchFlag.MatchContains)
-        comp.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
-        self.font_box.setCompleter(comp)
-        self.font_box.setMaxVisibleItems(16)
-        self.font_box.setMinimumWidth(260)
+        self.font_box.setMaxVisibleItems(14)
+        self.font_box.setMinimumWidth(280)
+        self.font_box.setToolTip("눌러서 글꼴 고르기")
         self._set_family(self._original["font_family"])
         self.font_box.currentTextChanged.connect(self._on_family_changed)
+
+        # 미리보기는 바꾼 뒤 잠깐 기다렸다가 한 번만 적용 (연달아 바꿀 때 버벅거리지 않게)
+        self._preview_timer = QTimer(self)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.setInterval(220)
+        self._preview_timer.timeout.connect(self._apply_preview)
         form.addRow(label("글꼴", "fieldLabel"), self.font_box)
 
         self.size_box = QSpinBox()
@@ -176,7 +184,7 @@ class AppearanceDialog(QDialog):
         """선택 상자에 보이는 글자도 고른 글꼴 모양으로."""
         f = QFont(family)
         f.setPixelSize(theme.font_px(QApplication.font()))
-        self.font_box.lineEdit().setFont(f)
+        self.font_box.setFont(f)
 
     def _set_family(self, family: str) -> None:
         if self.font_box.findText(family) < 0:
@@ -207,7 +215,17 @@ class AppearanceDialog(QDialog):
 
     # ---------- 동작 ----------
     def _preview(self) -> None:
+        self._preview_timer.start()
+
+    def _apply_preview(self) -> None:
+        self.sample.setFont(theme.make_font(self._family, theme.base_px(self.size_box.value())))
         theme.apply_theme(QApplication.instance(), self.current())
+
+    def flush_preview(self) -> None:
+        """기다리는 미리보기를 바로 적용 (저장 직전·테스트용)."""
+        if self._preview_timer.isActive():
+            self._preview_timer.stop()
+            self._apply_preview()
 
     def _set_bg(self, color: str) -> None:
         self._bg = QColor(color).name().upper()
@@ -241,9 +259,11 @@ class AppearanceDialog(QDialog):
         except OSError as e:
             QMessageBox.warning(self, "저장 실패", f"설정을 저장하지 못했습니다.\n{e}")
             return
+        self._preview_timer.stop()
         theme.apply_theme(QApplication.instance(), a)
         self.accept()
 
     def reject(self) -> None:
+        self._preview_timer.stop()
         theme.apply_theme(QApplication.instance(), self._original)  # 미리보기 되돌리기
         super().reject()

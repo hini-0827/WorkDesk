@@ -230,9 +230,15 @@ def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     a = normalize_appearance(appearance or {})
     BG = a["bg"]
     check_path = icons.register_resources()
-    app.setFont(make_font(a["font_family"], base_px(a["font_size"])))
-    app.setStyle("Fusion")
-    app.setStyleSheet(build_stylesheet(a["bg"], a["font_size"], check_path))
+    font = make_font(a["font_family"], base_px(a["font_size"]))
+    if app.font() != font:
+        app.setFont(font)
+    if app.style().name().lower() != "fusion":
+        app.setStyle("Fusion")
+    css = build_stylesheet(a["bg"], a["font_size"], check_path)
+    # 스타일시트 전체를 다시 적용하면 모든 화면을 다시 꾸미느라 오래 걸리므로, 바뀐 경우에만 (글꼴 이름만 바꾸면 건너뜀)
+    if app.styleSheet() != css:
+        app.setStyleSheet(css)
 
 
 def base_px(pt: float) -> int:

@@ -83,6 +83,8 @@ CHECK_WHITE_PATH = ""
 def register_resources() -> str:
     """스타일시트에서 쓰는 체크박스 아이콘을 PNG로 만들어 경로를 돌려준다."""
     global CHECK_WHITE_PATH
+    if CHECK_WHITE_PATH and Path(CHECK_WHITE_PATH).exists() and (_RESOURCE_DIR / "chev_down.png").exists():
+        return CHECK_WHITE_PATH                  # 한 번 만든 뒤에는 다시 그리지 않음 (설정 바꿀 때 빠르게)
     _RESOURCE_DIR.mkdir(parents=True, exist_ok=True)
     path = _RESOURCE_DIR / "check_on_primary.png"
     _render("check", "#5A3B3A", 34, stroke=3).save(str(path), "PNG")

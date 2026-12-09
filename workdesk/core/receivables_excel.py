@@ -99,6 +99,9 @@ def _finish(ws, head_row: int, widths: Iterable[int], landscape: bool = True) ->
 
 
 def _d(s: str) -> str:
+    """보고서 날짜: 화면과 같은 12/31 형식."""
+    if s and len(s) >= 10 and s[4] == "-":
+        return f"{s[5:7]}/{s[8:10]}"
     return s or ""
 
 

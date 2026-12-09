@@ -403,7 +403,7 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         recv.table.item(row_index(), RP.C_FEE_PAID).setText("150000")      # 기장료 입금액
         self.app.processEvents()
-        recv.table.item(row_index(), RP.C_FEE_PAIDDATE).setText("12.5")    # 기장료 입금일
+        recv.table.item(row_index(), RP.C_FEE_PAIDDATE).setText("12/5")    # 기장료 입금일
         self.app.processEvents()
         recv.table.item(row_index(), RP.C_ADJ_PAID).setText("50,000")      # 조정료 입금액
         self.app.processEvents()
@@ -433,6 +433,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual((rec.fee, rec.adjust_amount, rec.total, rec.paid_amount, rec.adjust_paid_amount, rec.unpaid),
                          (150000, 300000, 450000, 150000, 50000, 250000))
         self.assertEqual(rec.paid_date, f"{recv.month[:4]}-12-05")
+        self.assertEqual(recv.table.item(row_index(), RP.C_FEE_PAIDDATE).text(), "12/05")   # 12/31 형식
         self.assertEqual(rec.adjust_paid_date, date.today().isoformat())
         self.assertEqual([recv.table.horizontalHeaderItem(c).text() for c in range(1, recv.table.columnCount())],
                          ["상호명", "대표자", "월 기장료", "세금계산서", "입금일", "입금액", "조정료", "세금계산서",
@@ -730,15 +731,18 @@ class UiSmokeTest(unittest.TestCase):
         if len(names) > 1:
             other = next(n for n in names if n != dlg.current()["font_family"])
             dlg.font_box.setCurrentText(other)
+            dlg.flush_preview()
             self.assertEqual(dlg.current()["font_family"], other)
             self.assertEqual(self.app.font().family(), other)
-            self.assertEqual(dlg.font_box.lineEdit().font().family(), other)      # 상자 글자도 그 글꼴
+            self.assertEqual(dlg.font_box.font().family(), other)                 # 상자 글자도 그 글꼴
+            self.assertFalse(dlg.font_box.isEditable())                           # 눌러서 펼치는 드롭다운
             # 거래처 사이드바·캘린더도 바뀐 글꼴을 씀
             from workdesk.ui.clients.sidebar import ClientDelegate  # noqa: F401
             clients.sidebar.set_clients(db.list_clients(), len(db.list_clients()), None)
             self.assertEqual(clients.sidebar.tree.font().family(), other)
         dlg.size_box.setValue(12)
         dlg._set_bg("#FFFFFF")
+        dlg.flush_preview()
         self.assertEqual(self.app.font().pixelSize(), 16)   # 12pt → 정수 16px
         self.assertEqual(theme.BG, "#FFFFFF")
         dlg.reject()                                      # 취소 → 원래대로

@@ -65,8 +65,9 @@ def _money(v: int) -> str:
 
 
 def _short_date(s: str) -> str:
+    """표에 보이는 날짜: 12/31 형식 (월/일 두 자리)."""
     d = parse_iso(s)
-    return f"{d.month}.{d.day}" if d else ""
+    return f"{d.month:02d}/{d.day:02d}" if d else ""
 
 
 def parse_date_input(text: str, year: int) -> tuple[Optional[str], Optional[str]]:
@@ -87,7 +88,7 @@ def parse_date_input(text: str, year: int) -> tuple[Optional[str], Optional[str]
             raise ValueError
         return date(y, m, d).isoformat(), None
     except ValueError:
-        return None, "날짜는 2026-12-08 또는 12.8 처럼 입력하세요."
+        return None, "날짜는 12/31 또는 2026-12-31 처럼 입력하세요."
 
 
 class _Num(QTableWidgetItem):
