@@ -14,7 +14,7 @@ from ...core.validators import format_biz_no, format_fee
 from .. import theme
 from ..widgets import Card, label
 
-COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천세 신고유형"]
+COLUMNS = ["거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천신고유형"]
 FEE_COL = 6
 
 
@@ -58,12 +58,26 @@ class ClientTable(Card):
         self.table.setCursor(Qt.CursorShape.PointingHandCursor)
         hh = self.table.horizontalHeader()
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        # 상호명은 남는 폭을 모두 쓰고, 나머지 열은 내용 폭에 맞춤 → 상호명이 잘리지 않게
+        # 나머지 열은 내용 폭에 맞추고, 상호명은 '가장 긴 상호명 폭'과 '남는 폭' 중 큰 쪽으로
+        # (창이 좁아도 상호명은 잘리지 않고, 넘치면 표를 옆으로 밀어 봄)
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
         hh.setMinimumSectionSize(48)
+        self._name_need = 160
+        self.table.viewport().installEventFilter(self)
         self.table.cellClicked.connect(self._clicked)
         self.body.addWidget(self.table, 1)
+
+    def eventFilter(self, obj, e):
+        if obj is self.table.viewport() and e.type() == QEvent.Type.Resize:
+            self._fit_name_column()
+        return super().eventFilter(obj, e)
+
+    def _fit_name_column(self) -> None:
+        t = self.table
+        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if c != 1)
+        avail = t.viewport().width() - others
+        t.setColumnWidth(1, max(self._name_need, avail))
 
     def changeEvent(self, e):
         """화면 설정에서 글꼴·크기를 바꾸면 목록을 새 글꼴로 다시 그린다."""
@@ -99,6 +113,13 @@ class ClientTable(Card):
                     it.setForeground(QColor(theme.TEXT_MUTED))
                 self.table.setItem(r, col, it)
         self.table.setSortingEnabled(True)
+        # 가장 긴 상호명(굵은 글씨) 폭 + 여백, 너무 길면 420px 에서 멈춤 (그 이상은 마우스를 올리면 전체 이름)
+        bfm = QFontMetrics(bold)
+        longest = max((bfm.horizontalAdvance(c.name) for c in clients), default=0)
+        head_w = QFontMetrics(self.table.horizontalHeader().font()).horizontalAdvance(COLUMNS[1])
+        self._name_need = min(max(longest, head_w) + 36, 420)
+        self.table.resizeColumnsToContents()
+        self._fit_name_column()
         self.count.setText(f"{len(clients)}건" if len(clients) == total else f"{len(clients)}건 / 전체 {total}건")
         if total == 0:
             self.empty.setText("아직 등록된 거래처가 없습니다.\n상단의 ‘거래처 추가’를 누르거나, "
@@ -122,7 +143,7 @@ class FilterPopup(QFrame):
         ("types", "구분", C.CLIENT_TYPES),
         ("statuses", "상태", C.STATUSES),
         ("vats", "부가세 구분", C.VAT_TYPES),
-        ("whts", "원천세 신고유형", C.WHT_TYPES),
+        ("whts", "원천신고유형", C.WHT_TYPES),
     ]
 
     def __init__(self, parent=None):

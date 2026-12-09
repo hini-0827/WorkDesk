@@ -772,8 +772,15 @@ class UiSmokeTest(unittest.TestCase):
             self.assertEqual(it.font().family(), self.app.font().family())
             self.assertEqual(it.font().pixelSize(), self.app.font().pixelSize())
             self.assertTrue(it.font().bold())
-            hdr = clients.table.table.horizontalHeader()
-            self.assertEqual(hdr.sectionResizeMode(1), hdr.ResizeMode.Stretch)
+            self.assertEqual(clients.table.table.horizontalHeaderItem(8).text(), "원천신고유형")
+            # 상호명 칸은 가장 긴 상호명(굵게)보다 넓게 → 잘리지 않음, 창이 넓으면 남는 폭까지
+            from PySide6.QtGui import QFontMetrics as _QFM
+            t = clients.table.table
+            longest = max(_QFM(t.item(r, 1).font()).horizontalAdvance(t.item(r, 1).text()) for r in range(t.rowCount()))
+            self.assertGreaterEqual(t.columnWidth(1), min(longest + 20, 420))
+            clients.table.resize(700, 500)
+            self.app.processEvents()
+            self.assertGreaterEqual(t.columnWidth(1), min(longest + 20, 420))
         self.assertEqual(load_appearance()["bg"], "#F7F4EE")
         self.assertEqual(load_appearance()["font_size"], 11)
         self.assertEqual(theme.normalize_appearance({"bg": "#000000"})["bg"], theme.DEFAULT_BG)  # 어두운 색 거부
