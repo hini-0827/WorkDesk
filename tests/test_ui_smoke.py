@@ -334,7 +334,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정관리", "할 일", "거래처", "미수관리", "메모", "신고관리"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리", "메모", "신고 관리"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -535,7 +535,7 @@ class UiSmokeTest(unittest.TestCase):
         import openpyxl
         xp = recv.export_excel(os.path.join(tmp, "월별.xlsx"), ask_open=False)
         self.assertTrue(xp and os.path.exists(xp))
-        self.assertIn("미수관리", str(openpyxl.load_workbook(xp).active["A1"].value))
+        self.assertIn("미수 관리", str(openpyxl.load_workbook(xp).active["A1"].value))
         recv.mode_seg.set_value("연간")
         recv.refresh()
         yp = recv.export_excel(os.path.join(tmp, "연간"), ask_open=False)      # 확장자 자동
@@ -783,6 +783,55 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(FP.due_text(date(2027, 1, 11)), "01/11 (월)")
         self.assertEqual(WH.payday_text("말일"), "말일")
         filing_page.select_tax("원천세")
+
+        # 전체 검색 (탭 바 맨 위): 모든 탭에서 찾고, 누르면 그 탭으로
+        win.global_search.setText("원천상사")
+        win.run_global_search()
+        self.assertTrue(win.search_hits)
+        self.assertGreater(win.search_model.rowCount(), 1)            # 머리글 + 결과
+        hit = next(h for h in win.search_hits if h.kind == "거래처")
+        win.open_search_hit(hit)
+        self.assertIs(win.stack.currentWidget(), clients)
+        memo_hit = next((h for h in __import__("workdesk.core.search", fromlist=["search"]).search(db, "부가세")
+                         if h.kind == "메모"), None)
+        if memo_hit is not None:
+            win.open_search_hit(memo_hit)
+            self.assertIs(win.stack.currentWidget(), memo_page)
+            self.assertEqual(memo_page.client.id, memo_hit.target["client_id"])
+        win.global_search.setText("없는검색어zz")
+        win.run_global_search()
+        self.assertEqual(win.search_hits, [])
+        win.global_search.clear()
+        # 탭 순서 바꾸기 (화면 설정): 순서대로 탭 바에 놓이고, 이 컴퓨터 설정에 저장
+        from workdesk.ui import shell as SH
+        from workdesk.core import storage as _st2
+        _st2.config_dir = lambda: __import__("pathlib").Path(tmp)
+        keys = [k for k, _t in win.nav_tabs()]
+        new = ["memos"] + [k for k in keys if k != "memos"]
+        SH.save_nav_order(new)
+        win.apply_nav_order(SH.load_nav_order())
+        self.assertEqual([k for k, _t in win.nav_tabs()], new)
+        self.assertIs(win.nav_lay.itemAt(0).widget(), win.nav_groups[5])   # 메모 묶음이 맨 위
+        self.assertEqual(SH.order_from_keys(["없는탭", "memos"])[0], 5)       # 모르는 key 무시, 나머지는 뒤에
+        self.assertEqual(len(SH.order_from_keys([])), len(SH.PAGES))
+        from workdesk.ui.appearance import AppearanceDialog as _AD
+        ad = _AD(win)
+        self.assertEqual(ad.tab_order(), new)
+        ad.tab_list.setCurrentRow(0)
+        ad._move_tab(1)
+        self.assertEqual(ad.tab_order()[1], "memos")
+        ad._fill_tabs(ad._default_tabs)
+        self.assertEqual(ad.tab_order()[0], "home")
+        ad.reject()
+        SH.save_nav_order([])
+        win.apply_nav_order([])
+        self.assertEqual(win.nav_order, list(range(len(SH.PAGES))))
+        # 거래처 목록 글자는 모두 가운데 정렬
+        clients.apply_view()
+        ct = clients.table.table
+        if ct.rowCount():
+            self.assertTrue(all(ct.item(0, c).textAlignment() & int(Qt.AlignmentFlag.AlignHCenter.value)
+                                for c in range(ct.columnCount())))
 
         # 엑셀 미리보기 창
         p = os.path.join(tmp, "u.xlsx")

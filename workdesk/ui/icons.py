@@ -19,6 +19,7 @@ _PATHS = {
     "chev-left": '<path d="m15 18-6-6 6-6"/>',
     "chev-right": '<path d="m9 18 6-6-6-6"/>',
     "chev-down": '<path d="m6 9 6 6 6-6"/>',
+    "chev-up": '<path d="m6 15 6-6 6 6"/>',
     "back": '<path d="M19 12H5"/><path d="m11 18-6-6 6-6"/>',
     "calendar": '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 3v4M16 3v4"/>',
     "check": '<path d="m5 12.5 4.5 4.5L19 7.5"/>',

@@ -8,10 +8,10 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QSize, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QPushButton,
-                               QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+from PySide6.QtCore import QEvent, QModelIndex, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QMainWindow, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_VERSION
 from ..core.storage import LockFile, load_config, save_config
@@ -49,6 +49,25 @@ class _FoldButton(QToolButton):
         return False
 
 
+def load_nav_order() -> list[str]:
+    return list(load_config().get("nav_order") or [])
+
+
+def save_nav_order(keys: list[str]) -> None:
+    cfg = load_config()
+    cfg["nav_order"] = list(keys)
+    save_config(cfg)
+
+
+def order_from_keys(keys: list[str]) -> list[int]:
+    """저장된 탭 순서(key 목록) → 탭 번호 목록. 모르는 key 는 무시, 새로 생긴 탭은 맨 뒤에."""
+    known = {sp.key: i for i, sp in enumerate(PAGES)}
+    order = [known[k] for k in keys if k in known]
+    order = list(dict.fromkeys(order))
+    order += [i for i in range(len(PAGES)) if i not in order]
+    return order
+
+
 @dataclass
 class PageSpec:
     key: str
@@ -60,12 +79,12 @@ class PageSpec:
 # ── 탭 목록 (위에서부터 표시 순서) ──────────────────────────────
 PAGES: list[PageSpec] = [
     PageSpec("home", "HOME", "home", HomePage),
-    PageSpec("schedule", "일정관리", "calendar", SchedulePage),
+    PageSpec("schedule", "일정 관리", "calendar", SchedulePage),
     PageSpec("tasks", "할 일", "checklist", TasksPage),
     PageSpec("clients", "거래처", "building", ClientsPage),
-    PageSpec("receivables", "미수관리", "receipt", ReceivablesPage),
+    PageSpec("receivables", "미수 관리", "receipt", ReceivablesPage),
     PageSpec("memos", "메모", "note", MemoPage),
-    PageSpec("filings", "신고관리", "file", FilingPage),
+    PageSpec("filings", "신고 관리", "file", FilingPage),
     # PageSpec("filing", "신고 관리", "file", FilingPage),   ← 추후 탭 추가 예시
 ]
 
@@ -99,10 +118,13 @@ class MainWindow(QMainWindow):
 
         self.statusBar().setSizeGripEnabled(False)
         ctx.notify.connect(lambda m: self.statusBar().showMessage(m, 3000))
-        for i in range(len(PAGES)):
-            sc = QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self)
-            sc.activated.connect(lambda i=i: self.switch_to(i))
-        self.switch_to(0)  # 실행 시 홈 화면
+        # Ctrl+숫자: 탭 바에 보이는 순서대로
+        for pos in range(len(PAGES)):
+            sc = QShortcut(QKeySequence(f"Ctrl+{pos + 1}"), self)
+            sc.activated.connect(lambda pos=pos: self.switch_to(self.nav_order[pos]))
+        sc = QShortcut(QKeySequence("Ctrl+K"), self)
+        sc.activated.connect(lambda: (self.global_search.setFocus(), self.global_search.selectAll()))
+        self.switch_to(self.nav_order[0])  # 실행 시 탭 바 맨 위 화면
 
     def _build_nav(self) -> QFrame:
         nav = QFrame()
@@ -110,15 +132,52 @@ class MainWindow(QMainWindow):
         nav.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         nav.setFixedWidth(212)
         v = QVBoxLayout(nav)
-        v.setContentsMargins(14, 20, 14, 14)
+        v.setContentsMargins(14, 16, 14, 14)
         v.setSpacing(4)
+
+        # ---- 전체 검색 (모든 탭의 내용) ----
+        self.global_search = QLineEdit()
+        self.global_search.setObjectName("SearchBox")
+        self.global_search.setPlaceholderText("전체 검색  (Ctrl+K)")
+        self.global_search.setClearButtonEnabled(True)
+        self.global_search.addAction(icons.icon("search", theme.TEXT_MUTED), QLineEdit.ActionPosition.LeadingPosition)
+        self.global_search.setMinimumHeight(36)
+        self.global_search.setToolTip("거래처 · 일정 · 할 일 · 메모 · 신고대리 미수 · 원천세 메모에서 찾기")
+        self._search_timer = QTimer(self)
+        self._search_timer.setSingleShot(True)
+        self._search_timer.setInterval(250)
+        self._search_timer.timeout.connect(self.run_global_search)
+        self.global_search.textChanged.connect(lambda _t: self._search_timer.start())
+        self.global_search.returnPressed.connect(self.run_global_search)
+        self.search_model = QStandardItemModel(self)
+        self.search_completer = QCompleter(self.search_model, self)
+        self.search_completer.setCompletionMode(QCompleter.CompletionMode.UnfilteredPopupCompletion)
+        self.search_completer.setWidget(self.global_search)
+        self.search_completer.setMaxVisibleItems(14)
+        try:                                     # 목록에서 고른 줄(QModelIndex)로 받음
+            self.search_completer.activated[QModelIndex].connect(self._on_search_activated)
+        except (TypeError, KeyError):
+            self.search_completer.activated.connect(self._on_search_activated)
+        self.search_hits: list = []
+        v.addWidget(self.global_search)
+        v.addSpacing(8)
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
         self.nav_buttons: list[QPushButton] = []
         self.sub_buttons: dict[int, dict[str, QPushButton]] = {}    # 탭 번호 → {하위 페이지 이름: 버튼}
         self.fold_buttons: dict[int, _FoldButton] = {}
+        self.nav_groups: list[QWidget] = []           # 탭마다 (탭 단추 + 하위 항목) 묶음 → 순서 바꾸기용
+        self.nav_lay = QVBoxLayout()
+        self.nav_lay.setContentsMargins(0, 0, 0, 0)
+        self.nav_lay.setSpacing(4)
+        v.addLayout(self.nav_lay)
         for i, spec in enumerate(PAGES):
+            grp = QWidget()
+            gl = QVBoxLayout(grp)
+            gl.setContentsMargins(0, 0, 0, 0)
+            gl.setSpacing(4)
+            self.nav_groups.append(grp)
             b = QPushButton(f"  {spec.title}")
             b.setObjectName("NavButton")
             b.setCheckable(True)
@@ -129,7 +188,7 @@ class MainWindow(QMainWindow):
             b.clicked.connect(lambda _c=False, i=i: self.switch_to(i))
             self.nav_group.addButton(b, i)
             self.nav_buttons.append(b)
-            v.addWidget(b)
+            gl.addWidget(b)
             page = self.pages[i]
             subs = page.subpages()
             if subs:
@@ -142,13 +201,15 @@ class MainWindow(QMainWindow):
                     sb.setToolTip(f"{spec.title} · {name}")
                     sb.clicked.connect(lambda _c=False, i=i, name=name: self.open_subpage(i, name))
                     self.sub_buttons[i][name] = sb
-                    v.addWidget(sb)
+                    gl.addWidget(sb)
                 fold = _FoldButton(b)
                 fold.clicked.connect(lambda _c=False, i=i: self.set_subs_open(i, not self.subs_open(i)))
                 self.fold_buttons[i] = fold
                 self.set_subs_open(i, self.subs_open(i))
                 if hasattr(page, "subpage_changed"):
                     page.subpage_changed.connect(lambda _n, i=i: self._sync_sub_buttons())
+        self.nav_order: list[int] = list(range(len(PAGES)))
+        self.apply_nav_order(load_nav_order())
         v.addStretch(1)
 
         settings_b = QPushButton("  화면 설정")
@@ -156,7 +217,7 @@ class MainWindow(QMainWindow):
         settings_b.setIcon(icons.icon("sliders", theme.TEXT_SUB, 18))
         settings_b.setIconSize(QSize(18, 18))
         settings_b.setCursor(Qt.CursorShape.PointingHandCursor)
-        settings_b.setToolTip("글꼴·글자 크기·배경색 바꾸기")
+        settings_b.setToolTip("글꼴·글자 크기·배경색·탭 순서 바꾸기")
         settings_b.clicked.connect(self.open_appearance)
         v.addWidget(settings_b)
         v.addSpacing(8)
@@ -185,9 +246,117 @@ class MainWindow(QMainWindow):
         v.addWidget(ver)
         return nav
 
+    # ---- 탭 순서 (이 컴퓨터의 설정 파일에 기억) ----
+    @staticmethod
+    def default_tabs() -> list[tuple[str, str]]:
+        return [(sp.key, sp.title) for sp in PAGES]
+
+    def nav_tabs(self) -> list[tuple[str, str]]:
+        """지금 탭 바 순서의 (key, 이름) 목록."""
+        return [(PAGES[i].key, PAGES[i].title) for i in self.nav_order]
+
+    def apply_nav_order(self, keys: list[str]) -> None:
+        order = order_from_keys(keys)
+        self.nav_order = order
+        for g in self.nav_groups:
+            self.nav_lay.removeWidget(g)
+        for pos, i in enumerate(order):
+            self.nav_lay.addWidget(self.nav_groups[i])
+            self.nav_buttons[i].setToolTip(f"{PAGES[i].title} (Ctrl+{pos + 1})")
+
+    # ---- 전체 검색 ----
+    def run_global_search(self) -> None:
+        from ..core import search as S
+        q = self.global_search.text().strip()
+        self.search_model.clear()
+        self.search_hits = []
+        if not q:
+            self.search_completer.popup().hide()
+            return
+        hits = S.search(self.ctx.db, q)
+        self.search_hits = hits
+        bold = theme.sized(QApplication.font(), 0, bold=True)
+        counts = S.count_by_kind(hits)
+        last = None
+        for n, h in enumerate(hits):
+            if h.kind != last:
+                head = QStandardItem(f"{h.kind}  {counts[h.kind]}")
+                head.setFont(bold)
+                head.setFlags(Qt.ItemFlag.ItemIsEnabled)
+                head.setForeground(QColor(theme.PRIMARY))
+                head.setData(-1, Qt.ItemDataRole.UserRole)
+                self.search_model.appendRow(head)
+                last = h.kind
+            it = QStandardItem(f"   {h.title}" + (f"   ·   {h.sub}" if h.sub else ""))
+            it.setToolTip(f"{h.title}\n{h.sub}" if h.sub else h.title)
+            it.setData(n, Qt.ItemDataRole.UserRole)
+            self.search_model.appendRow(it)
+        if not hits:
+            none = QStandardItem(f"‘{q}’ 검색 결과가 없습니다")
+            none.setFlags(Qt.ItemFlag.ItemIsEnabled)
+            none.setForeground(QColor(theme.TEXT_MUTED))
+            none.setData(-1, Qt.ItemDataRole.UserRole)
+            self.search_model.appendRow(none)
+        popup = self.search_completer.popup()
+        popup.setMinimumWidth(480)
+        self.search_completer.setCompletionPrefix("")
+        self.search_completer.complete()
+
+    def _on_search_activated(self, index) -> None:
+        if not hasattr(index, "data"):
+            return
+        n = index.data(Qt.ItemDataRole.UserRole)
+        if n is None or int(n) < 0 or int(n) >= len(self.search_hits):
+            return
+        self.open_search_hit(self.search_hits[int(n)])
+
+    def _page_index(self, key: str) -> int:
+        return next(i for i, sp in enumerate(PAGES) if sp.key == key)
+
+    def open_search_hit(self, h) -> None:
+        """검색 결과를 누르면 그 탭으로 가서 해당 항목을 보여줌."""
+        from datetime import date as _d
+        t = h.target
+        if h.kind == "거래처":
+            i = self._page_index("clients")
+            self.switch_to(i)
+            self.pages[i].open_client(t["client_id"])
+        elif h.kind in ("일정", "할 일"):
+            i = self._page_index("schedule" if h.kind == "일정" else "tasks")
+            self.switch_to(i)
+            page = self.pages[i]
+            if t.get("date"):
+                page.cal.select(_d.fromisoformat(t["date"]))
+                page._after_date_change()
+            elif hasattr(page, "scope_seg"):
+                page.scope_seg.set_value("전체")
+                page._set_scope("전체")
+        elif h.kind == "메모":
+            i = self._page_index("memos")
+            self.switch_to(i)
+            self.pages[i].jump_to(t["client_id"], t["memo_id"])
+        elif h.kind == "신고대리 미수":
+            i = self._page_index("receivables")
+            self.switch_to(i)
+            page = self.pages[i]
+            page.mode_seg.set_value("월별")
+            page.month = t["month"]
+            if page.group != "신고대리":
+                page.set_subpage("신고대리")
+            page.refresh()
+        elif h.kind == "원천세":
+            i = self._page_index("filings")
+            self.switch_to(i)
+            page = self.pages[i]
+            page.month = t["month"]
+            page.select_tax("원천세")
+        self.search_completer.popup().hide()
+
     def open_appearance(self) -> None:
         from .appearance import AppearanceDialog
-        AppearanceDialog(self).exec()
+        dlg = AppearanceDialog(self)
+        dlg.exec()
+        self.apply_nav_order(load_nav_order())
         for p in self.pages:          # 표 등 글꼴을 직접 지정한 곳도 새 글꼴로 다시 그림
             p.on_activated()
             p.update()

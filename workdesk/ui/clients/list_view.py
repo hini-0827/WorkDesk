@@ -57,7 +57,7 @@ class ClientTable(Card):
         self.table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.table.setCursor(Qt.CursorShape.PointingHandCursor)
         hh = self.table.horizontalHeader()
-        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)        # 제목·내용 모두 가운데 정렬
         # 나머지 열은 내용 폭에 맞추고, 상호명은 '가장 긴 상호명 폭'과 '남는 폭' 중 큰 쪽으로
         # (창이 좁아도 상호명은 잘리지 않고, 넘치면 표를 옆으로 밀어 봄)
         hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
@@ -101,9 +101,9 @@ class ClientTable(Card):
                 if col == FEE_COL:
                     it = _NumberItem(v)
                     it.setData(Qt.ItemDataRole.UserRole, c.bookkeeping_fee)
-                    it.setTextAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
                 else:
                     it = QTableWidgetItem(v)
+                it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
                 if col == 0:
                     it.setData(Qt.ItemDataRole.UserRole, c.id)
                 it.setFont(bold if col == 1 else base)

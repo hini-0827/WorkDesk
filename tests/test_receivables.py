@@ -84,7 +84,7 @@ class ReceivableTests(unittest.TestCase):
         ws = openpyxl.load_workbook(p).active
         cells = [[c.value for c in r] for r in ws.iter_rows()]
         flat = [v for r in cells for v in r if v is not None]
-        self.assertIn("2026년 12월 미수관리 (기장)", flat)
+        self.assertIn("2026년 12월 미수 관리 (기장)", flat)
         head = next(r for r in cells if r and r[0] == "No")
         self.assertEqual(head[4], "기장료")
         ga = next(r for r in cells if r[1] == "가나상사")

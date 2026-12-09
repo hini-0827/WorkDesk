@@ -8,11 +8,12 @@ from __future__ import annotations
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontDatabase
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QColorDialog, QComboBox, QDialog,
-                               QFormLayout, QGridLayout, QHBoxLayout, QLabel, QListView, QMessageBox, QPushButton,
+                               QFormLayout, QGridLayout, QHBoxLayout, QLabel, QListView, QListWidget,
+                               QListWidgetItem, QMessageBox, QPushButton, QAbstractItemView,
                                QSpinBox, QVBoxLayout, QWidget)
 
 from ..core.storage import load_config, save_config
-from . import theme
+from . import icons, theme
 from .widgets import Card, label
 
 
@@ -130,6 +131,43 @@ class AppearanceDialog(QDialog):
         bg_box.addWidget(swatches)
         bg_box.addLayout(custom_row)
         form.addRow(label("배경색", "fieldLabel"), bg_box)
+
+        # ---- 탭 순서 (왼쪽 탭 바) ----
+        self.tab_list = QListWidget()
+        self.tab_list.setObjectName("TabOrder")
+        self.tab_list.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
+        self.tab_list.setDefaultDropAction(Qt.DropAction.MoveAction)
+        self.tab_list.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        tabs = parent.nav_tabs() if parent is not None and hasattr(parent, "nav_tabs") else []
+        self._default_tabs = list(getattr(parent, "default_tabs", lambda: tabs)()) if tabs else []
+        self._fill_tabs(tabs)
+        self.tab_list.setFixedHeight(min(max(len(tabs), 3), 8) * 30 + 8)
+        up = QPushButton(" 위로")
+        up.setIcon(icons.icon("chev-up", theme.TEXT_SUB))
+        up.clicked.connect(lambda: self._move_tab(-1))
+        down = QPushButton(" 아래로")
+        down.setIcon(icons.icon("chev-down", theme.TEXT_SUB))
+        down.clicked.connect(lambda: self._move_tab(1))
+        reset_tabs = QPushButton("기본 순서")
+        reset_tabs.clicked.connect(lambda: self._fill_tabs(self._default_tabs))
+        tab_btns = QVBoxLayout()
+        tab_btns.setSpacing(6)
+        tab_btns.addWidget(up)
+        tab_btns.addWidget(down)
+        tab_btns.addWidget(reset_tabs)
+        tab_btns.addStretch(1)
+        tab_row = QHBoxLayout()
+        tab_row.addWidget(self.tab_list, 1)
+        tab_row.addLayout(tab_btns)
+        tab_box = QVBoxLayout()
+        tab_box.setSpacing(4)
+        tab_box.addLayout(tab_row)
+        tab_box.addWidget(label("끌어서 옮기거나 위로/아래로 단추로 순서를 바꿉니다.", "muted"))
+        self.tab_row_widget = QWidget()
+        self.tab_row_widget.setLayout(tab_box)
+        form.addRow(label("탭 순서", "fieldLabel"), self.tab_row_widget)
+        self.tab_row_widget.setVisible(bool(tabs))
+        form.labelForField(self.tab_row_widget).setVisible(bool(tabs))
         card.body.addLayout(form)
 
         self.sample = QLabel("가나다라 ABC 123  ·  한빛산업(주)  124-81-00998")
@@ -242,6 +280,28 @@ class AppearanceDialog(QDialog):
             return
         self._set_bg(c.name())
 
+    # ---------- 탭 순서 ----------
+    def _fill_tabs(self, tabs) -> None:
+        self.tab_list.clear()
+        for key, title in tabs:
+            it = QListWidgetItem(title)
+            it.setData(Qt.ItemDataRole.UserRole, key)
+            self.tab_list.addItem(it)
+        if self.tab_list.count():
+            self.tab_list.setCurrentRow(0)
+
+    def _move_tab(self, step: int) -> None:
+        r = self.tab_list.currentRow()
+        n = r + step
+        if r < 0 or not 0 <= n < self.tab_list.count():
+            return
+        it = self.tab_list.takeItem(r)
+        self.tab_list.insertItem(n, it)
+        self.tab_list.setCurrentRow(n)
+
+    def tab_order(self) -> list[str]:
+        return [self.tab_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.tab_list.count())]
+
     def _reset(self) -> None:
         d = theme.normalize_appearance({})
         self.font_box.blockSignals(True)
@@ -259,6 +319,12 @@ class AppearanceDialog(QDialog):
         except OSError as e:
             QMessageBox.warning(self, "저장 실패", f"설정을 저장하지 못했습니다.\n{e}")
             return
+        if self.tab_list.count():
+            try:
+                from .shell import save_nav_order
+                save_nav_order(self.tab_order())
+            except OSError as e:
+                QMessageBox.warning(self, "저장 실패", f"탭 순서를 저장하지 못했습니다.\n{e}")
         self._preview_timer.stop()
         theme.apply_theme(QApplication.instance(), a)
         self.accept()

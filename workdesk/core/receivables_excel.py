@@ -127,7 +127,7 @@ def export_month(path: str, rows: list[R.Row], month: str, group: Optional[str] 
             "조정료", "세금계산서", "발급일", "입금일", "입금액",
             "당월 미수", "누적 미수", "메모"]
     page = f"{group} · " if group else ""
-    r0 = _title(ws, f"{y}년 {m}월 미수관리 ({group or '전체'})",
+    r0 = _title(ws, f"{y}년 {m}월 미수 관리 ({group or '전체'})",
                 f"{page}보기: {view} · {len(rows)}곳 · 작성일 {today.isoformat()}", len(cols))
     r0 = _summary(ws, r0, [("청구액", s.billed), ("입금액", s.paid), ("당월 미수", s.unpaid),
                            ("누적 미수", s.cumulative_unpaid), ("세금계산서 미발급", f"{s.not_issued}건")])
@@ -184,7 +184,7 @@ def export_agency_month(path: str, rows: list[R.AgencyRow], summary: R.AgencySum
     y, m = int(month[:4]), int(month[5:7])
     ws.title = f"{y}년 {m}월"
     cols = ["No", "상호명", "대표자", "수수료", "세금계산서", "발급일", "입금일", "입금액", "미수", "메모"]
-    r0 = _title(ws, f"{y}년 {m}월 미수관리 (신고대리)",
+    r0 = _title(ws, f"{y}년 {m}월 미수 관리 (신고대리)",
                 f"보기: {view} · {len(rows)}건 · 작성일 {today.isoformat()}", len(cols))
     r0 = _summary(ws, r0, [("청구액", summary.billed), ("입금액", summary.paid), ("이 달 미수", summary.unpaid),
                            ("누적 미수", summary.cumulative_unpaid), ("세금계산서 미발급", f"{summary.not_issued}건")])

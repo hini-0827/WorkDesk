@@ -333,7 +333,7 @@ class HomePage(BasePage):
                 head.addWidget(add_task)
             cal_card.body.addLayout(head)
         else:
-            # 좁은 화면(일정관리): 첫 줄 = 기간 이동 + 주/월, 둘째 줄 = 표시 항목 + 범례 + 추가 버튼.
+            # 좁은 화면(일정 관리): 첫 줄 = 기간 이동 + 주/월, 둘째 줄 = 표시 항목 + 범례 + 추가 버튼.
             # 창을 줄이면 범례 → 추가 버튼 글자 순서로 숨겨 버튼 글자가 잘리지 않게 한다.
             head.addWidget(self.mode_seg)
             cal_card.body.addLayout(head)

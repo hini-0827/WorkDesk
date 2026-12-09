@@ -1,6 +1,6 @@
 """할 일 탭: 주간 캘린더(할 일만) + 날짜별 할 일 목록.
 
-HOME·일정관리와 같은 할 일 데이터를 쓰므로 어디서 추가·완료·수정·삭제해도 모든 탭에 반영된다.
+HOME·일정 관리와 같은 할 일 데이터를 쓰므로 어디서 추가·완료·수정·삭제해도 모든 탭에 반영된다.
 """
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ class TasksPage(HomePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(16)
         root.addWidget(label("할 일", "pageTitle"))
-        root.addWidget(label("HOME·일정관리와 같은 할 일 목록입니다. 여기서 추가·완료·수정·삭제하면 모든 탭에 바로 반영됩니다.",
+        root.addWidget(label("HOME·일정 관리와 같은 할 일 목록입니다. 여기서 추가·완료·수정·삭제하면 모든 탭에 바로 반영됩니다.",
                              "sub"))
 
         nav = Card(margins=(16, 10, 16, 10), spacing=0)

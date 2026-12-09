@@ -1,4 +1,4 @@
-"""미수관리 탭: 거래처 기장료(=총 청구액) 기준 월별 청구 · 조정료 · 세금계산서 · 입금 · 미수, 연간 미수 총액.
+"""미수 관리 탭: 거래처 기장료(=총 청구액) 기준 월별 청구 · 조정료 · 세금계산서 · 입금 · 미수, 연간 미수 총액.
 
 거래처 상태별 하위 페이지(기장 / 신고대리 / 폐업·이관)를 제목 옆 선택 상자로 고른다.
 """
@@ -49,7 +49,7 @@ GROUP_DESC = {
     "폐업/이관": "상태가 ‘폐업’ 또는 ‘이관’인 거래처 중 청구 기록이나 남은 미수가 있는 곳을 보여줍니다.",
 }
 GROUP_EMPTY = {
-    "기장": "이 달 미수관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
+    "기장": "이 달 미수 관리 대상이 없습니다. 거래처의 상태를 ‘기장’으로 하고 기장료를 입력하면 여기에 나타납니다.",
     "신고대리": "이 달 신고대리 미수 내역이 없습니다. 오른쪽 위 ‘미수 내역 추가’로 추가하세요.",
     "폐업/이관": "폐업·이관 거래처 중 이 달 청구 기록이나 남은 미수가 있는 곳이 없습니다.",
 }
@@ -146,14 +146,14 @@ class ReceivablesPage(BasePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(14)
         top = QHBoxLayout()
-        top.addWidget(label("미수관리", "pageTitle"))
+        top.addWidget(label("미수 관리", "pageTitle"))
         top.addSpacing(10)
         self.group_cb = CenterCombo(R.GROUP_NAMES)
         self.group_cb.setMinimumWidth(130)
         self.group_cb.setToolTip("거래처 상태별 페이지")
         self.group_cb.set_text_color(theme.ON_PRIMARY)
         self.group_cb.currentIndexChanged.connect(self._set_group)
-        # 펼침 화살표 아이콘은 이 상자에서 빼고, 왼쪽 탭 바의 '미수관리' 옆에 둔다 (상자를 누르면 그대로 펼쳐짐)
+        # 펼침 화살표 아이콘은 이 상자에서 빼고, 왼쪽 탭 바의 '미수 관리' 옆에 둔다 (상자를 누르면 그대로 펼쳐짐)
         self.group_cb.setStyleSheet("QComboBox::drop-down { width: 0px; border: none; }"
                                     "QComboBox::down-arrow { image: none; width: 0px; height: 0px; }")
         self.group_cb.setToolTip("기장 · 신고대리 · 폐업/이관 (눌러서 선택)")
@@ -856,7 +856,7 @@ class ReceivablesPage(BasePage):
         if col in (A_FEE, A_PAID):
             v, err = parse_fee("" if text.strip() == "-" else text)
             if err:
-                QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+                QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
                 QTimer.singleShot(0, self.refresh)
                 return
             v = v or 0
@@ -870,7 +870,7 @@ class ReceivablesPage(BasePage):
         elif col == A_PAIDDATE:
             d, err = parse_date_input(text, int(e.month[:4]))
             if err:
-                QMessageBox.warning(self, "미수관리", err)
+                QMessageBox.warning(self, "미수 관리", err)
                 QTimer.singleShot(0, self.refresh)
                 return
             e.paid_date = d
@@ -915,14 +915,14 @@ class ReceivablesPage(BasePage):
     def _checked_entries(self) -> list[AgencyFee]:
         out = [r.entry for r in self.arows if r.entry is not None and r.key in self._achecked]
         if not out:
-            QMessageBox.information(self, "미수관리", "먼저 목록 맨 앞 체크박스로 내역을 체크하세요.")
+            QMessageBox.information(self, "미수 관리", "먼저 목록 맨 앞 체크박스로 내역을 체크하세요.")
         return out
 
     def _bulk_issue_agency(self, confirm: bool = True) -> int:
         entries = self._checked_entries()
         targets = [e for e in entries if e.fee and not e.invoice_issued]
         if entries and not targets:
-            QMessageBox.information(self, "미수관리", "체크한 내역 중 세금계산서를 발급할 곳이 없습니다.")
+            QMessageBox.information(self, "미수 관리", "체크한 내역 중 세금계산서를 발급할 곳이 없습니다.")
         if not targets or (confirm and not self._confirm(
                 f"체크한 {len(targets)}건의 세금계산서를 ‘발급’으로 바꿀까요?\n발급일은 오늘로 기록됩니다.")):
             return 0
@@ -938,7 +938,7 @@ class ReceivablesPage(BasePage):
         entries = self._checked_entries()
         targets = [e for e in entries if e.unpaid > 0]
         if entries and not targets:
-            QMessageBox.information(self, "미수관리", "체크한 내역은 미수가 없습니다.")
+            QMessageBox.information(self, "미수 관리", "체크한 내역은 미수가 없습니다.")
         if not targets or (confirm and not self._confirm(
                 f"체크한 {len(targets)}건을 전액 입금 처리할까요? (합계 {sum(e.unpaid for e in targets):,}원)\n"
                 "입금일은 오늘로 기록됩니다.")):
@@ -954,7 +954,7 @@ class ReceivablesPage(BasePage):
     def _bulk_delete_agency(self, confirm: bool = True) -> int:
         entries = self._checked_entries()
         if not entries or (confirm and QMessageBox.question(
-                self, "미수관리", f"체크한 미수 내역 {len(entries)}건을 삭제할까요?\n삭제하면 되돌릴 수 없습니다."
+                self, "미수 관리", f"체크한 미수 내역 {len(entries)}건을 삭제할까요?\n삭제하면 되돌릴 수 없습니다."
         ) != QMessageBox.StandardButton.Yes):
             return 0
         for e in entries:
@@ -975,7 +975,7 @@ class ReceivablesPage(BasePage):
         if path is None:
             start = ReceivablesPage._last_dir or QStandardPaths.writableLocation(
                 QStandardPaths.StandardLocation.DocumentsLocation) or os.path.expanduser("~")
-            path, _ = QFileDialog.getSaveFileName(self, "미수관리 엑셀로 저장", os.path.join(start, name),
+            path, _ = QFileDialog.getSaveFileName(self, "미수 관리 엑셀로 저장", os.path.join(start, name),
                                                   "Excel 파일 (*.xlsx)")
             if not path:
                 return None
@@ -993,16 +993,16 @@ class ReceivablesPage(BasePage):
                 else:
                     n = X.export_month(path, self._visible_rows(), self.month, g, view)
         except PermissionError:
-            QMessageBox.warning(self, "미수관리", "파일을 저장할 수 없습니다.\n"
+            QMessageBox.warning(self, "미수 관리", "파일을 저장할 수 없습니다.\n"
                                 "같은 이름의 파일이 엑셀에서 열려 있으면 닫고 다시 저장하세요.")
             return None
         except OSError as e:
-            QMessageBox.warning(self, "미수관리", f"파일을 저장할 수 없습니다.\n{e}")
+            QMessageBox.warning(self, "미수 관리", f"파일을 저장할 수 없습니다.\n{e}")
             return None
         ReceivablesPage._last_dir = os.path.dirname(path)
         self.ctx.notify.emit(f"엑셀로 저장했습니다: {os.path.basename(path)} ({n}곳)")
         if ask_open and QMessageBox.question(
-                self, "미수관리", f"엑셀로 저장했습니다. ({n}곳)\n{path}\n\n지금 파일을 열까요?"
+                self, "미수 관리", f"엑셀로 저장했습니다. ({n}곳)\n{path}\n\n지금 파일을 열까요?"
         ) == QMessageBox.StandardButton.Yes:
             QDesktopServices.openUrl(QUrl.fromLocalFile(path))
         return path
@@ -1083,7 +1083,7 @@ class ReceivablesPage(BasePage):
         if col in (C_FEE, C_ADJ, C_FEE_PAID, C_ADJ_PAID):
             v, err = parse_fee("" if text.strip() == "-" else text)
             if err:
-                QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+                QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
                 QTimer.singleShot(0, self.refresh)
                 return
             v = v or 0
@@ -1104,7 +1104,7 @@ class ReceivablesPage(BasePage):
         elif col in (C_FEE_PAIDDATE, C_ADJ_PAIDDATE):
             d, err = parse_date_input(text, int(rec.month[:4]))
             if err:
-                QMessageBox.warning(self, "미수관리", err)
+                QMessageBox.warning(self, "미수 관리", err)
                 QTimer.singleShot(0, self.refresh)
                 return
             if col == C_FEE_PAIDDATE:
@@ -1132,11 +1132,11 @@ class ReceivablesPage(BasePage):
     def _checked_rows(self) -> list:
         rows = [r for r in self.rows if r.client.id in self._checked]
         if not rows:
-            QMessageBox.information(self, "미수관리", "먼저 목록 맨 앞 체크박스로 거래처를 체크하세요.")
+            QMessageBox.information(self, "미수 관리", "먼저 목록 맨 앞 체크박스로 거래처를 체크하세요.")
         return rows
 
     def _confirm(self, text: str) -> bool:
-        return QMessageBox.question(self, "미수관리", text) == QMessageBox.StandardButton.Yes
+        return QMessageBox.question(self, "미수 관리", text) == QMessageBox.StandardButton.Yes
 
     def _check_all(self, on: bool) -> None:
         if self.group == R.AGENCY_GROUP:
@@ -1160,7 +1160,7 @@ class ReceivablesPage(BasePage):
         targets = [r for r in rows if (r.record.adjust_amount if adjust else r.record.fee)
                    and not (r.record.adjust_invoice_issued if adjust else r.record.invoice_issued)]
         if not targets:
-            QMessageBox.information(self, "미수관리", f"체크한 거래처 중 {what} 세금계산서를 발급할 곳이 없습니다.\n"
+            QMessageBox.information(self, "미수 관리", f"체크한 거래처 중 {what} 세금계산서를 발급할 곳이 없습니다.\n"
                                                     f"(이미 발급했거나 {what} 금액이 없음)")
             return 0
         if confirm and not self._confirm(f"체크한 {len(targets)}곳의 {what} 세금계산서를 ‘발급’으로 바꿀까요?\n"
@@ -1185,7 +1185,7 @@ class ReceivablesPage(BasePage):
             return 0
         targets = [r for r in rows if r.record.unpaid > 0]
         if not targets:
-            QMessageBox.information(self, "미수관리", "체크한 거래처는 이 달 미수가 없습니다.")
+            QMessageBox.information(self, "미수 관리", "체크한 거래처는 이 달 미수가 없습니다.")
             return 0
         total = sum(r.record.unpaid for r in targets)
         if confirm and not self._confirm(f"체크한 {len(targets)}곳을 전액 입금 처리할까요? (합계 {total:,}원)\n"
@@ -1225,7 +1225,7 @@ class ReceivableDialog(QDialog):
         self.deleted = False
         r = row.record
         self.rec = Receivable(**{k: getattr(r, k) for k in Receivable.__dataclass_fields__})
-        self.setWindowTitle("미수관리")
+        self.setWindowTitle("미수 관리")
         self.setMinimumWidth(480)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 20, 22, 18)
@@ -1327,7 +1327,7 @@ class ReceivableDialog(QDialog):
         fee, adj = self._num(self.fee), self._num(self.adj)
         paid, adj_paid = self._num(self.paid), self._num(self.adj_paid)
         if None in (fee, adj, paid, adj_paid):
-            QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+            QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
             return
         r = self.rec
         r.supply, r.vat, r.adjust_amount, r.paid_amount, r.adjust_paid_amount = fee, 0, adj, paid, adj_paid
@@ -1443,12 +1443,12 @@ class AgencyDialog(QDialog):
     def _save(self) -> None:
         name = self.name.text().strip()
         if not name:
-            QMessageBox.warning(self, "미수관리", "상호명을 입력하세요.")
+            QMessageBox.warning(self, "미수 관리", "상호명을 입력하세요.")
             self.name.setFocus()
             return
         fee, paid = ReceivableDialog._num(self.fee), ReceivableDialog._num(self.paid)
         if None in (fee, paid):
-            QMessageBox.warning(self, "미수관리", "금액은 숫자로 입력하세요. (예: 150,000)")
+            QMessageBox.warning(self, "미수 관리", "금액은 숫자로 입력하세요. (예: 150,000)")
             return
         self._match_client()
         e = self.entry

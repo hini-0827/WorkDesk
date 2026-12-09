@@ -1,4 +1,4 @@
-"""신고관리 탭: 맨 위 세목 보드(원천세 · 지급명세서 · 부가가치세 · 법인세 · 종합소득세, 그 달 마감일 표시)에서
+"""신고 관리 탭: 맨 위 세목 보드(원천세 · 지급명세서 · 부가가치세 · 법인세 · 종합소득세, 그 달 마감일 표시)에서
 세목을 고르면 아래에 그 세목 화면이 열린다.
 
 - 원천세: 신고·전달·납부 현황 보드 + 거래처 목록 (급여일 · 소득 종류 체크 · 신고/전달/납부 체크 · 메모)
@@ -454,7 +454,7 @@ class FilingPage(BasePage):
         root.setSpacing(14)
         top = QHBoxLayout()
         top.setSpacing(6)
-        top.addWidget(label("신고관리", "pageTitle"))
+        top.addWidget(label("신고 관리", "pageTitle"))
         top.addSpacing(14)
         prev_b = _flat_icon_button("chev-left", "이전 달")
         next_b = _flat_icon_button("chev-right", "다음 달")
