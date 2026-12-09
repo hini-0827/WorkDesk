@@ -97,7 +97,7 @@ QPushButton#NavSubButton {{
     background: transparent; color: {TEXT_SUB}; font-size: {px}px;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; }}
-QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent; }}
+QToolButton#NavFold {{ border: none; border-radius: 6px; background: transparent; padding: 0px; }}
 QToolButton#NavFold:hover {{ background: {PRIMARY_FILL}; }}
 QPushButton#NavSubButton:checked {{ background: {PRIMARY_TINT}; color: {ON_PRIMARY}; font-weight: 700; }}
 QFrame#MemoCard {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 14px; }}
@@ -141,6 +141,9 @@ QToolButton[primary="true"]::menu-button {{
 QPushButton[danger="true"] {{ color: {DANGER}; border-color: #EFC9C9; }}
 QPushButton[danger="true"]:hover {{ background: {DANGER_LIGHT}; }}
 QPushButton[flat="true"], QToolButton[flat="true"] {{ border: none; background: transparent; padding: 4px 6px; }}
+/* 아이콘만 있는 작은 단추: 기본 여백(7px 14px) 때문에 아이콘이 가려지지 않게 여백 0 */
+QToolButton[iconOnly="true"] {{ border: none; background: transparent; padding: 0px; border-radius: 7px; }}
+QToolButton[iconOnly="true"]:hover {{ background: {HOVER}; }}
 QPushButton[flat="true"]:hover, QToolButton[flat="true"]:hover {{ background: {HOVER}; }}
 QToolButton[active="true"] {{ border-color: {PRIMARY}; color: {PRIMARY}; background: {PRIMARY_LIGHT}; font-weight: 700; }}
 

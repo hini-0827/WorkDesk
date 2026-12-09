@@ -44,6 +44,7 @@ def _tool(icon_name: str, tip: str, color: str = theme.TEXT_SUB) -> QToolButton:
     b.setAutoRaise(True)
     b.setCursor(Qt.CursorShape.PointingHandCursor)
     b.setFixedSize(30, 30)
+    b.setProperty("iconOnly", True)
     return b
 
 

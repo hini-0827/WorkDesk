@@ -559,6 +559,18 @@ class UiSmokeTest(unittest.TestCase):
         nav_b = win.nav_buttons[4]
         self.assertIs(fold.parent(), nav_b)
         self.assertGreater(fold.x(), nav_b.width() // 2)
+        # 화살표 아이콘이 실제로 그려지는지 (단추 여백 때문에 가려지지 않게)
+
+        def icon_drawn(btn):
+            with_icon = btn.grab().toImage()
+            ic = btn.icon()
+            btn.setIcon(__import__("PySide6.QtGui", fromlist=["QIcon"]).QIcon())
+            without = btn.grab().toImage()
+            btn.setIcon(ic)
+            return with_icon != without
+
+        self.assertTrue(icon_drawn(fold))
+        self.assertGreaterEqual(fold.contentsRect().width(), 14)
 
         # 신고대리: 미수 내역 직접 추가 (상호명·대표자·수수료·세금계산서·입금일·입금액·메모)
         recv.mode_seg.set_value("월별")
@@ -655,6 +667,8 @@ class UiSmokeTest(unittest.TestCase):
         self.app.processEvents()
         self.assertEqual(memo_page.cards[0].memo.content, "일반 오래된 메모")
         self.assertEqual(sum(1 for m in db.list_memos(saved.id) if m.pinned), 1)
+        self.assertGreaterEqual(memo_page.cards[0].star_btn.contentsRect().width(), 16)   # 별·압정 아이콘 보임
+        self.assertTrue(icon_drawn(memo_page.cards[0].pin_btn))
         # 이 페이지 안 검색
         memo_page.search.setText("부가세")
         self.app.processEvents()
