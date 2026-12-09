@@ -747,8 +747,8 @@ class UiSmokeTest(unittest.TestCase):
         wp = filing_page.panels["원천세"]
         self.assertIs(filing_page.stack.currentWidget(), wp)
         self.assertEqual([wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())],
-                         ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "이자배당", "신고", "전달", "납부",
-                          "메모"])
+                         ["상호명", "대표자", "급여일", "근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달",
+                          "납부", "메모"])
         # 거래처 화면에서 '신고 대상 → 원천세'를 체크한 거래처가 리스트에 올라옴
         from workdesk.core.models import Client as _WC
         wid = db.add_client(_WC(code="W100", biz_no=biz("513456789"), name="원천상사", client_type="개인",
