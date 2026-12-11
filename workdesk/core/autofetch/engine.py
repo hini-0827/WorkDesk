@@ -742,15 +742,23 @@ class Engine:
                             n = loc.count()
                         except Exception:  # noqa: BLE001
                             continue
-                        for k in range(min(n, 8)):
+                        # 같은 글자(예: '확인')가 여러 개면, 맨 위에 떠 있는 팝업 것이 보통 뒤쪽에 있으므로 뒤에서부터,
+                        # 그리고 실제로 눌리는 자리(다른 창에 가려지지 않은 것)를 고른다
+                        visible = []
+                        for k in reversed(range(min(n, 12))):
                             e = loc.nth(k)
                             try:
                                 if e.is_visible():
-                                    return e, True
+                                    visible.append(e)
+                                    if _on_top(e):
+                                        return e, True
+                                    continue
                             except Exception:  # noqa: BLE001
                                 continue
                             if hidden is None:
                                 hidden = e
+                        if visible:
+                            return visible[0], True
             if time.monotonic() > deadline:
                 break
             self._pump(250)
@@ -1132,15 +1140,45 @@ def _candidates(frame, sel: str, text: str) -> list:
     """위치(sel)로 먼저, 없으면 글자가 똑같은 것만. (비슷한 글자로 엉뚱한 메뉴를 누르지 않게)"""
     out = []
     try:
+        q = text.replace("\\", "\\\\").replace('"', '\\"')
         if sel:
-            loc = frame.locator(sel)
             # 위치와 글자가 둘 다 기록됐으면 글자도 맞는 것만 (화면 구성이 바뀌어 다른 단추가 그 자리에 온 경우)
-            out.append(loc.filter(has_text=text) if text and not sel.startswith("#") else loc)
+            if text and not sel.startswith("#"):
+                if sel.split(">")[-1].strip().startswith("input"):
+                    loc = frame.locator(f'{sel}[value="{q}"]')
+                else:
+                    loc = frame.locator(sel).filter(has_text=text)
+            else:
+                loc = frame.locator(sel)
+            out.append(loc)
         if text:
             out.append(frame.get_by_text(text, exact=True))
+            # '확인' 같은 단추가 <input type=button value="확인"> 이거나 단추 역할만 하는 경우
+            out.append(frame.locator(f'input[type=button][value="{q}"], input[type=submit][value="{q}"], '
+                                     f'input[type=image][alt="{q}"], img[alt="{q}"]'))
+            out.append(frame.get_by_role("button", name=text, exact=True))
+            out.append(frame.get_by_role("link", name=text, exact=True))
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+_ON_TOP_JS = """(el) => {
+  const r = el.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return false;
+  const x = r.left + r.width / 2, y = r.top + r.height / 2;
+  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return true;   // 화면 밖이면 눌러 볼 때 스크롤됨
+  const hit = document.elementFromPoint(x, y);
+  return !!hit && (hit === el || el.contains(hit) || hit.contains(el));
+}"""
+
+
+def _on_top(e) -> bool:
+    """다른 팝업 · 가림막에 가려지지 않고 실제로 눌리는 자리인지."""
+    try:
+        return bool(e.evaluate(_ON_TOP_JS))
+    except Exception:  # noqa: BLE001
+        return True
 
 
 def _accept_dialog(dialog) -> None:

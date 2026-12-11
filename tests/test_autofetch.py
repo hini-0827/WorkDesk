@@ -351,6 +351,28 @@ class EngineBrowserTest(unittest.TestCase):
                 except ImportError:
                     pass
 
+            # 발급 확인 팝업(가림막 위 <input type=button value="확인">, 뒤에도 '확인'이 있음) → 팝업 것을 누름
+            (site / "modal.html").write_text(
+                "<html><body><input type=button value='확인' onclick=\"document.title='뒤'\">"
+                "<span id='iss' onclick='openM()'>발급</span><span id='done' style='display:none'>완료됨</span>"
+                "<script>function openM(){setTimeout(()=>{const d=document.createElement('div');"
+                "d.style='position:fixed;inset:0;background:rgba(0,0,0,.3);z-index:9';"
+                "d.innerHTML=\"<div style='margin:100px auto;width:300px;background:#fff'>발급하시겠습니까?"
+                "<input type=button id='wq_uuid_\"+Date.now()+\"' value='확인'></div>\";"
+                "d.querySelector('input').onclick=()=>{d.remove();document.getElementById('done').style.display='inline'};"
+                "document.body.appendChild(d)},300)}</script></body></html>", encoding="utf-8")
+            msteps = [{"do": "goto", "url": (site / "modal.html").as_uri()}, {"do": "click", "sel": "#iss", "text": "발급"},
+                      {"do": "click", "sel": "", "text": "확인"}, {"do": "click", "sel": "#done", "text": "완료됨"}]
+            eng.run([Job(7, "팝", "증명", msteps, other)], out)
+            while True:
+                k, d = events.get(timeout=60)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    self.assertEqual(d["status"], "완료")
+                if k == "done":
+                    break
+
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]
             eng.run([Job(3, "가", "서류", bad, other)], out)
