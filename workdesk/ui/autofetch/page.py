@@ -18,7 +18,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
                                QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QProgressBar,
                                QPushButton,
                                QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
-                               QTreeWidgetItem, QVBoxLayout)
+                               QTreeWidgetItem, QVBoxLayout, QWidget)
 
 from ...core import constants as C
 from ...core.autofetch import catalog, files, recipes
@@ -60,6 +60,44 @@ def _center(text: str) -> QTableWidgetItem:
     it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
     it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
     return it
+
+
+class PeriodPicker(QWidget):
+    """서류 목록에서 그 서류 옆에 붙는 기간 고르기 (연도 · 부가세 기수 · 월)."""
+
+    def __init__(self, kind: str, per: catalog.Period, parent=None):
+        super().__init__(parent)
+        self.kind = kind
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(2, 1, 2, 1)
+        lay.setSpacing(4)
+        self.year = QSpinBox()
+        self.year.setRange(2000, 2100)
+        self.year.setSuffix("년")
+        lay.addWidget(self.year)
+        self.month = self.term = None
+        if kind == "month":
+            self.month = QSpinBox()
+            self.month.setRange(1, 12)
+            self.month.setSuffix("월")
+            lay.addWidget(self.month)
+        elif kind == "vat":
+            self.term = QComboBox()
+            self.term.addItems(catalog.VAT_TERMS)
+            lay.addWidget(self.term)
+        lay.addStretch(1)
+        self.set_period(per)
+
+    def set_period(self, per: catalog.Period) -> None:
+        self.year.setValue(per.year)
+        if self.month is not None:
+            self.month.setValue(per.month)
+        if self.term is not None:
+            self.term.setCurrentText(per.vat_term)
+
+    def period(self) -> catalog.Period:
+        return catalog.Period(self.year.value(), self.month.value() if self.month is not None else 1,
+                              self.term.currentText() if self.term is not None else catalog.VAT_TERMS[0])
 
 
 class AutoFetchPage(BasePage):
@@ -132,7 +170,7 @@ class AutoFetchPage(BasePage):
                 g.setFont(0, theme.sized(base, 0, bold=False))
                 for k in range(g.childCount()):
                     g.child(k).setFont(0, base)
-                    g.child(k).setFont(1, base)
+                    g.child(k).setFont(2, base)
 
     # ================= 화면 구성 =================
     def _build_clients_card(self) -> Card:
@@ -195,20 +233,21 @@ class AutoFetchPage(BasePage):
         card.body.addLayout(head)
 
         tree = QTreeWidget()
-        tree.setColumnCount(2)
-        tree.setHeaderLabels(["서류", "단계"])
+        tree.setColumnCount(3)
+        tree.setHeaderLabels(["서류", "기간", "단계"])
         tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
         tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
         tree.setRootIsDecorated(True)
         saved = set(cfg.get("autofetch_docs") or [])
         for site in catalog.SITES:
-            s_item = QTreeWidgetItem([catalog.site_name(site), ""])
+            s_item = QTreeWidgetItem([catalog.site_name(site), "", ""])
             tree.addTopLevelItem(s_item)
             for group in catalog.groups(site):
-                g_item = QTreeWidgetItem([group, ""])
+                g_item = QTreeWidgetItem([group, "", ""])
                 s_item.addChild(g_item)
                 for d in catalog.docs_in(site, group):
-                    it = QTreeWidgetItem([d.label, ""])
+                    it = QTreeWidgetItem([d.label, "", ""])
                     it.setData(0, DOC_ROLE, d.key)
                     it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                     it.setCheckState(0, Qt.CheckState.Checked if d.key in saved else Qt.CheckState.Unchecked)
@@ -216,16 +255,26 @@ class AutoFetchPage(BasePage):
             s_item.setExpanded(True)
             for i in range(s_item.childCount()):
                 s_item.child(i).setExpanded(site == "hometax")
-        tree.itemChanged.connect(lambda _it, _c: self._save_doc_choice())
+        tree.itemChanged.connect(self._on_doc_item_changed)
         self.doc_tree = tree
         card.body.addWidget(tree, 1)
 
-        # ---- 기간 ----
+        # ---- 기간: 서류마다 옆 칸에서 고르고, 아래 줄은 한꺼번에 맞추기 ----
         today = date.today()
         prev = date(today.year - 1, 12, 1) if today.month == 1 else date(today.year, today.month - 1, 1)
+        first = catalog.Period(prev.year, prev.month, catalog.VAT_TERMS[0])
+        self.pickers: dict[str, PeriodPicker] = {}
+        for it in self._doc_items():
+            d = catalog.get(it.data(0, DOC_ROLE))
+            if d.period != "none":
+                w = PeriodPicker(d.period, first)
+                w.setEnabled(it.checkState(0) == Qt.CheckState.Checked)
+                tree.setItemWidget(it, 1, w)
+                it.setSizeHint(1, w.sizeHint())          # 줄 높이를 기간 칸에 맞춤
+                self.pickers[d.key] = w
         per = QHBoxLayout()
         per.setSpacing(6)
-        per.addWidget(label("기간", "fieldLabel"))
+        per.addWidget(label("기간 한꺼번에", "fieldLabel"))
         self.year_spin = QSpinBox()
         self.year_spin.setRange(2000, 2100)
         self.year_spin.setValue(prev.year)
@@ -240,9 +289,14 @@ class AutoFetchPage(BasePage):
         per.addWidget(self.month_spin)
         per.addWidget(label("부가세", "muted"))
         per.addWidget(self.vat_combo)
+        apply_b = _btn("체크한 서류에 적용")
+        apply_b.setToolTip("체크한 서류의 기간을 모두 이 연도 · 월 · 부가세 기수로 맞춥니다.")
+        apply_b.clicked.connect(self.apply_period_to_checked)
+        per.addWidget(apply_b)
         per.addStretch(1)
         card.body.addLayout(per)
-        card.body.addWidget(label("연도는 귀속연도, 월은 원천세·지방소득세·4대보험 등 월 단위 서류에 씁니다.", "muted"))
+        card.body.addWidget(label("서류마다 옆 '기간' 칸에서 따로 고를 수 있습니다. 연도는 귀속연도, 월은 원천세 · "
+                                  "지방소득세 · 4대보험 등 월 단위 서류에 씁니다.", "muted"))
 
         # ---- 저장 위치 ----
         sv = QHBoxLayout()
@@ -511,8 +565,8 @@ class AutoFetchPage(BasePage):
         self.doc_tree.blockSignals(True)
         for it in self._doc_items():
             vs = self.store.variants(it.data(0, DOC_ROLE))
-            it.setText(1, "기록됨 (" + "·".join(vs) + ")" if vs else "기록 필요")
-            it.setForeground(1, QColor(theme.TEXT_SUB if vs else theme.WARN))
+            it.setText(2, "기록됨 (" + "·".join(vs) + ")" if vs else "기록 필요")
+            it.setForeground(2, QColor(theme.TEXT_SUB if vs else theme.WARN))
         self.doc_tree.blockSignals(False)
 
     def _save_doc_choice(self) -> None:
@@ -520,7 +574,29 @@ class AutoFetchPage(BasePage):
 
     # ================= 기간·저장 위치 =================
     def period(self) -> catalog.Period:
+        """'기간 한꺼번에' 줄의 기간."""
         return catalog.Period(self.year_spin.value(), self.month_spin.value(), self.vat_combo.currentText())
+
+    def doc_period(self, d: catalog.Doc) -> catalog.Period:
+        """그 서류 옆에서 고른 기간 (기간 없는 서류는 한꺼번에 줄의 기간)."""
+        w = self.pickers.get(d.key)
+        return w.period() if w is not None else self.period()
+
+    def apply_period_to_checked(self) -> None:
+        per = self.period()
+        for d in self.checked_docs():
+            w = self.pickers.get(d.key)
+            if w is not None:
+                w.set_period(per)
+
+    def _on_doc_item_changed(self, it: QTreeWidgetItem, col: int) -> None:
+        if col != 0:
+            return
+        key = it.data(0, DOC_ROLE)
+        w = self.pickers.get(key) if key else None
+        if w is not None:
+            w.setEnabled(it.checkState(0) == Qt.CheckState.Checked)
+        self._save_doc_choice()
 
     def root_folder(self) -> Path:
         return Path(self.root_edit.text())
@@ -578,11 +654,11 @@ class AutoFetchPage(BasePage):
     # ---------------- 실행 ----------------
     def build_jobs(self) -> tuple[list[Job], list[tuple[str, str]]]:
         """체크한 서류 × 거래처 → 작업 목록, (기록이 없어 못 하는 거래처, 서류) 목록."""
-        per = self.period()
         jobs: list[Job] = []
         missing: list[tuple[str, str]] = []
         n = 0
         for d in self.checked_docs():
+            per = self.doc_period(d)
             for c in self.checked_clients():
                 steps = self.store.for_client(d.key, c.client_type)
                 if not steps:
@@ -688,11 +764,11 @@ class AutoFetchPage(BasePage):
         variant = recipes.variant_for(c.client_type) if self.store.get(doc.key) else "공통"
         self.rec_variant.setCurrentIndex(recipes.VARIANTS.index(variant))
         self.recording = {"doc": doc, "client": c}
-        vals = recipes.job_values(self._client_values(c, True), self.period())
+        vals = recipes.job_values(self._client_values(c, True), self.doc_period(doc))
         self._engine().record_start(catalog.site_url(doc.site), vals, doc.period)
         self.rec_lb.setText(
             f"<b>기록 중: {doc.label}</b> · 거래처 <b>{c.name}</b>"
-            + (f" · 기간 {self.period().label(doc.period)}" if doc.period != "none" else "")
+            + (f" · 기간 {self.doc_period(doc).label(doc.period)}" if doc.period != "none" else "")
             + "<br>로그인은 기록 전에 끝내 주세요 (로그인 과정은 기록하지 않습니다). 열린 브라우저 창에서 평소처럼 메뉴를 눌러 발급까지 진행하세요. 증명서·신고서 화면이 뜨면 "
               "[지금 화면 PDF로 저장]을 누르고(사이트의 내려받기 단추를 눌러도 저장 단계가 됩니다), 끝나면 [기록 저장].")
         self.steps_list.clear()

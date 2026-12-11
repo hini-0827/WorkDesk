@@ -1265,13 +1265,29 @@ class UiSmokeTest(unittest.TestCase):
         af_it = next(i for i in af_items if i.data(0, Qt.ItemDataRole.UserRole) == "ht_bizreg")
         af_it.setCheckState(0, Qt.CheckState.Checked)
         self.assertEqual([d.key for d in af.checked_docs()], ["ht_bizreg"])
-        self.assertIn("기록 필요", af_it.text(1))
+        self.assertIn("기록 필요", af_it.text(2))
         self.assertEqual(af.build_jobs(), ([], [(db.get_client(af_cid).name, "사업자등록증명")]))
         af.store.put("ht_bizreg", [{"do": "goto", "url": "https://hometax.go.kr"},
                                    {"do": "fill", "sel": "#b", "value": "{사업자번호}"}, {"do": "save_pdf"}])
         self.assertEqual(af.store.path.parent, _P(db.path).parent)    # 데이터 파일과 같은 폴더
         af.refresh_docs()
-        self.assertIn("기록됨", af_it.text(1))
+        self.assertIn("기록됨", af_it.text(2))
+        # 서류마다 기간: 체크한 서류 옆에서 고르고, 한꺼번에 맞추기
+        vat_it = next(i for i in af_items if i.data(0, Qt.ItemDataRole.UserRole) == "ht_ret_vat")
+        vat_w = af.pickers["ht_ret_vat"]
+        self.assertIs(af.doc_tree.itemWidget(vat_it, 1), vat_w)
+        self.assertNotIn("ht_bizreg", af.pickers)                    # 기간 없는 서류는 칸 없음
+        self.assertFalse(vat_w.isEnabled())                          # 체크 안 한 서류는 흐리게
+        vat_it.setCheckState(0, Qt.CheckState.Checked)
+        self.assertTrue(vat_w.isEnabled())
+        vat_w.year.setValue(2024)
+        vat_w.term.setCurrentText("2기 확정")
+        self.assertEqual(af.doc_period(_cat.get("ht_ret_vat")).label("vat"), "2024_2기확정")
+        af.year_spin.setValue(2026)
+        af.vat_combo.setCurrentText("1기 예정")
+        af.apply_period_to_checked()
+        self.assertEqual(af.doc_period(_cat.get("ht_ret_vat")).label("vat"), "2026_1기예정")
+        vat_it.setCheckState(0, Qt.CheckState.Unchecked)
         af_jobs, af_missing = af.build_jobs()
         self.assertEqual((len(af_jobs), af_missing), (1, []))
         self.assertEqual(af_jobs[0].values["사업자번호"], db.get_client(af_cid).biz_no)

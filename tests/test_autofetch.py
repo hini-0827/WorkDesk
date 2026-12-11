@@ -113,6 +113,14 @@ class RecipeTest(unittest.TestCase):
         t = recipes.templatize(steps, vals, "year")
         self.assertEqual([s["value"] for s in t], ["{사업자번호1}", "{사업자번호2}", "{사업자번호3}", "{법인앞}", "45", "메모"])
         self.assertEqual(recipes.fixed_inputs(t), ["45", "메모"])
+        # 사이에 누르기가 끼거나, 같은 칸을 두 번 입력하거나, 공백이 붙어도
+        steps2 = [{"do": "click", "sel": "#b1", "text": ""}, {"do": "fill", "sel": "#b1", "value": "12"},
+                  {"do": "fill", "sel": "#b1", "value": "123 "}, {"do": "click", "sel": "#b2", "text": ""},
+                  {"do": "fill", "sel": "#b2", "value": "45"}, {"do": "press", "sel": "#b2", "key": "Tab"},
+                  {"do": "fill", "sel": "#b3", "value": "67890"}, {"do": "fill", "sel": "#r", "value": "800101 1234567"}]
+        t2 = recipes.templatize(steps2, vals, "none")
+        self.assertEqual([s.get("value") for s in t2 if s["do"] == "fill"],
+                         ["12", "{사업자번호1}", "{사업자번호2}", "{사업자번호3}", "{주민번호}"])
         other = recipes.job_values(recipes.client_values("다라", "김", "2223344444"), catalog.Period(2025))
         self.assertEqual([recipes.resolve_step(s, other)["value"] for s in t[:3]], ["222", "33", "44444"])
 

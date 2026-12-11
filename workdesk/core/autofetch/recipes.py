@@ -32,6 +32,7 @@ CORP_TYPES = ("법인", "공익법인")
 
 CLIENT_VARS = ["사업자번호", "사업자번호-", "주민번호", "주민번호-", "주민앞", "주민뒤",
                "법인번호", "법인번호-", "법인앞", "법인뒤", "상호", "대표자", "거래처코드"]
+NUMERIC_VARS = {"사업자번호", "주민번호", "주민앞", "주민뒤", "법인번호", "법인앞", "법인뒤"}
 # 홈택스처럼 사업자번호를 3칸(3·2·5자리)에 나눠 넣는 화면용. 짧은 값이라 세 칸이 차례로 맞을 때만 변수로 바꾼다.
 BIZ_PARTS = ["사업자번호1", "사업자번호2", "사업자번호3"]
 # 기간 종류별로 기록할 때 {변수}로 바꿀 기간 값
@@ -146,22 +147,37 @@ def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "no
             val = s.get(field)
             if not isinstance(val, str) or not val:
                 continue
-            for name, real in pairs:
-                if val.strip() == real:
-                    s[field] = "{" + name + "}"
-                    if field == "text" and name in CLIENT_VARS and s.get("do") == "click":
-                        s["sel"] = ""
-                    break
+            numeric = bool(re.fullmatch(r"[\d\s\-]+", val))
+            # 똑같은 값을 먼저, 없으면 (공백·빼기표를 뺀) 숫자만 같은 번호
+            hit = next(((n, r) for n, r in pairs if val.strip() == r), None)
+            if hit is None and numeric:
+                hit = next(((n, r) for n, r in pairs if n in NUMERIC_VARS and _digits(val) == _digits(r)), None)
+            if hit:
+                name = hit[0]
+                s[field] = "{" + name + "}"
+                if field == "text" and name in CLIENT_VARS and s.get("do") == "click":
+                    s["sel"] = ""
         out.append(s)
-    # 사업자번호 3칸: 입력 단계 세 개가 차례로 앞3·가운데2·끝5자리이면
+    # 사업자번호 3칸: 앞3 → 가운데2 → 끝5자리를 차례로 입력한 단계 (사이에 다른 단계가 끼어 있어도,
+    # 같은 칸을 고쳐 입력했어도 됨)
     parts = [values.get(n, "") for n in BIZ_PARTS]
     if all(parts):
-        fills = [i for i, s in enumerate(out) if s.get("do") == "fill"]
-        for a, b, c in zip(fills, fills[1:], fills[2:]):
-            if [out[a].get("value"), out[b].get("value"), out[c].get("value")] == parts:
-                for i, n in zip((a, b, c), BIZ_PARTS):
-                    out[i]["value"] = "{" + n + "}"
+        fills = [i for i, s in enumerate(out) if s.get("do") == "fill" and "{" not in (s.get("value") or "")]
+        for k, a in enumerate(fills):
+            if _digits(out[a].get("value")) != parts[0]:
+                continue
+            ahead = fills[k + 1:k + 7]
+            b = next((x for x in ahead if _digits(out[x].get("value")) == parts[1]), None)
+            c = next((x for x in ahead if b is not None and x > b and _digits(out[x].get("value")) == parts[2]), None)
+            if b is None or c is None:
+                continue
+            for i, n in zip((a, b, c), BIZ_PARTS):
+                out[i]["value"] = "{" + n + "}"
     return clean_steps(out)
+
+
+def _digits(v) -> str:
+    return re.sub(r"\D", "", v or "")
 
 
 def fixed_inputs(steps: list[dict]) -> list[str]:
