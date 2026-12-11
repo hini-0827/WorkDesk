@@ -279,6 +279,9 @@ class AutoFetchPage(BasePage):
         self.rec_b = _btn("단계 기록", "edit")
         self.rec_b.setToolTip("고른 서류(목록에서 한 번 눌러 선택)를 고른 거래처 하나로 직접 발급하며 순서를 기록합니다.")
         self.rec_b.clicked.connect(self.start_record)
+        self.edit_rec_b = _btn("단계 편집", "edit")
+        self.edit_rec_b.setToolTip("고른 서류의 기록된 단계를 고칩니다 (순서 · 지우기 · 값 · 단계 넣기).")
+        self.edit_rec_b.clicked.connect(self.edit_record)
         self.del_rec_b = _btn("기록 삭제", "trash")
         self.del_rec_b.clicked.connect(self.delete_record)
         self.print_b = _btn("선택 파일 출력", "file")
@@ -290,6 +293,7 @@ class AutoFetchPage(BasePage):
         sep.setStyleSheet(f"color: {theme.BORDER};")
         bar.addWidget(sep)
         bar.addWidget(self.rec_b)
+        bar.addWidget(self.edit_rec_b)
         bar.addWidget(self.del_rec_b)
         bar.addStretch(1)
         self.summary_lb = label("", "count")
@@ -719,6 +723,34 @@ class AutoFetchPage(BasePage):
         self.recording["variant"] = recipes.VARIANTS[self.rec_variant.currentIndex()]
         self.engine.record_stop(keep)
 
+    def edit_record(self) -> None:
+        doc = self.current_doc()
+        if doc is None:
+            QMessageBox.information(self, "단계 편집", "서류 목록에서 서류를 한 번 눌러 선택해 주세요.")
+            return
+        self.store.load()
+        vs = self.store.variants(doc.key)
+        if not vs:
+            QMessageBox.information(self, "단계 편집", f"'{doc.label}'은(는) 기록된 단계가 없습니다. 먼저 [단계 기록]을 해 주세요.")
+            return
+        variant = vs[0]
+        if len(vs) > 1:
+            from PySide6.QtWidgets import QInputDialog
+            v, ok = QInputDialog.getItem(self, "단계 편집", "어느 단계를 고칠까요?", vs, 0, False)
+            if not ok:
+                return
+            variant = v
+        from .editor import StepEditor
+        ed = StepEditor(doc, variant, self.store.get(doc.key, variant) or [], self)
+        if ed.exec():
+            steps = ed.result_steps()
+            if not steps:
+                self.store.remove(doc.key, variant)
+            else:
+                self.store.put(doc.key, steps, variant)
+            self.refresh_docs()
+            self._log(f"'{doc.label}' 단계를 고쳤습니다 ({len(steps)}단계).")
+
     def delete_record(self) -> None:
         doc = self.current_doc()
         if doc is None:
@@ -776,7 +808,8 @@ class AutoFetchPage(BasePage):
                 fixed = recipes.fixed_inputs(d["steps"])
                 self._log(f"'{rec['doc'].label}' 단계를 저장했습니다 ({len(d['steps'])}단계). "
                           "이제 거래처를 체크하고 [시작]하면 반복합니다.")
-                msg = ("거래처마다 자동으로 바꿔 넣는 값:\n  " + (", ".join(used) if used else "없음"))
+                msg = ("고칠 곳이 있으면 [단계 편집]에서 순서 · 값을 바꾸거나 지울 수 있습니다.\n\n"
+                       "거래처마다 자동으로 바꿔 넣는 값:\n  " + (", ".join(used) if used else "없음"))
                 if fixed:
                     msg += ("\n\n모든 거래처에 똑같이 들어가는 값:\n  " + ", ".join(fixed[:12])
                             + "\n\n이 중에 거래처마다 달라야 하는 값(번호·이름 등)이 있으면, 거래처에 등록된 값과 "
@@ -922,5 +955,6 @@ class AutoFetchPage(BasePage):
         self.stop_b.setEnabled(self.busy)
         self.rec_b.setEnabled(not self.busy and not rec)
         self.del_rec_b.setEnabled(not self.busy and not rec)
+        self.edit_rec_b.setEnabled(not self.busy and not rec)
         self.open_b.setEnabled(not self.busy)
         self.open_b.setText("브라우저 다시 열기" if self.browser_open else "브라우저 열기·로그인")

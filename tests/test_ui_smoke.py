@@ -1305,6 +1305,29 @@ class UiSmokeTest(unittest.TestCase):
         af._on_event("state", {"browser": True, "busy": False, "recording": False})
         self.assertEqual(af.open_b.text(), "브라우저 다시 열기")
         self.assertTrue(af.start_b.isEnabled())
+        # 단계 편집: 값 고치기 · 순서 · 지우기 · 단계 넣기 · 변수 넣기 · 파일 받기 체크
+        from workdesk.ui.autofetch.editor import StepEditor, C_VALUE, C_DL
+        ed = StepEditor(_cat.get("ht_bizreg"), "공통", af.store.get("ht_bizreg"), af)
+        self.assertEqual(ed.table.rowCount(), 3)
+        ed.table.setCurrentCell(1, C_VALUE)
+        ed.table.item(1, C_VALUE).setText("{주민번호}")
+        self.assertEqual(ed.steps[1]["value"], "{주민번호}")
+        ed.var_box.setCurrentText("{사업자번호-}")
+        ed.put_var()
+        self.assertEqual(ed.steps[1]["value"], "{사업자번호-}")
+        ed.add_step({"do": "click", "sel": "#x", "text": "받기"})          # 1번 다음에
+        self.assertEqual([s["do"] for s in ed.steps], ["goto", "fill", "click", "save_pdf"])
+        ed.table.item(2, C_DL).setCheckState(Qt.CheckState.Checked)
+        self.assertTrue(ed.steps[2]["download"])
+        ed.table.setCurrentCell(3, 0)
+        ed.move(-1)
+        self.assertEqual([s["do"] for s in ed.steps], ["goto", "fill", "save_pdf", "click"])
+        ed.table.setCurrentCell(3, 0)
+        ed.delete()
+        self.assertEqual(len(ed.result_steps()), 3)
+        ed.table.item(0, C_DL).setCheckState(Qt.CheckState.Checked)     # 누르기가 아니면 무시
+        self.assertNotIn("download", ed.steps[0])
+        ed.reject()
         af.apply_fonts()                                               # 화면 설정 글꼴을 따름
         self.assertEqual(af.client_table.font().family(), self.app.font().family())
         self.assertEqual(self.app.font("QAbstractItemView").family(), self.app.font().family())  # 표·목록도 같은 글꼴
