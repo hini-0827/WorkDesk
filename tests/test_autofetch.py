@@ -319,6 +319,38 @@ class EngineBrowserTest(unittest.TestCase):
                 self.assertIn("증명서본문", text)
                 self.assertNotIn("도구모음", text)
 
+            # 증명서 보기 화면(도구모음 + 작은 스크롤 틀 안의 A4 서류): 도구모음 없이, 잘리지 않게 서류 쪽만
+            (site / "clip.html").write_text(
+                "<html><body style='margin:0'><div id='tb' style='height:60px'>도구모음 1/1 100%</div>"
+                "<div style='width:500px;height:400px;overflow:auto;border:1px solid #999'>"
+                "<div class='pg' style='width:794px;height:1123px;position:relative;background:#fff'>"
+                "<h1>사업자등록증명</h1><span style='position:absolute;right:0;bottom:0'>아래끝</span></div>"
+                "</div></body></html>", encoding="utf-8")
+            csteps = [{"do": "goto", "url": (site / "clip.html").as_uri()}, {"do": "save_pdf"}]
+            eng.run([Job(6, "뷰", "증명", csteps, other, folder=str(out / "c"), save_date="d")], out)
+            cfile = None
+            while True:
+                k, d = events.get(timeout=60)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    cfile = d["files"][0]
+                if k == "done":
+                    break
+            if PdfReader is not None:
+                rd = PdfReader(cfile)
+                self.assertEqual(len(rd.pages), 1)
+                imgs = list(rd.pages[0].images)
+                self.assertEqual(len(imgs), 1)                          # 서류 쪽 그림 하나 (화면 전체가 아님)
+                from io import BytesIO
+                try:
+                    from PIL import Image
+                    w, h = Image.open(BytesIO(imgs[0].data)).size
+                    self.assertGreaterEqual(w, 794 * 2 - 4)              # 잘리지 않고, 2배로 선명하게
+                    self.assertGreaterEqual(h, 1123 * 2 - 4)
+                except ImportError:
+                    pass
+
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]
             eng.run([Job(3, "가", "서류", bad, other)], out)

@@ -102,6 +102,54 @@ RECORDER_JS = r"""
 
 # Edge/Chrome이 '지원되지 않는 명령 줄 플래그' 안내를 띄우지 않는 것만 쓴다
 # (--no-sandbox 는 chromium_sandbox=True 로 빼고, AutomationControlled 같은 실험용 플래그는 쓰지 않음)
+# 보고서 보기 화면에서 A4 모양(세로 1.41:1 또는 가로)의 큰 서류 쪽을 찾아 번호를 붙인다 (가장 바깥 것만).
+FIND_PAGES_JS = r"""
+() => {
+  document.querySelectorAll('[data-wd-page]').forEach(e => e.removeAttribute('data-wd-page'));
+  const cand = [];
+  for (const e of document.querySelectorAll('div,section,article,canvas,img,svg,table')) {
+    const w = e.offsetWidth || e.getBoundingClientRect().width, h = e.offsetHeight || e.getBoundingClientRect().height;
+    if (w < 450 || h < 450) continue;
+    const q = h / w;
+    if ((q > 1.33 && q < 1.5) || (q > 0.66 && q < 0.75)) cand.push(e);
+  }
+  const pages = cand.filter(e => !cand.some(o => o !== e && o.contains(e)));
+  // 화면 전체(body 바로 아래 큰 틀)만 하나 걸리면 서류 쪽이 아님
+  if (pages.length === 1 && (pages[0] === document.body || pages[0].parentElement === document.documentElement)) return 0;
+  pages.forEach((e, i) => e.setAttribute('data-wd-page', String(i)));
+  return pages.length;
+}
+"""
+# 서류 쪽을 감싼 틀들의 스크롤 · 잘림을 잠시 풀기 (RESTORE_JS 로 되돌림)
+UNCLIP_JS = r"""
+(i) => {
+  const el = document.querySelector('[data-wd-page="' + i + '"]');
+  window.__wdSaved = [];
+  for (let e = el.parentElement; e && e !== document.documentElement; e = e.parentElement) {
+    window.__wdSaved.push([e, e.getAttribute('style')]);
+    e.style.setProperty('overflow', 'visible', 'important');
+    e.style.setProperty('max-height', 'none', 'important');
+    e.style.setProperty('max-width', 'none', 'important');
+    const cs = getComputedStyle(e);
+    if (e.scrollHeight > e.clientHeight + 2) e.style.setProperty('height', 'auto', 'important');
+    if (e.scrollWidth > e.clientWidth + 2) e.style.setProperty('width', 'auto', 'important');
+    if (cs.transform && cs.transform !== 'none' && e !== el) e.style.setProperty('transform', 'none', 'important');
+  }
+  window.__wdSaved.push([el, el.getAttribute('style')]);
+  const t = getComputedStyle(el).transform;
+  if (t && t !== 'none') el.style.setProperty('transform', 'none', 'important');   // 확대 · 축소 풀기
+  el.scrollIntoView();
+}
+"""
+RESTORE_JS = r"""
+() => {
+  for (const [e, s] of (window.__wdSaved || [])) {
+    if (s === null) e.removeAttribute('style'); else e.setAttribute('style', s);
+  }
+  window.__wdSaved = [];
+}
+"""
+
 LAUNCH_ARGS = ["--no-first-run", "--no-default-browser-check"]
 
 
@@ -774,6 +822,13 @@ class Engine:
             page.wait_for_load_state("load", timeout=20000)
         except Exception:  # noqa: BLE001
             pass
+        data = self._report_pages_pdf(page)          # 보고서 보기 화면이면 서류 쪽만
+        if data is not None:
+            target = files.unique_path(folder, stem, ".pdf")
+            target.write_bytes(data)
+            job.files.append(str(target))
+            self._log(f"저장: {target.name}")
+            return
         try:
             cdp = page.context.new_cdp_session(page)
             res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
@@ -790,6 +845,84 @@ class Engine:
             page.screenshot(path=str(target), full_page=True)
         job.files.append(str(target))
         self._log(f"저장: {target.name}")
+
+    def _report_pages_pdf(self, page) -> Optional[bytes]:
+        """홈택스 증명서 보기 화면처럼 도구모음 + 스크롤 틀 안에 A4 서류 쪽이 들어 있는 화면이면,
+        도구모음 없이 서류 쪽만(잘리지 않게 틀을 잠시 풀고) 선명하게 찍어 A4 PDF로 만든다."""
+        found = None
+        for frame in _frames(page):
+            try:
+                n = frame.evaluate(FIND_PAGES_JS)
+            except Exception:  # noqa: BLE001
+                continue
+            if n:
+                found = (frame, n)
+                break
+        if found is None:
+            return None
+        frame, n = found
+        shots: list[tuple[bytes, bool]] = []
+        cdp = None
+        try:
+            cdp = page.context.new_cdp_session(page)
+            for i in range(min(n, 50)):
+                el = frame.locator(f'[data-wd-page="{i}"]')
+                try:
+                    frame.evaluate(UNCLIP_JS, i)
+                    self._pump(200)
+                    box = el.bounding_box()
+                    if not box:
+                        continue
+                    sx, sy = page.evaluate("() => [window.scrollX, window.scrollY]")
+                    # 2배로 선명하게, 화면 밖까지 (틀을 풀었으므로 잘리지 않음)
+                    res = cdp.send("Page.captureScreenshot", {
+                        "format": "png", "captureBeyondViewport": True, "fromSurface": True,
+                        "clip": {"x": box["x"] + sx, "y": box["y"] + sy, "width": box["width"],
+                                 "height": box["height"], "scale": 2}})
+                    shots.append((base64.b64decode(res["data"]), box["width"] > box["height"]))
+                finally:
+                    try:
+                        frame.evaluate(RESTORE_JS)
+                    except Exception:  # noqa: BLE001
+                        pass
+        except Exception as e:  # noqa: BLE001
+            self._log(f"서류 쪽만 저장하지 못했습니다 ({_friendly(e)})")
+            shots = []
+        finally:
+            if cdp is not None:
+                try:
+                    cdp.detach()
+                except Exception:  # noqa: BLE001
+                    pass
+        if not shots:
+            return None
+        return self._images_to_pdf(shots)
+
+    def _images_to_pdf(self, shots: list[tuple[bytes, bool]]) -> Optional[bytes]:
+        landscape = any(land for _p, land in shots)
+        w, h = ("297mm", "210mm") if landscape else ("210mm", "297mm")
+        imgs = "".join(f'<div class="pg"><img src="data:image/png;base64,{base64.b64encode(p).decode()}"></div>'
+                       for p, _l in shots)
+        html = (f"<html><head><style>@page {{ size: {w} {h}; margin: 0; }} html, body {{ margin: 0; }}"
+                f".pg {{ width: {w}; height: {h}; display: flex; align-items: center; justify-content: center;"
+                f" page-break-after: always; overflow: hidden; }} .pg:last-child {{ page-break-after: auto; }}"
+                f"img {{ max-width: 100%; max-height: 100%; }}</style></head><body>{imgs}</body></html>")
+        tmp = None
+        try:
+            tmp = self._ctx.new_page()
+            tmp.set_content(html, wait_until="load", timeout=30000)
+            cdp = tmp.context.new_cdp_session(tmp)
+            res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+            return base64.b64decode(res["data"])
+        except Exception as e:  # noqa: BLE001
+            self._log(f"서류 쪽을 PDF로 만들지 못했습니다 ({_friendly(e)})")
+            return None
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _take_site_pdf(self) -> Optional[bytes]:
         cands = [r for r in reversed(self._pdf_responses) if str(getattr(r, "url", "")).startswith("http")]
