@@ -8,9 +8,15 @@
 from __future__ import annotations
 
 import base64
-from datetime import date
+import os
 import queue
+import shutil
+import socket
+import subprocess
+import sys
 import threading
+import urllib.request
+from datetime import date
 import time
 import traceback
 from dataclasses import dataclass, field
@@ -153,6 +159,9 @@ class Engine:
         self._thread: Optional[threading.Thread] = None
         self._pw = None
         self._ctx = None
+        self._browser = None          # 평범하게 띄운 브라우저에 연결한 경우
+        self._proc: Optional[subprocess.Popen] = None
+        self._browser_name = ""
         self._downloads: list = []
         self._recording = False
         self._rec: list[dict] = []
@@ -266,11 +275,7 @@ class Engine:
                     self._ctx.new_page()
                 return
             except Exception:  # noqa: BLE001 - 사용자가 창을 모두 닫아 브라우저가 끝남 → 새로 띄움
-                try:
-                    self._ctx.close()
-                except Exception:  # noqa: BLE001
-                    pass
-                self._ctx = None
+                self._drop_browser()
         if self._pw is None:
             try:
                 from playwright.sync_api import sync_playwright
@@ -278,28 +283,10 @@ class Engine:
                 raise RuntimeError("브라우저 자동화 구성요소(playwright)가 없습니다. 새 버전으로 업데이트해 주세요.") from e
             self._pw = sync_playwright().start()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
-        last: Optional[Exception] = None
-        # 보안 격리(sandbox)를 켠 채로 먼저 띄운다: 끄면 Edge가 '지원되지 않는 명령 줄 플래그' 안내를 띄운다.
-        # (격리를 쓸 수 없는 환경에서만 끄고 다시 시도)
-        for ch in self.channels:
-            for sandbox in (True, False):
-                try:
-                    kw = dict(channel=ch, headless=self.headless, accept_downloads=True, args=list(LAUNCH_ARGS),
-                              chromium_sandbox=sandbox,
-                              ignore_default_args=["--enable-automation"] + (["--no-sandbox"] if sandbox else []))
-                    if not self.headless:
-                        kw["no_viewport"] = True
-                        kw["args"] = LAUNCH_ARGS + ["--start-maximized"]
-                    self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
-                    self._closed_noted = False
-                    break
-                except Exception as e:  # noqa: BLE001
-                    last = e
-            if self._ctx is not None:
-                break
-        if self._ctx is None:
-            raise RuntimeError("Microsoft Edge 또는 Chrome을 실행하지 못했습니다. 이미 열려 있는 '자동 발급' 창이 있으면 "
-                               f"닫고 다시 시도해 주세요.\n({last})")
+        if self.headless:
+            self._launch_playwright()              # 점검(테스트)용
+        else:
+            self._launch_plain()
         ctx = self._ctx
         ctx.expose_binding("__wdRecord", self._on_record)
         ctx.add_init_script(RECORDER_JS)
@@ -312,8 +299,82 @@ class Engine:
                     f.evaluate(RECORDER_JS)
                 except Exception:  # noqa: BLE001
                     pass
-        self._log(f"브라우저를 열었습니다 ({'Edge' if self._ctx and ch == 'msedge' else 'Chrome'}).")
+        self._log(f"브라우저를 열었습니다 ({self._browser_name}).")
         self._state()
+
+    def _launch_plain(self) -> None:
+        """평소와 같은 Edge(없으면 Chrome)를 자동 발급 전용 프로필로 띄우고, 원격 조정 주소로만 연결한다.
+
+        Playwright가 직접 띄우면 '자동화 모드'(확장 프로그램 끄기·자동화 표시 등)로 열려, 홈택스 로그인에 필요한
+        보안 프로그램·확장이 동작하지 않아 로그인이 안 되는 경우가 있다. 그래서 브라우저는 평범하게 띄운다.
+        """
+        exe, name = find_browser(self.channels)
+        if not exe:
+            raise RuntimeError("이 컴퓨터에서 Microsoft Edge 또는 Chrome을 찾지 못했습니다.")
+        port = _free_port()
+        args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={self.profile_dir}",
+                "--no-first-run", "--no-default-browser-check", "--start-maximized"]
+        if not sys.platform.startswith("win") and hasattr(os, "geteuid") and os.geteuid() == 0:
+            args.append("--no-sandbox")            # 리눅스 관리자 계정 점검용 (Windows에서는 쓰지 않음)
+        args.append("about:blank")
+        flags = 0x08000000 if sys.platform.startswith("win") else 0     # CREATE_NO_WINDOW (검은 창 안 뜨게)
+        self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                      creationflags=flags)
+        url = f"http://127.0.0.1:{port}"
+        deadline = time.monotonic() + 30
+        last: Optional[Exception] = None
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                raise RuntimeError(f"{name}이(가) 바로 닫혔습니다. 이미 열려 있는 '자동 발급' 창이 있으면 닫고 다시 시도해 "
+                                   "주세요.")
+            try:
+                with urllib.request.urlopen(url + "/json/version", timeout=1) as r:
+                    r.read()
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+                time.sleep(0.3)
+        else:
+            raise RuntimeError(f"{name}에 연결하지 못했습니다. ({last})")
+        self._browser = self._pw.chromium.connect_over_cdp(url)
+        self._browser.on("disconnected", lambda *_: self._on_ctx_closed())
+        self._ctx = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
+        self._closed_noted = False
+        self._browser_name = name
+
+    def _launch_playwright(self) -> None:
+        last: Optional[Exception] = None
+        for ch in self.channels:
+            for sandbox in (True, False):
+                try:
+                    kw = dict(channel=ch, headless=self.headless, accept_downloads=True, args=list(LAUNCH_ARGS),
+                              chromium_sandbox=sandbox,
+                              ignore_default_args=["--enable-automation"] + (["--no-sandbox"] if sandbox else []))
+                    self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
+                    self._closed_noted = False
+                    self._browser_name = "Edge" if ch == "msedge" else "Chrome"
+                    return
+                except Exception as e:  # noqa: BLE001
+                    last = e
+        raise RuntimeError("Microsoft Edge 또는 Chrome을 실행하지 못했습니다. 이미 열려 있는 '자동 발급' 창이 있으면 "
+                           f"닫고 다시 시도해 주세요.\n({last})")
+
+    def _drop_browser(self) -> None:
+        """연결이 끊긴 브라우저 정리 (Playwright 자체는 유지)."""
+        for obj in (self._browser, self._ctx):
+            try:
+                if obj is not None:
+                    obj.close()
+            except Exception:  # noqa: BLE001
+                pass
+        self._ctx = None
+        self._browser = None
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+            except Exception:  # noqa: BLE001
+                pass
+        self._proc = None
 
     def _watch_page(self, page) -> None:
         page.on("dialog", _accept_dialog)
@@ -363,11 +424,24 @@ class Engine:
 
     def _close_all(self) -> None:
         try:
-            if self._ctx is not None:
+            if self._browser is not None:
+                self._browser.close()
+            elif self._ctx is not None:
                 self._ctx.close()
         except Exception:  # noqa: BLE001
             pass
         self._ctx = None
+        self._browser = None
+        if self._proc is not None and self._proc.poll() is None:
+            try:
+                self._proc.terminate()
+                self._proc.wait(5)
+            except Exception:  # noqa: BLE001
+                try:
+                    self._proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+        self._proc = None
         try:
             if self._pw is not None:
                 self._pw.stop()
@@ -778,6 +852,46 @@ def add_recorded(steps: list[dict], p: dict) -> None:
 
 
 # ---------------- 도우미 ----------------
+def _free_port() -> int:
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def _registry_app_path(exe: str) -> Optional[str]:
+    try:
+        import winreg
+    except ImportError:
+        return None
+    key_path = rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        try:
+            with winreg.OpenKey(root, key_path) as k:
+                val, _ = winreg.QueryValueEx(k, "")
+                if val and os.path.isfile(val):
+                    return val
+        except OSError:
+            continue
+    return None
+
+
+def find_browser(channels=("msedge", "chrome")) -> tuple[str, str]:
+    """(실행 파일 경로, 이름). 못 찾으면 ("", "")."""
+    for ch in channels:
+        name = "Edge" if ch == "msedge" else "Chrome"
+        if sys.platform.startswith("win"):
+            exe = "msedge.exe" if ch == "msedge" else "chrome.exe"
+            sub = r"Microsoft\Edge\Application" if ch == "msedge" else r"Google\Chrome\Application"
+            cands = [_registry_app_path(exe)]
+            cands += [os.path.join(os.environ.get(k, ""), sub, exe)
+                      for k in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA") if os.environ.get(k)]
+        else:
+            names = ["microsoft-edge", "microsoft-edge-stable"] if ch == "msedge" else ["google-chrome", "chromium"]
+            cands = [shutil.which(n) for n in names]
+        for c in cands:
+            if c and os.path.isfile(c):
+                return c, name
+    return "", ""
 def _frames(page) -> list:
     try:
         return list(page.frames)
