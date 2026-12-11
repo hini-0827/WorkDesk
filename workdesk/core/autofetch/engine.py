@@ -1103,6 +1103,12 @@ class Engine:
 
     def _cmd_rec_add(self, step: dict) -> None:
         if self._recording:
+            if step.get("do") == "save_pdf" and self._rec and self._rec[-1].get("do") == "save_pdf":
+                # 사이트 [인쇄]로 이미 'PDF 저장'이 들어간 바로 뒤에 [지금 화면 PDF로 저장]을 또 누른 경우: 한 번만
+                if step.get("name") and not self._rec[-1].get("name"):
+                    self._rec[-1]["name"] = step["name"]
+                self._emit("rec_step", steps=list(self._rec))
+                return
             self._rec.append(step)
             if step.get("do") == "close_popups":
                 self._close_popups()
