@@ -171,6 +171,7 @@ function pick(el){ el.style.background='pink'; window._picked = el.textContent; 
 function issue(){ const w = window.open('report.html?y='+window._y+'&n='+encodeURIComponent(window._picked||''), '_blank'); }
 </script></body></html>""",
     "report.html": """<html><body><h2>증명서</h2><p id="who"></p>
+<div class="tools"><span><button onclick="window.print()">인쇄</button></span></div>
 <script>document.getElementById('who').textContent = location.search;</script></body></html>""",
 }
 
@@ -218,8 +219,9 @@ class EngineBrowserTest(unittest.TestCase):
                                 "document.querySelector('.row').click();"
                                 "document.getElementById('issue').click();")
             time.sleep(1.0)
-            eng.record_add({"do": "save_pdf", "name": "증명서"})
-            eng._send("script", "1")       # 새 창에서 실행(아무것도 안 함)
+            # 새 창의 [인쇄] 단추(id 없음) → 누르기 + PDF 저장으로 기록 (인쇄 창은 뜨지 않음)
+            eng._send("script", "document.querySelector('.tools button').click()")
+            time.sleep(0.8)
             eng.record_add({"do": "close_popups"})
             eng._send("script", "document.getElementById('dl').click()")
             time.sleep(1.0)
@@ -227,12 +229,14 @@ class EngineBrowserTest(unittest.TestCase):
             done = wait_for("rec_done")
             steps = done["steps"]
             kinds = [s["do"] for s in steps]
-            self.assertEqual(kinds, ["goto", "click", "fill", "select", "click", "click", "click", "save_pdf",
-                                     "close_popups", "click"], steps)
+            self.assertEqual(kinds, ["goto", "click", "fill", "select", "click", "click", "click", "click",
+                                     "save_pdf", "close_popups", "click"], steps)
+            self.assertEqual((steps[7]["sel"], steps[7]["text"]),
+                             ("body > div:nth-of-type(1) > span:nth-of-type(1) > button:nth-of-type(1)", "인쇄"))
             self.assertEqual(steps[2]["value"], "{사업자번호}")
             self.assertEqual(steps[3]["value"], "{연도}")
             self.assertEqual(steps[5]["text"], "{상호}")
-            self.assertTrue(steps[9].get("download"))
+            self.assertTrue(steps[10].get("download"))
 
             # 다른 거래처·연도로 반복
             other = recipes.job_values(recipes.client_values("다라상회", "김", "2222222222"), catalog.Period(2024))
@@ -252,9 +256,9 @@ class EngineBrowserTest(unittest.TestCase):
                     break
             self.assertEqual(items[1]["status"], "완료", items[1])
             names = sorted(Path(f).name for f in items[1]["files"])
-            self.assertEqual(names, ["다라상회_2024_사업자등록증명 증명서_2026-12-11.pdf",
+            self.assertEqual(names, ["다라상회_2024_사업자등록증명_2026-12-11 (2).pdf",
                                      "다라상회_2024_사업자등록증명_2026-12-11.pdf"])
-            pdf = (out / "민원증명" / "2026-12-11" / "다라상회_2024_사업자등록증명 증명서_2026-12-11.pdf").read_bytes()
+            pdf = (out / "민원증명" / "2026-12-11" / "다라상회_2024_사업자등록증명_2026-12-11.pdf").read_bytes()
             self.assertTrue(pdf.startswith(b"%PDF"))
             self.assertEqual(items[2]["status"], "실패")
             self.assertIn("주민번호", items[2]["detail"])

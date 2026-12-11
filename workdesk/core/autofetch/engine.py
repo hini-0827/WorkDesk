@@ -24,23 +24,46 @@ RECORDER_JS = r"""
   if (window.__wdRecInstalled) return;
   window.__wdRecInstalled = true;
   const post = (o) => { try { if (window.__wdRecord) window.__wdRecord(o); } catch (e) {} };
-  const css = (el) => {
-    if (el.id) return '#' + CSS.escape(el.id);
-    const n = el.getAttribute && el.getAttribute('name');
-    if (n) return el.tagName.toLowerCase() + '[name="' + n.replace(/"/g, '\\"') + '"]';
+  // 사이트의 [인쇄] 단추: 인쇄 창 대신 'PDF 저장' 단계로 (인쇄 창이 뜨면 자동 진행이 멈춤)
+  try { window.print = function () { post({type: 'print'}); }; } catch (e) {}
+  // 자동으로 만들어지는 번호 id(wq_uuid_123 등)는 다음에 열 때 바뀌므로 쓰지 않는다
+  const stableId = (id) => !!id && !/uuid|^\d|\d{5,}|^_|^ext-|^gen/i.test(id);
+  const esc = (s) => (window.CSS && CSS.escape) ? CSS.escape(s) : s.replace(/([^\w-])/g, '\\$1');
+  const path = (el) => {
+    const parts = [];
+    let e = el;
+    for (let depth = 0; e && e.nodeType === 1 && depth < 14; depth++) {
+      if (stableId(e.id)) { parts.unshift('#' + esc(e.id)); return parts.join(' > '); }
+      const n = e.getAttribute('name');
+      if (n && depth === 0 && /^(INPUT|SELECT|TEXTAREA|BUTTON)$/.test(e.tagName)) {
+        parts.unshift(e.tagName.toLowerCase() + '[name="' + n.replace(/"/g, '\\"') + '"]');
+        return parts.join(' > ');
+      }
+      if (e === document.body) { parts.unshift('body'); return parts.join(' > '); }
+      const tag = e.tagName.toLowerCase();
+      let k = 1, sib = e;
+      while ((sib = sib.previousElementSibling)) if (sib.tagName === e.tagName) k++;
+      parts.unshift(tag + ':nth-of-type(' + k + ')');
+      e = e.parentElement;
+    }
     return '';
   };
-  const CLICKABLE = /^(A|BUTTON|INPUT|SELECT|LABEL|LI|TD|IMG)$/;
+  const CLICKABLE = /^(A|BUTTON|INPUT|SELECT|LABEL|IMG)$/;
+  // 누른 곳에서 가장 가까운 '누를 수 있는 것' (최대 3단계 위까지). 큰 틀(표·메뉴 전체)로 올라가지 않는다.
   const pick = (el) => {
     let e = el;
     for (let i = 0; i < 4 && e && e !== document.body; i++) {
-      if (e.id || CLICKABLE.test(e.tagName) || e.getAttribute('role') === 'button' || e.onclick) return e;
+      if (CLICKABLE.test(e.tagName) || e.getAttribute('role') === 'button' || e.onclick
+          || e.getAttribute('onclick')) return e;
       e = e.parentElement;
     }
     return el;
   };
-  const txt = (el) => (((el.innerText || '') + '').trim() || el.value || el.getAttribute('title')
-                       || el.getAttribute('alt') || '').toString().trim().replace(/\s+/g, ' ').slice(0, 60);
+  const txt = (el) => {
+    const t = ((el.innerText || '') + '').trim().replace(/\s+/g, ' ');
+    const v = t || el.value || el.getAttribute('title') || el.getAttribute('alt') || '';
+    return v.length > 40 ? '' : v;          // 긴 글자(여러 항목이 묶인 틀)는 찾는 데 쓰지 않음
+  };
   const TEXTLIKE = /^(text|password|search|tel|number|email|date)$/i;
   document.addEventListener('click', (ev) => {
     const t = ev.target;
@@ -48,17 +71,17 @@ RECORDER_JS = r"""
     const el = pick(t);
     if ((el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')) || el.tagName === 'SELECT'
         || el.tagName === 'TEXTAREA') return;
-    post({type: 'click', sel: css(el), text: txt(el)});
+    post({type: 'click', sel: path(el), text: txt(el)});
   }, true);
   document.addEventListener('change', (ev) => {
     const el = ev.target;
     if (!(el instanceof Element)) return;
     if (el.tagName === 'SELECT') {
       const o = el.options[el.selectedIndex];
-      post({type: 'select', sel: css(el), value: el.value, text: o ? o.text.trim() : ''});
+      post({type: 'select', sel: path(el), value: el.value, text: o ? o.text.trim() : ''});
     } else if ((el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')) || el.tagName === 'TEXTAREA') {
-      if ((el.type || '').toLowerCase() === 'password') post({type: 'secret', sel: css(el)});
-      else post({type: 'fill', sel: css(el), value: el.value});
+      if ((el.type || '').toLowerCase() === 'password') post({type: 'secret', sel: path(el)});
+      else post({type: 'fill', sel: path(el), value: el.value});
     }
   }, true);
   document.addEventListener('keydown', (ev) => {
@@ -66,12 +89,14 @@ RECORDER_JS = r"""
     const el = ev.target;
     if (el instanceof Element && el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')
         && (el.type || '').toLowerCase() !== 'password')
-      post({type: 'press', sel: css(el), key: 'Enter', value: el.value});
+      post({type: 'press', sel: path(el), key: 'Enter', value: el.value});
   }, true);
 })();
 """
 
-LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check"]
+# Edge/Chrome이 '지원되지 않는 명령 줄 플래그' 안내를 띄우지 않는 것만 쓴다
+# (--no-sandbox 는 chromium_sandbox=True 로 빼고, AutomationControlled 같은 실험용 플래그는 쓰지 않음)
+LAUNCH_ARGS = ["--no-first-run", "--no-default-browser-check"]
 
 
 class StepError(Exception):
@@ -254,18 +279,24 @@ class Engine:
             self._pw = sync_playwright().start()
         self.profile_dir.mkdir(parents=True, exist_ok=True)
         last: Optional[Exception] = None
+        # 보안 격리(sandbox)를 켠 채로 먼저 띄운다: 끄면 Edge가 '지원되지 않는 명령 줄 플래그' 안내를 띄운다.
+        # (격리를 쓸 수 없는 환경에서만 끄고 다시 시도)
         for ch in self.channels:
-            try:
-                kw = dict(channel=ch, headless=self.headless, accept_downloads=True, args=LAUNCH_ARGS,
-                          ignore_default_args=["--enable-automation"])
-                if not self.headless:
-                    kw["no_viewport"] = True
-                    kw["args"] = LAUNCH_ARGS + ["--start-maximized"]
-                self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
-                self._closed_noted = False
+            for sandbox in (True, False):
+                try:
+                    kw = dict(channel=ch, headless=self.headless, accept_downloads=True, args=list(LAUNCH_ARGS),
+                              chromium_sandbox=sandbox,
+                              ignore_default_args=["--enable-automation"] + (["--no-sandbox"] if sandbox else []))
+                    if not self.headless:
+                        kw["no_viewport"] = True
+                        kw["args"] = LAUNCH_ARGS + ["--start-maximized"]
+                    self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
+                    self._closed_noted = False
+                    break
+                except Exception as e:  # noqa: BLE001
+                    last = e
+            if self._ctx is not None:
                 break
-            except Exception as e:  # noqa: BLE001
-                last = e
         if self._ctx is None:
             raise RuntimeError("Microsoft Edge 또는 Chrome을 실행하지 못했습니다. 이미 열려 있는 '자동 발급' 창이 있으면 "
                                f"닫고 다시 시도해 주세요.\n({last})")
@@ -565,13 +596,11 @@ class Engine:
         if not sel and not text:
             raise StepError("이 단계에는 찾을 대상(위치·글자)이 기록되지 않았습니다. 직접 처리해 주세요.")
         deadline = time.monotonic() + self.step_timeout_ms / 1000
-        half = time.monotonic() + self.step_timeout_ms / 2000
         hidden = None
         while True:
-            loose = time.monotonic() > half
             for page in self._pages_newest_first():
                 for frame in _frames(page):
-                    for loc in _candidates(frame, sel, text, loose):
+                    for loc in _candidates(frame, sel, text):
                         try:
                             n = loc.count()
                         except Exception:  # noqa: BLE001
@@ -741,6 +770,9 @@ def add_recorded(steps: list[dict], p: dict) -> None:
         if last.get("do") == "select" and last.get("sel") == sel:
             steps.pop()
         steps.append({"do": "select", "sel": sel, "value": p.get("value") or "", "text": p.get("text") or ""})
+    elif t == "print":                        # 사이트의 [인쇄] 단추 → 그 화면을 PDF로 저장
+        if not (steps and steps[-1].get("do") == "save_pdf"):
+            steps.append({"do": "save_pdf", "name": ""})
     elif t == "secret":
         steps.append({"do": "pause", "text": recipes.SECRET_TEXT})
 
@@ -753,15 +785,16 @@ def _frames(page) -> list:
         return []
 
 
-def _candidates(frame, sel: str, text: str, loose: bool) -> list:
+def _candidates(frame, sel: str, text: str) -> list:
+    """위치(sel)로 먼저, 없으면 글자가 똑같은 것만. (비슷한 글자로 엉뚱한 메뉴를 누르지 않게)"""
     out = []
     try:
         if sel:
-            out.append(frame.locator(sel))
+            loc = frame.locator(sel)
+            # 위치와 글자가 둘 다 기록됐으면 글자도 맞는 것만 (화면 구성이 바뀌어 다른 단추가 그 자리에 온 경우)
+            out.append(loc.filter(has_text=text) if text and not sel.startswith("#") else loc)
         if text:
             out.append(frame.get_by_text(text, exact=True))
-            if loose:
-                out.append(frame.get_by_text(text))
     except Exception:  # noqa: BLE001
         pass
     return out
