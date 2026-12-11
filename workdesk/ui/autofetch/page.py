@@ -12,8 +12,8 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QPushButton,
                                QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
@@ -100,6 +100,38 @@ class AutoFetchPage(BasePage):
         self.reload_clients()
         self.refresh_docs()
         self._sync_buttons()
+        self.apply_fonts()
+
+    # ================= 글꼴 (화면 설정) =================
+    def on_activated(self) -> None:
+        self.apply_fonts()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.Type.FontChange and hasattr(self, "steps_list"):
+            self.apply_fonts()
+
+    def apply_fonts(self) -> None:
+        """화면 설정에서 고른 글꼴·크기를 표·목록·서류 트리에도 (다른 탭과 같게)."""
+        base = QApplication.font()
+        bold = theme.sized(base, 0, bold=True)
+        row_h = max(34, QFontMetrics(base).height() + 16)
+        for t in (self.client_table, self.result_table):
+            t.setFont(base)
+            t.horizontalHeader().setFont(bold)
+            t.verticalHeader().setDefaultSectionSize(row_h)
+        for w in (self.doc_tree, self.steps_list):
+            w.setFont(base)
+        self.doc_tree.header().setFont(bold)
+        for i in range(self.doc_tree.topLevelItemCount()):
+            s = self.doc_tree.topLevelItem(i)
+            s.setFont(0, bold)                      # 사이트 이름은 굵게
+            for j in range(s.childCount()):
+                g = s.child(j)
+                g.setFont(0, theme.sized(base, 0, bold=False))
+                for k in range(g.childCount()):
+                    g.child(k).setFont(0, base)
+                    g.child(k).setFont(1, base)
 
     # ================= 화면 구성 =================
     def _build_clients_card(self) -> Card:
@@ -170,9 +202,6 @@ class AutoFetchPage(BasePage):
         saved = set(cfg.get("autofetch_docs") or [])
         for site in catalog.SITES:
             s_item = QTreeWidgetItem([catalog.site_name(site), ""])
-            f = s_item.font(0)
-            f.setBold(True)
-            s_item.setFont(0, f)
             tree.addTopLevelItem(s_item)
             for group in catalog.groups(site):
                 g_item = QTreeWidgetItem([group, ""])
@@ -220,12 +249,12 @@ class AutoFetchPage(BasePage):
         sv.addWidget(label("저장 위치", "fieldLabel"))
         self.root_edit = QLineEdit(cfg.get("autofetch_root") or str(Path(self.ctx.db.path).parent / "자동발급"))
         self.root_edit.setReadOnly(True)
-        self.root_edit.setToolTip("이 폴더 안에 날짜별 폴더(예: 2026-12-11)가 만들어지고 그 안에 저장됩니다.")
+        self.root_edit.setToolTip("이 폴더 안에 민원증명 · 세목(부가가치세 · 원천세 …) · 신고자료 폴더가 생기고, 그 안의 날짜 폴더(예: 2026-12-11)에 저장됩니다.")
         sv.addWidget(self.root_edit, 1)
         ch = _btn("변경")
         ch.clicked.connect(self.choose_root)
-        op = _btn("오늘 폴더 열기")
-        op.clicked.connect(self.open_today_folder)
+        op = _btn("폴더 열기")
+        op.clicked.connect(self.open_root_folder)
         sv.addWidget(ch)
         sv.addWidget(op)
         card.body.addLayout(sv)
@@ -467,8 +496,12 @@ class AutoFetchPage(BasePage):
     def period(self) -> catalog.Period:
         return catalog.Period(self.year_spin.value(), self.month_spin.value(), self.vat_combo.currentText())
 
-    def today_folder(self) -> Path:
-        return files.day_folder(self.root_edit.text(), date.today())
+    def root_folder(self) -> Path:
+        return Path(self.root_edit.text())
+
+    def doc_folder(self, d: catalog.Doc) -> Path:
+        """저장 위치/민원증명·세목·신고자료/오늘 날짜"""
+        return files.doc_folder(self.root_edit.text(), catalog.folder_name(d), date.today())
 
     def choose_root(self) -> None:
         d = QFileDialog.getExistingDirectory(self, "저장 위치 고르기", self.root_edit.text())
@@ -476,8 +509,8 @@ class AutoFetchPage(BasePage):
             self.root_edit.setText(d)
             self._save_cfg("autofetch_root", d)
 
-    def open_today_folder(self) -> None:
-        folder = self.today_folder()
+    def open_root_folder(self) -> None:
+        folder = self.root_folder()
         try:
             folder.mkdir(parents=True, exist_ok=True)
         except OSError as e:
@@ -533,6 +566,7 @@ class AutoFetchPage(BasePage):
                 vals = recipes.job_values(self._client_values(c, need_rrn), per)
                 n += 1
                 jobs.append(Job(n, c.name, d.label, steps, vals, per.label(d.period),
+                                folder=str(self.doc_folder(d)), save_date=date.today().isoformat(),
                                 site_name=catalog.site_name(d.site), login_url=catalog.site_url(d.site)))
         return jobs, missing
 
@@ -578,7 +612,7 @@ class AutoFetchPage(BasePage):
         self.lower.setCurrentWidget(self.result_table)
         self.busy = True
         self._sync_buttons()
-        folder = self.today_folder()
+        folder = self.root_folder()
         self._engine().run(jobs, folder)
         self._log(f"{len(jobs)}건 시작 — 저장 폴더: {folder}")
         self._update_summary()
@@ -757,7 +791,7 @@ class AutoFetchPage(BasePage):
         self.help_box.hide()
         self._sync_buttons()
         self._update_summary()
-        self._log(("중지했습니다. " if stopped else "모두 끝났습니다. ") + f"저장 폴더: {self.today_folder()}")
+        self._log(("중지했습니다. " if stopped else "모두 끝났습니다. ") + f"저장 위치: {self.root_folder()}")
         if self.print_after and self.run_files and not stopped:
             from .printing import print_files
             print_files(list(self.run_files), self)

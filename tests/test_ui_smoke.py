@@ -1272,7 +1272,8 @@ class UiSmokeTest(unittest.TestCase):
         af_jobs, af_missing = af.build_jobs()
         self.assertEqual((len(af_jobs), af_missing), (1, []))
         self.assertEqual(af_jobs[0].values["사업자번호"], db.get_client(af_cid).biz_no)
-        self.assertEqual(af.today_folder().name, date.today().isoformat())
+        self.assertEqual(_P(af_jobs[0].folder), _P(af.root_edit.text()) / "민원증명" / date.today().isoformat())
+        self.assertTrue(af_jobs[0].save_date)
         af.jobs = {j.id: j for j in af_jobs}
         af.result_table.setRowCount(1)
         af.job_rows = {1: 0}
@@ -1296,6 +1297,9 @@ class UiSmokeTest(unittest.TestCase):
         af._on_event("state", {"browser": True, "busy": False, "recording": False})
         self.assertEqual(af.open_b.text(), "브라우저 다시 열기")
         self.assertTrue(af.start_b.isEnabled())
+        af.apply_fonts()                                               # 화면 설정 글꼴을 따름
+        self.assertEqual(af.client_table.font().family(), self.app.font().family())
+        self.assertIn('font-family: "가나 글꼴"', theme.build_stylesheet("#FFFFFF", 10, "x", "가나 글꼴"))
         af.shutdown()
         self.app.processEvents()
 

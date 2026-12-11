@@ -67,7 +67,11 @@ def font_family() -> str:
     return "Noto Sans CJK KR"
 
 
-def build_stylesheet(bg: str, pt: float, check_path: str) -> str:
+def _css_family(family: str) -> str:
+    return '"' + str(family).replace('\\', '').replace('"', '') + '"'
+
+
+def build_stylesheet(bg: str, pt: float, check_path: str, family: str = "") -> str:
     """배경색·기본 글자 크기를 반영한 스타일시트.
 
     글자 크기는 모두 정수 픽셀(px)로 지정한다. 10pt 같은 값은 13.33px처럼 소수 픽셀이 되어
@@ -77,7 +81,7 @@ def build_stylesheet(bg: str, pt: float, check_path: str) -> str:
     BG = bg  # noqa: N806
     px = base_px(pt)
     return f"""
-* {{ color: {TEXT}; }}
+* {{ color: {TEXT};{(" font-family: " + _css_family(family) + ";") if family else ""} }}
 QWidget#AppRoot, QWidget#PageRoot {{ background: {BG}; }}
 QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; border-radius: 6px; }}
 
@@ -245,8 +249,9 @@ def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
         app.setFont(font)
     if app.style().name().lower() != "fusion":
         app.setStyle("Fusion")
-    css = build_stylesheet(a["bg"], a["font_size"], check_path)
-    # 스타일시트 전체를 다시 적용하면 모든 화면을 다시 꾸미느라 오래 걸리므로, 바뀐 경우에만 (글꼴 이름만 바꾸면 건너뜀)
+    # 글꼴 이름도 스타일시트에 넣는다: 스타일시트로 크기·굵기를 정한 곳(왼쪽 탭 바·제목 등)이 예전 글꼴로
+    # 남아 글꼴이 섞여 보이던 문제를 막는다. 스타일시트 전체 적용은 오래 걸리므로 바뀐 경우에만.
+    css = build_stylesheet(a["bg"], a["font_size"], check_path, a["font_family"])
     if app.styleSheet() != css:
         app.setStyleSheet(css)
 

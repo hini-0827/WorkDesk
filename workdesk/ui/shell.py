@@ -127,6 +127,8 @@ class MainWindow(QMainWindow):
         h.addWidget(self._build_nav())
         h.addWidget(self.stack, 1)
 
+        from .appearance import preload_font_families
+        preload_font_families()                  # 화면 설정을 빨리 열 수 있게 글꼴 목록을 미리 읽어 둠
         self.statusBar().setSizeGripEnabled(False)
         ctx.notify.connect(lambda m: self.statusBar().showMessage(m, 3000))
         # Ctrl+숫자: 탭 바에 보이는 순서대로

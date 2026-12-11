@@ -24,7 +24,7 @@ class CatalogTest(unittest.TestCase):
         for d in catalog.DOCS:
             self.assertIn(d.site, catalog.SITES)
             self.assertIn(d.period, catalog.PERIOD_KINDS)
-        self.assertEqual(catalog.groups("hometax"), ["민원증명", "신고서·접수증", "납부서", "신고자료"])
+        self.assertEqual(catalog.groups("hometax"), ["민원증명", "신고서", "납부서", "신고자료"])
         self.assertEqual(catalog.get("ht_bizreg").label, "사업자등록증명")
 
     def test_period(self):
@@ -41,9 +41,20 @@ class CatalogTest(unittest.TestCase):
 class FilesTest(unittest.TestCase):
     def test_names(self):
         self.assertEqual(files.safe_part('(주)가나:다/라 '), "(주)가나 다 라")
-        self.assertEqual(files.file_stem("(주)가나", "납세증명서(국세완납)", ""), "(주)가나_납세증명서(국세완납)")
-        self.assertEqual(files.file_stem("가나", "부가세 신고서", "2026_1기예정", "접수증"),
-                         "가나_부가세 신고서_접수증_2026_1기예정")
+        self.assertEqual(files.file_stem("(주)가나", "납세증명서(국세완납)", "", "", "2026-12-11"),
+                         "(주)가나_납세증명서(국세완납)_2026-12-11")
+        self.assertEqual(files.file_stem("가나", "부가가치세 신고서", "2026_1기예정", "접수증", "2026-12-11"),
+                         "가나_2026_1기예정_부가가치세 신고서 접수증_2026-12-11")
+        self.assertEqual(files.doc_folder("/r", "부가가치세", date(2026, 12, 11)), Path("/r/부가가치세/2026-12-11"))
+        fn = catalog.folder_name
+        self.assertEqual(fn(catalog.get("ht_bizreg")), "민원증명")
+        self.assertEqual(fn(catalog.get("wt_taxpaid")), "민원증명")
+        self.assertEqual(fn(catalog.get("ht_ret_vat")), "부가가치세")
+        self.assertEqual(fn(catalog.get("ht_pay_wht")), "원천세")
+        self.assertEqual(fn(catalog.get("ht_data_card")), "신고자료")
+        for d in catalog.DOCS:
+            if d.group in ("신고서", "납부서"):
+                self.assertTrue(d.tax, d.key)
         tmp = Path(tempfile.mkdtemp())
         folder = files.day_folder(tmp, date(2026, 12, 11))
         self.assertEqual(folder.name, "2026-12-11")
@@ -226,7 +237,8 @@ class EngineBrowserTest(unittest.TestCase):
             # 다른 거래처·연도로 반복
             other = recipes.job_values(recipes.client_values("다라상회", "김", "2222222222"), catalog.Period(2024))
             out = tmp / "out"
-            jobs = [Job(1, "다라상회", "사업자등록증명", steps, other, "2024"),
+            jobs = [Job(1, "다라상회", "사업자등록증명", steps, other, "2024", save_date="2026-12-11",
+                        folder=str(out / "민원증명" / "2026-12-11")),
                     Job(2, "주민없음", "소득금액증명", [{"do": "fill", "sel": "#x", "value": "{주민번호}"}], other)]
             eng.run(jobs, out)
             items = {}
@@ -240,8 +252,9 @@ class EngineBrowserTest(unittest.TestCase):
                     break
             self.assertEqual(items[1]["status"], "완료", items[1])
             names = sorted(Path(f).name for f in items[1]["files"])
-            self.assertEqual(names, ["다라상회_사업자등록증명_2024.pdf", "다라상회_사업자등록증명_증명서_2024.pdf"])
-            pdf = (out / "다라상회_사업자등록증명_증명서_2024.pdf").read_bytes()
+            self.assertEqual(names, ["다라상회_2024_사업자등록증명 증명서_2026-12-11.pdf",
+                                     "다라상회_2024_사업자등록증명_2026-12-11.pdf"])
+            pdf = (out / "민원증명" / "2026-12-11" / "다라상회_2024_사업자등록증명 증명서_2026-12-11.pdf").read_bytes()
             self.assertTrue(pdf.startswith(b"%PDF"))
             self.assertEqual(items[2]["status"], "실패")
             self.assertIn("주민번호", items[2]["detail"])

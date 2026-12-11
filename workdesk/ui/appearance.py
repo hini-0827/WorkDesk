@@ -17,11 +17,26 @@ from . import icons, theme
 from .widgets import Card, label
 
 
+_FAMILIES: list[str] | None = None
+
+
 def korean_font_families() -> list[str]:
-    """한글을 표시할 수 있는 글꼴 이름 목록 (세로쓰기용 '@' 글꼴·숨김 글꼴 제외)."""
-    names = [f for f in QFontDatabase.families(QFontDatabase.WritingSystem.Korean)
-             if not f.startswith("@") and not QFontDatabase.isPrivateFamily(f)]
-    return sorted(set(names), key=str.casefold)
+    """한글을 표시할 수 있는 글꼴 이름 목록 (세로쓰기용 '@' 글꼴·숨김 글꼴 제외).
+
+    처음 한 번은 설치된 글꼴을 모두 살펴야 해서 오래 걸리므로, 결과를 기억해 두고
+    프로그램이 켜진 뒤 한가할 때 미리 불러 둔다(preload_font_families).
+    """
+    global _FAMILIES
+    if _FAMILIES is None:
+        names = [f for f in QFontDatabase.families(QFontDatabase.WritingSystem.Korean)
+                 if not f.startswith("@") and not QFontDatabase.isPrivateFamily(f)]
+        _FAMILIES = sorted(set(names), key=str.casefold)
+    return list(_FAMILIES)
+
+
+def preload_font_families(delay_ms: int = 2500) -> None:
+    """화면 설정을 빨리 열 수 있게, 켜고 잠시 뒤 글꼴 목록을 미리 읽어 둔다."""
+    QTimer.singleShot(delay_ms, korean_font_families)
 
 
 OLD_DEFAULT_BGS = {"#F6F6F8", "#F7F5FA"}
@@ -79,6 +94,9 @@ class AppearanceDialog(QDialog):
         view = QListView()
         view.setUniformItemSizes(True)
         self.font_box.setView(view)
+        # 상자 폭을 정할 때 글꼴 수백 개의 이름 폭을 모두 재지 않게 (화면 설정이 늦게 열리던 원인)
+        self.font_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.font_box.setMinimumContentsLength(22)
         for fam in korean_font_families():
             self.font_box.addItem(fam)
             self._style_item(self.font_box.count() - 1, fam)

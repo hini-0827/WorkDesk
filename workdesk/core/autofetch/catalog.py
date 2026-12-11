@@ -24,6 +24,7 @@ class Doc:
     group: str
     label: str
     period: str = "none"
+    tax: str = ""               # 신고서·납부서의 세목 (저장 폴더 이름)
 
 
 DOCS: list[Doc] = [
@@ -34,18 +35,18 @@ DOCS: list[Doc] = [
     Doc("ht_exempt_income", "hometax", "민원증명", "면세사업자 수입금액증명", "year"),
     Doc("ht_income_cert", "hometax", "민원증명", "소득금액증명", "year"),
     Doc("ht_fin_stmt", "hometax", "민원증명", "표준재무제표증명", "year"),
-    # ---- 홈택스: 신고서·접수증 ----
-    Doc("ht_ret_vat", "hometax", "신고서·접수증", "부가가치세 신고서", "vat"),
-    Doc("ht_ret_wht", "hometax", "신고서·접수증", "원천세 신고서", "month"),
-    Doc("ht_ret_exempt", "hometax", "신고서·접수증", "사업장현황신고서", "year"),
-    Doc("ht_ret_corp", "hometax", "신고서·접수증", "법인세 신고서", "year"),
-    Doc("ht_ret_income", "hometax", "신고서·접수증", "종합소득세 신고서", "year"),
+    # ---- 홈택스: 신고서 ----
+    Doc("ht_ret_vat", "hometax", "신고서", "부가가치세 신고서", "vat", tax="부가가치세"),
+    Doc("ht_ret_wht", "hometax", "신고서", "원천세 신고서", "month", tax="원천세"),
+    Doc("ht_ret_exempt", "hometax", "신고서", "사업장현황신고서", "year", tax="사업장현황신고"),
+    Doc("ht_ret_corp", "hometax", "신고서", "법인세 신고서", "year", tax="법인세"),
+    Doc("ht_ret_income", "hometax", "신고서", "종합소득세 신고서", "year", tax="종합소득세"),
     # ---- 홈택스: 납부서 ----
-    Doc("ht_pay_vat", "hometax", "납부서", "부가가치세 납부서", "vat"),
-    Doc("ht_pay_wht", "hometax", "납부서", "원천세 납부서", "month"),
-    Doc("ht_pay_corp", "hometax", "납부서", "법인세 납부서", "year"),
-    Doc("ht_pay_income", "hometax", "납부서", "종합소득세 납부서", "year"),
-    Doc("ht_pay_notice", "hometax", "납부서", "고지서(예정고지·중간예납)", "vat"),
+    Doc("ht_pay_vat", "hometax", "납부서", "부가가치세 납부서", "vat", tax="부가가치세"),
+    Doc("ht_pay_wht", "hometax", "납부서", "원천세 납부서", "month", tax="원천세"),
+    Doc("ht_pay_corp", "hometax", "납부서", "법인세 납부서", "year", tax="법인세"),
+    Doc("ht_pay_income", "hometax", "납부서", "종합소득세 납부서", "year", tax="종합소득세"),
+    Doc("ht_pay_notice", "hometax", "납부서", "고지서(예정고지·중간예납)", "vat", tax="고지서"),
     # ---- 홈택스: 신고자료 ----
     Doc("ht_data_invoice", "hometax", "신고자료", "세금계산서 합계표", "vat"),
     Doc("ht_data_card", "hometax", "신고자료", "신용카드 매출자료", "vat"),
@@ -53,15 +54,27 @@ DOCS: list[Doc] = [
     Doc("ht_data_income", "hometax", "신고자료", "종합소득세 신고도움서비스", "year"),
     Doc("ht_data_corp", "hometax", "신고자료", "법인세 신고도움서비스", "year"),
     # ---- 위택스 ----
-    Doc("wt_ret_local", "wetax", "지방세", "지방소득세 신고서", "month"),
-    Doc("wt_pay_local", "wetax", "지방세", "지방세 납부서", "month"),
+    Doc("wt_ret_local", "wetax", "지방세", "지방소득세 신고서", "month", tax="지방소득세"),
+    Doc("wt_pay_local", "wetax", "지방세", "지방세 납부서", "month", tax="지방소득세"),
     Doc("wt_taxpaid", "wetax", "지방세", "지방세 납세증명서"),
     # ---- 4대보험 EDI ----
-    Doc("edi_notice", "edi", "4대보험", "4대보험 고지서", "month"),
-    Doc("edi_paid", "edi", "4대보험", "4대보험 납부확인서", "year"),
+    Doc("edi_notice", "edi", "4대보험", "4대보험 고지서", "month", tax="4대보험"),
+    Doc("edi_paid", "edi", "4대보험", "4대보험 납부확인서", "year", tax="4대보험"),
 ]
 
 _BY_KEY = {d.key: d for d in DOCS}
+
+CERT_FOLDER = "민원증명"
+DATA_FOLDER = "신고자료"
+
+
+def folder_name(d: Doc) -> str:
+    """저장 위치 아래 서류 종류 폴더: 민원증명 · 세목(부가가치세 · 원천세 …) · 신고자료."""
+    if d.group == "신고자료":
+        return DATA_FOLDER
+    if d.tax:
+        return d.tax
+    return CERT_FOLDER            # 민원증명 · 지방세 납세증명서
 
 
 def get(key: str) -> Optional[Doc]:

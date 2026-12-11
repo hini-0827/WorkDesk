@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import date
 import queue
 import threading
 import time
@@ -94,6 +95,8 @@ class Job:
     values: dict[str, str]
     period_label: str = ""
     files: list[str] = field(default_factory=list)
+    folder: str = ""             # 이 서류를 저장할 폴더 (비어 있으면 run 에 준 폴더)
+    save_date: str = ""          # 파일 이름 끝의 저장날짜 (비어 있으면 오늘)
     site_name: str = ""          # 로그인 확인에 쓰는 사이트 이름·주소 (비어 있으면 확인 안 함)
     login_url: str = ""
 
@@ -598,6 +601,17 @@ class Engine:
         except Exception:  # noqa: BLE001 - 다른 요소가 가리는 경우 등
             el.click(timeout=10000, force=True)
 
+    @staticmethod
+    def _target_dir(job: Job, folder: Path) -> Path:
+        d = Path(job.folder) if job.folder else folder
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    @staticmethod
+    def _stem(job: Job, part: str) -> str:
+        return files.file_stem(job.client_name, job.doc_label, job.period_label, part,
+                               job.save_date or date.today().isoformat())
+
     def _save_download(self, n: int, job: Job, folder: Path, part: str) -> None:
         deadline = time.monotonic() + self.download_timeout_ms / 1000
         while len(self._downloads) <= n:
@@ -606,7 +620,7 @@ class Engine:
             self._pump(200)
         d = self._downloads[n]
         ext = Path(d.suggested_filename or "").suffix or ".pdf"
-        target = files.unique_path(folder, files.file_stem(job.client_name, job.doc_label, job.period_label, part), ext)
+        target = files.unique_path(self._target_dir(job, folder), self._stem(job, part), ext)
         d.save_as(str(target))
         job.files.append(str(target))
         self._log(f"저장: {target.name}")
@@ -621,7 +635,8 @@ class Engine:
         except Exception:  # noqa: BLE001
             pass
         self._pump(max(self.settle_ms, 1200))          # 보고서 화면이 다 그려질 때까지
-        stem = files.file_stem(job.client_name, job.doc_label, job.period_label, part)
+        stem = self._stem(job, part)
+        folder = self._target_dir(job, folder)
         try:
             cdp = page.context.new_cdp_session(page)
             res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
