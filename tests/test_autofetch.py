@@ -325,6 +325,7 @@ class EngineBrowserTest(unittest.TestCase):
                 "<div style='width:500px;height:400px;overflow:auto;border:1px solid #999'>"
                 "<div class='pg' style='width:794px;height:1123px;position:relative;background:#fff'>"
                 "<h1>사업자등록증명</h1><span style='position:absolute;right:0;bottom:0'>아래끝</span></div>"
+                "<div style='width:794px;height:1123px;position:relative;margin-top:-1123px;pointer-events:none'></div>"
                 "</div></body></html>", encoding="utf-8")
             csteps = [{"do": "goto", "url": (site / "clip.html").as_uri()}, {"do": "save_pdf"}]
             eng.run([Job(6, "뷰", "증명", csteps, other, folder=str(out / "c"), save_date="d")], out)

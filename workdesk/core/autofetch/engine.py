@@ -150,7 +150,16 @@ FIND_PAGES_JS = r"""
     const q = h / w;
     if ((q > 1.33 && q < 1.5) || (q > 0.66 && q < 0.75)) cand.push(e);
   }
-  const pages = cand.filter(e => !cand.some(o => o !== e && o.contains(e)));
+  let pages = cand.filter(e => !cand.some(o => o !== e && o.contains(e)));
+  // 같은 자리에 겹쳐 그린 층(배경 무늬 · 글자 층 등)은 한 쪽으로 (자리째 찍으므로 둘 다 담김)
+  const seen = [];
+  pages = pages.filter(e => {
+    const r = e.getBoundingClientRect();
+    const dup = seen.some(s => Math.abs(s.left - r.left) < 6 && Math.abs(s.top - r.top) < 6
+                               && Math.abs(s.width - r.width) < 6 && Math.abs(s.height - r.height) < 6);
+    if (!dup) seen.push(r);
+    return !dup;
+  });
   // 화면 전체(body 바로 아래 큰 틀)만 하나 걸리면 서류 쪽이 아님
   if (pages.length === 1 && (pages[0] === document.body || pages[0].parentElement === document.documentElement)) return 0;
   pages.forEach((e, i) => e.setAttribute('data-wd-page', String(i)));
@@ -1065,8 +1074,12 @@ class Engine:
                 tmp.goto(base, wait_until="domcontentloaded", timeout=30000) if base.startswith("http") else None
                 tmp.set_content(html, wait_until="load", timeout=30000)
             self._pump(800)
+            data = self._report_pages_pdf(tmp)      # 인쇄용 화면에 A4 서류 쪽이 있으면 쪽 그대로 (여백 때문에 넘치지 않게)
+            if data is not None:
+                return data
             cdp = tmp.context.new_cdp_session(tmp)
-            res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+            res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True,
+                                               "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0})
             return base64.b64decode(res["data"])
         except Exception as e:  # noqa: BLE001
             self._log(f"인쇄 화면만 따로 저장하지 못했습니다 ({_friendly(e)})")
