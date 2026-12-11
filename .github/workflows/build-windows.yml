@@ -1,4 +1,4 @@
-name: Windows 빌드 (WorkDesk.exe)
+name: Windows 빌드 (OFFICE.exe)
 
 on:
   push:
@@ -35,25 +35,27 @@ jobs:
           WORKDESK_NO_UPDATE_CHECK: "1"
         run: python -m unittest discover -s tests -v
 
-      - name: WorkDesk.exe 빌드
+      - name: OFFICE.exe 빌드
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
-          --name WorkDesk
+          --name OFFICE
           --collect-all playwright
           main.py
 
       - name: 실행 파일 확인
         shell: pwsh
         run: |
-          $exe = "dist/WorkDesk.exe"
-          if (-not (Test-Path $exe)) { throw "WorkDesk.exe 가 생성되지 않았습니다." }
+          $exe = "dist/OFFICE.exe"
+          if (-not (Test-Path $exe)) { throw "OFFICE.exe 가 생성되지 않았습니다." }
           "{0:N1} MB" -f ((Get-Item $exe).Length / 1MB)
+          # 예전 버전의 업데이트 기능이 'WorkDesk.exe' 이름으로도 찾을 수 있게 같은 파일을 하나 더 둔다
+          Copy-Item $exe "dist/WorkDesk.exe"
 
       - name: 결과물 업로드 (Actions 화면에서 다운로드)
         uses: actions/upload-artifact@v4
         with:
-          name: WorkDesk-windows
-          path: dist/WorkDesk.exe
+          name: OFFICE-windows
+          path: dist/OFFICE.exe
           retention-days: 30
 
       - name: 새 버전이면 릴리스 생성 (main 브랜치, APP_VERSION 기준)
@@ -69,5 +71,5 @@ jobs:
             "릴리스 $tag 가 이미 있습니다. 새 릴리스를 만들지 않습니다."
             exit 0
           }
-          gh release create $tag dist/WorkDesk.exe --target $env:GITHUB_SHA --title "OFFICE $tag" --notes-file RELEASE_NOTES.md
+          gh release create $tag dist/OFFICE.exe dist/WorkDesk.exe --target $env:GITHUB_SHA --title "OFFICE $tag" --notes-file RELEASE_NOTES.md
           "릴리스 $tag 를 만들었습니다."

@@ -98,7 +98,7 @@ class UpdateDialog(QDialog):
         notes.setMinimumHeight(160)
         card.body.addWidget(notes)
         lay.addWidget(card)
-        lay.addWidget(label("데이터 파일은 그대로 두고 프로그램만 바뀝니다. 지금 쓰는 WorkDesk.exe 자리에 새 버전이 설치되므로 "
+        lay.addWidget(label("데이터 파일은 그대로 두고 프로그램만 바뀝니다. 지금 쓰는 실행 파일 자리에 새 버전이 설치되므로 "
                             "바탕화면·작업표시줄 아이콘을 그대로 쓰면 됩니다.", "muted"))
         btns = QHBoxLayout()
         skip = QPushButton("이 버전 건너뛰기")

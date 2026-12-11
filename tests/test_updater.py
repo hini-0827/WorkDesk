@@ -93,8 +93,8 @@ class UpdaterTests(unittest.TestCase):
         with mock.patch.object(updater.urllib.request, "urlopen", fake):
             info, ok = updater.check_latest_status("1.0.0")
             self.assertTrue(ok)
-            self.assertEqual((info.version, info.tag, info.asset_name), ("9.1.0", "v9.1.0", "WorkDesk.exe"))
-            self.assertTrue(info.asset_url.endswith("/releases/download/v9.1.0/WorkDesk.exe"))
+            self.assertEqual((info.version, info.tag, info.asset_name), ("9.1.0", "v9.1.0", "OFFICE.exe"))
+            self.assertTrue(info.asset_url.endswith("/releases/download/v9.1.0/OFFICE.exe"))
             self.assertIn("바뀜", info.notes)
             self.assertEqual(updater.check_latest_status("9.1.0"), (None, True))
 

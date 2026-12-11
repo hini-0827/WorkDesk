@@ -27,7 +27,7 @@ API_URL = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
 LATEST_PAGE_URL = f"https://github.com/{UPDATE_REPO}/releases/latest"
 ASSET_URL = "https://github.com/" + UPDATE_REPO + "/releases/download/{tag}/{name}"
 NOTES_URL = "https://raw.githubusercontent.com/" + UPDATE_REPO + "/{tag}/RELEASE_NOTES.md"
-ASSET_NAME = "WorkDesk.exe"
+ASSET_NAME = "OFFICE.exe"
 TIMEOUT = 6
 USER_AGENT = "WorkDesk-Updater"
 
@@ -155,7 +155,7 @@ def download(info: ReleaseInfo, dest_dir: Path,
     """실행 파일을 내려받아 경로를 돌려준다. 취소하면 None. 실패하면 OSError."""
     if not info.asset_url:
         raise OSError("이 릴리스에는 내려받을 실행 파일이 없습니다.")
-    name = info.asset_name or f"WorkDesk_{info.tag}.exe"
+    name = info.asset_name or f"OFFICE_{info.tag}.exe"
     stem, ext = os.path.splitext(name)
     target = dest_dir / f"{stem}_{info.tag}{ext}" if info.tag not in stem else dest_dir / name
     part = target.with_name(target.name + ".part")

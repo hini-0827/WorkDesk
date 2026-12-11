@@ -1,4 +1,4 @@
-"""업무데스크 실행 파일."""
+"""OFFICE 실행 파일."""
 from __future__ import annotations
 
 import os

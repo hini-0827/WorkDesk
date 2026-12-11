@@ -36,7 +36,7 @@ def _allow_foreground() -> None:
 
 
 def notify_running(name: Optional[str] = None, timeout_ms: int = 400) -> bool:
-    """이미 켜진 업무데스크가 있으면 '보여 줘' 신호를 보내고 True."""
+    """이미 켜진 OFFICE가 있으면 '보여 줘' 신호를 보내고 True."""
     sock = QLocalSocket()
     sock.connectToServer(name or server_name())
     if not sock.waitForConnected(timeout_ms):

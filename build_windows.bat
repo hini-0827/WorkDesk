@@ -1,5 +1,5 @@
 @echo off
-rem WorkDesk - build a single WorkDesk.exe file (output: dist\WorkDesk.exe)
+rem WorkDesk - build a single OFFICE.exe file (output: dist\OFFICE.exe)
 cd /d "%~dp0"
 if not exist ".venv\Scripts\python.exe" (
     py -3 -m venv .venv 2>nul || python -m venv .venv
@@ -23,14 +23,14 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-echo Building WorkDesk.exe (takes a few minutes)...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name WorkDesk --collect-all playwright main.py
+echo Building OFFICE.exe (takes a few minutes)...
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name OFFICE --collect-all playwright main.py
 if errorlevel 1 (
     echo Build failed.
     pause
     exit /b 1
 )
 echo.
-echo Done: %~dp0dist\WorkDesk.exe
+echo Done: %~dp0dist\OFFICE.exe
 explorer "%~dp0dist"
 pause

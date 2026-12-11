@@ -4,9 +4,9 @@
 
 ## 실행 파일 받기 (Python 설치 불필요)
 
-1. 저장소 위쪽 **Actions** 탭 → **Windows 빌드 (WorkDesk.exe)** 를 누릅니다.
+1. 저장소 위쪽 **Actions** 탭 → **Windows 빌드 (OFFICE.exe)** 를 누릅니다.
 2. 초록색 체크 표시가 붙은 가장 최근 실행을 엽니다.
-3. 아래쪽 **Artifacts**에서 `WorkDesk-windows`를 내려받아 압축을 풀면 `WorkDesk.exe`가 나옵니다.
+3. 아래쪽 **Artifacts**에서 `OFFICE-windows`를 내려받아 압축을 풀면 `OFFICE.exe`가 나옵니다.
 
 `main` 브랜치에 코드가 올라갈 때마다 자동으로 빌드됩니다. Actions 화면의 **Run workflow** 버튼으로 직접 실행할 수도 있습니다.
 `v1.0.0`처럼 `v`로 시작하는 태그를 만들면 **Releases**에 exe가 첨부되며, 이렇게 받은 exe는 기한 없이 보관됩니다.

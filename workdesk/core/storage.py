@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-DEFAULT_DB_NAME = "업무데스크_데이터.db"
+DEFAULT_DB_NAME = "OFFICE_데이터.db"
 BACKUP_KEEP = 20
 
 
