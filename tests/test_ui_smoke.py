@@ -1294,6 +1294,23 @@ class UiSmokeTest(unittest.TestCase):
         af.apply_period_to_checked()
         self.assertEqual(af.doc_period(_cat.get("ht_ret_vat")).label("vat"), "2026_1기예정")
         vat_it.setCheckState(0, Qt.CheckState.Unchecked)
+        # 기간 범위: 부가세 과세표준증명(0000년 0기 ~ 0000년 0기) · 소득금액증명 · 표준재무제표증명(결산월)
+        vb = af.pickers["ht_vat_base"]
+        vb.year.setValue(2023)
+        vb.half1.setCurrentIndex(1)
+        vb.year2.setValue(2025)
+        vb.half2.setCurrentIndex(0)
+        self.assertEqual(af.doc_period(_cat.get("ht_vat_base")).label("vat_range"), "2023_2기-2025_1기")
+        ic = af.pickers["ht_income_cert"]
+        ic.year.setValue(2022)
+        ic.year2.setValue(2024)
+        self.assertEqual(af.doc_period(_cat.get("ht_income_cert")).label("year_range"), "2022-2024")
+        fs = af.pickers["ht_fin_stmt"]
+        fs.fiscal.setCurrentIndex(5)
+        fs.year.setValue(2024)
+        fs.year2.setValue(2025)
+        self.assertEqual(af.doc_period(_cat.get("ht_fin_stmt")).label("fs"), "6월결산_2024-2025")
+        self.assertLessEqual(vb.year.height(), af.doc_tree.fontMetrics().height() + 8)   # 글자 높이에 맞춘 작은 칸
         af_jobs, af_missing = af.build_jobs()
         self.assertEqual((len(af_jobs), af_missing), (1, []))
         self.assertEqual(af_jobs[0].values["사업자번호"], db.get_client(af_cid).biz_no)

@@ -41,7 +41,13 @@ PERIOD_VARS = {
     "year": ["연도", "전년도"],
     "vat": ["부가세기간", "연도", "예정확정", "부가세시작월", "부가세종료월"],
     "month": ["연월", "연도", "월"],
+    "vat_range": ["시작기명", "끝기명", "시작연도", "끝연도", "시작기", "끝기"],
+    "year_range": ["시작연도", "끝연도"],
+    "fs": ["시작연도", "끝연도", "결산월", "결산월1"],
 }
+# 시작 · 끝 값이 같을 수 있는 짝: 기록할 때 먼저 나온 칸을 시작, 다음 칸을 끝으로 본다
+RANGE_PAIRS = [("시작연도", "끝연도"), ("시작기", "끝기"), ("시작기명", "끝기명")]
+SHORT_OK = {"시작기", "끝기", "결산월1"}         # 한 글자여도 (선택 · 입력 단계에서만) 변수로 바꿈
 ALL_VARS = set(CLIENT_VARS) | set(BIZ_PARTS) | {v for vs in PERIOD_VARS.values() for v in vs} | {"월1", "기수", "반기시작월"}
 
 _VAR_RE = re.compile(r"\{([^{}]+)\}")
@@ -139,7 +145,8 @@ def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "no
     누르기 단계의 글자가 거래처 값(상호 등)이면, 그 줄의 위치(sel)는 거래처마다 달라지므로 지우고 글자로 찾는다.
     """
     order = CLIENT_VARS + PERIOD_VARS.get(period_kind, [])
-    pairs = [(n, values[n]) for n in order if len(values.get(n, "")) >= 2]
+    pairs = [(n, values[n]) for n in order if len(values.get(n, "")) >= 2 or (n in SHORT_OK and values.get(n))]
+    used: set[str] = set()
     out = []
     for s in steps:
         s = dict(s)
@@ -147,9 +154,21 @@ def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "no
             val = s.get(field)
             if not isinstance(val, str) or not val:
                 continue
+            if field == "text" and s.get("do") == "select":
+                continue                        # 선택 단계는 값(value)만 바꿈 (보이는 글자는 그대로)
             numeric = bool(re.fullmatch(r"[\d\s\-]+", val))
+            cands = [(n, r) for n, r in pairs if val.strip() == r
+                     and (n not in SHORT_OK or s.get("do") in ("select", "fill"))]
+            # 시작 · 끝이 같은 값이면 처음 나온 칸 = 시작, 그다음 = 끝
+            for a, b in RANGE_PAIRS:
+                names = [n for n, _r in cands]
+                if a in names and b in names:
+                    drop = b if a not in used else a
+                    cands = [c for c in cands if c[0] != drop]
             # 똑같은 값을 먼저, 없으면 (공백·빼기표를 뺀) 숫자만 같은 번호
-            hit = next(((n, r) for n, r in pairs if val.strip() == r), None)
+            hit = cands[0] if cands else None
+            if hit:
+                used.add(hit[0])
             if hit is None and numeric:
                 hit = next(((n, r) for n, r in pairs if n in NUMERIC_VARS and _digits(val) == _digits(r)), None)
             if hit:

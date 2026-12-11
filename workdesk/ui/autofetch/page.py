@@ -70,30 +70,70 @@ def _center(text: str) -> QTableWidgetItem:
 
 
 class PeriodPicker(QWidget):
-    """서류 목록에서 그 서류 옆에 붙는 기간 고르기 (연도 · 부가세 기수 · 월)."""
+    """서류 목록에서 그 서류 옆에 붙는 기간 고르기. 글자 줄 높이에 맞춘 작은 칸.
+
+    year: 0000년 · month: 0000년 00월 · vat: 0000년 0기 예정/확정
+    vat_range: 0000년 0기 ~ 0000년 0기 · year_range: 0000년 ~ 0000년 · fs: 00월 결산 0000년 ~ 0000년
+    """
 
     def __init__(self, kind: str, per: catalog.Period, parent=None):
         super().__init__(parent)
         self.kind = kind
+        fm = QFontMetrics(QApplication.font())
+        self._h = fm.height() + 6                       # 옆 서류 이름 글자 높이에 맞춤
+        self.setStyleSheet("QSpinBox, QComboBox { padding: 0px 2px; margin: 0px; min-height: 0px; "
+                           "border-radius: 4px; }"
+                           "QSpinBox::up-button, QSpinBox::down-button { width: 12px; }"
+                           "QComboBox::drop-down { width: 14px; }")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(2, 1, 2, 1)
-        lay.setSpacing(4)
-        self.year = QSpinBox()
-        self.year.setRange(2000, 2100)
-        self.year.setSuffix("년")
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(3)
+        self.year = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
+        self.year2 = self.month = self.term = self.half1 = self.half2 = self.fiscal = None
+        if kind == "fs":
+            self.fiscal = self._combo([f"{m}월 결산" for m in range(1, 13)], fm)
+            lay.addWidget(self.fiscal)
         lay.addWidget(self.year)
-        self.month = self.term = None
         if kind == "month":
-            self.month = QSpinBox()
-            self.month.setRange(1, 12)
-            self.month.setSuffix("월")
+            self.month = self._spin(1, 12, "월", fm.horizontalAdvance("00월") + 26)
             lay.addWidget(self.month)
         elif kind == "vat":
-            self.term = QComboBox()
-            self.term.addItems(catalog.VAT_TERMS)
+            self.term = self._combo(catalog.VAT_TERMS, fm)
             lay.addWidget(self.term)
+        elif kind == "vat_range":
+            self.half1 = self._combo(["1기", "2기"], fm)
+            self.year2 = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
+            self.half2 = self._combo(["1기", "2기"], fm)
+            lay.addWidget(self.half1)
+            lay.addWidget(self._dash())
+            lay.addWidget(self.year2)
+            lay.addWidget(self.half2)
+        elif kind in ("year_range", "fs"):
+            self.year2 = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
+            lay.addWidget(self._dash())
+            lay.addWidget(self.year2)
         lay.addStretch(1)
         self.set_period(per)
+
+    def _spin(self, lo: int, hi: int, suffix: str, width: int) -> QSpinBox:
+        w = QSpinBox()
+        w.setRange(lo, hi)
+        w.setSuffix(suffix)
+        w.setFixedHeight(self._h)
+        w.setFixedWidth(width)
+        return w
+
+    def _combo(self, items: list[str], fm: QFontMetrics) -> QComboBox:
+        w = QComboBox()
+        w.addItems(items)
+        w.setFixedHeight(self._h)
+        w.setFixedWidth(max(fm.horizontalAdvance(t) for t in items) + 30)
+        return w
+
+    def _dash(self):
+        lb = label("~", "muted")
+        lb.setFixedHeight(self._h)
+        return lb
 
     def set_period(self, per: catalog.Period) -> None:
         self.year.setValue(per.year)
@@ -101,10 +141,24 @@ class PeriodPicker(QWidget):
             self.month.setValue(per.month)
         if self.term is not None:
             self.term.setCurrentText(per.vat_term)
+        if self.year2 is not None:
+            self.year2.setValue(per.end_year)
+        if self.half1 is not None:
+            self.half1.setCurrentIndex(0 if per.half1 == 1 else 1)
+        if self.half2 is not None:
+            self.half2.setCurrentIndex(0 if per.half2 == 1 else 1)
+        if self.fiscal is not None:
+            self.fiscal.setCurrentIndex(max(1, min(12, per.fiscal)) - 1)
 
     def period(self) -> catalog.Period:
-        return catalog.Period(self.year.value(), self.month.value() if self.month is not None else 1,
-                              self.term.currentText() if self.term is not None else catalog.VAT_TERMS[0])
+        return catalog.Period(
+            self.year.value(),
+            self.month.value() if self.month is not None else 1,
+            self.term.currentText() if self.term is not None else catalog.VAT_TERMS[0],
+            year2=self.year2.value() if self.year2 is not None else 0,
+            half1=self.half1.currentIndex() + 1 if self.half1 is not None else 1,
+            half2=self.half2.currentIndex() + 1 if self.half2 is not None else 2,
+            fiscal=self.fiscal.currentIndex() + 1 if self.fiscal is not None else 12)
 
 
 class AutoFetchPage(BasePage):

@@ -14,7 +14,8 @@ SITES: dict[str, tuple[str, str]] = {
 VAT_TERMS = ["1기 예정", "1기 확정", "2기 예정", "2기 확정"]
 
 # 기간 종류: none(기간 없음) · year(귀속연도) · vat(연도 + 부가세 기수) · month(연도 + 월)
-PERIOD_KINDS = ("none", "year", "vat", "month")
+#   vat_range(0000년 0기 ~ 0000년 0기) · year_range(0000년 ~ 0000년) · fs(결산월 + 0000년 ~ 0000년)
+PERIOD_KINDS = ("none", "year", "vat", "month", "vat_range", "year_range", "fs")
 
 
 @dataclass(frozen=True)
@@ -31,10 +32,10 @@ DOCS: list[Doc] = [
     # ---- 홈택스: 민원증명 ----
     Doc("ht_bizreg", "hometax", "민원증명", "사업자등록증명"),
     Doc("ht_taxpaid", "hometax", "민원증명", "납세증명서(국세완납)"),
-    Doc("ht_vat_base", "hometax", "민원증명", "부가가치세 과세표준증명", "year"),
+    Doc("ht_vat_base", "hometax", "민원증명", "부가가치세 과세표준증명", "vat_range"),
     Doc("ht_exempt_income", "hometax", "민원증명", "면세사업자 수입금액증명", "year"),
-    Doc("ht_income_cert", "hometax", "민원증명", "소득금액증명", "year"),
-    Doc("ht_fin_stmt", "hometax", "민원증명", "표준재무제표증명", "year"),
+    Doc("ht_income_cert", "hometax", "민원증명", "소득금액증명", "year_range"),
+    Doc("ht_fin_stmt", "hometax", "민원증명", "표준재무제표증명", "fs"),
     # ---- 홈택스: 신고서 ----
     Doc("ht_ret_vat", "hometax", "신고서", "부가가치세 신고서", "vat", tax="부가가치세"),
     Doc("ht_ret_wht", "hometax", "신고서", "원천세 신고서", "month", tax="원천세"),
@@ -107,9 +108,24 @@ class Period:
     year: int
     month: int = 1
     vat_term: str = VAT_TERMS[0]
+    year2: int = 0               # 기간 끝 연도 (0이면 year와 같음)
+    half1: int = 1               # 부가세 기간: 시작 기 (1 · 2)
+    half2: int = 2               # 부가세 기간: 끝 기
+    fiscal: int = 12             # 결산월
+
+    @property
+    def end_year(self) -> int:
+        return self.year2 or self.year
 
     def label(self, kind: str) -> str:
         """파일 이름에 붙는 기간 표시 (기간 없음이면 "")."""
+        if kind == "vat_range":
+            return f"{self.year}_{self.half1}기-{self.end_year}_{self.half2}기"
+        if kind == "year_range":
+            return f"{self.year}" if self.end_year == self.year else f"{self.year}-{self.end_year}"
+        if kind == "fs":
+            yrs = f"{self.year}" if self.end_year == self.year else f"{self.year}-{self.end_year}"
+            return f"{self.fiscal}월결산_{yrs}"
         if kind == "year":
             return f"{self.year}"
         if kind == "vat":
@@ -141,4 +157,13 @@ class Period:
             "부가세시작월": f"{start:02d}",
             "부가세종료월": f"{end:02d}",
             "반기시작월": f"{hstart:02d}",
+            # 기간 (시작 ~ 끝)
+            "시작연도": str(self.year),
+            "끝연도": str(self.end_year),
+            "시작기": str(self.half1),
+            "끝기": str(self.half2),
+            "시작기명": f"{self.half1}기",
+            "끝기명": f"{self.half2}기",
+            "결산월": f"{self.fiscal:02d}",
+            "결산월1": str(self.fiscal),
         }

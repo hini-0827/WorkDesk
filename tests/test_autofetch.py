@@ -36,6 +36,17 @@ class CatalogTest(unittest.TestCase):
         v = p.values()
         self.assertEqual((v["기수"], v["예정확정"], v["부가세시작월"], v["부가세종료월"]), ("2", "확정", "10", "12"))
         self.assertEqual(v["연월"], "202603")
+        # 기간 (시작 ~ 끝): 부가세 과세표준증명 · 소득금액증명 · 표준재무제표증명
+        r = catalog.Period(2023, year2=2025, half1=2, half2=1, fiscal=6)
+        self.assertEqual(r.label("vat_range"), "2023_2기-2025_1기")
+        self.assertEqual(r.label("year_range"), "2023-2025")
+        self.assertEqual(r.label("fs"), "6월결산_2023-2025")
+        self.assertEqual(catalog.Period(2025).label("year_range"), "2025")
+        rv = r.values()
+        self.assertEqual((rv["시작연도"], rv["끝연도"], rv["시작기"], rv["끝기"], rv["결산월"]), ("2023", "2025", "2", "1", "06"))
+        self.assertEqual(catalog.get("ht_vat_base").period, "vat_range")
+        self.assertEqual(catalog.get("ht_income_cert").period, "year_range")
+        self.assertEqual(catalog.get("ht_fin_stmt").period, "fs")
 
 
 class FilesTest(unittest.TestCase):
@@ -123,6 +134,24 @@ class RecipeTest(unittest.TestCase):
                          ["12", "{사업자번호1}", "{사업자번호2}", "{사업자번호3}", "{주민번호}"])
         other = recipes.job_values(recipes.client_values("다라", "김", "2223344444"), catalog.Period(2025))
         self.assertEqual([recipes.resolve_step(s, other)["value"] for s in t[:3]], ["222", "33", "44444"])
+
+    def test_range_templatize(self):
+        # 시작 · 끝이 같은 해로 기록해도 먼저 나온 칸 = 시작, 다음 칸 = 끝
+        vals = recipes.job_values(self.cv, catalog.Period(2025, year2=2025, half1=1, half2=2))
+        steps = [{"do": "select", "sel": "#y1", "value": "2025", "text": "2025년"},
+                 {"do": "select", "sel": "#h1", "value": "1", "text": "1기"},
+                 {"do": "select", "sel": "#y2", "value": "2025", "text": "2025년"},
+                 {"do": "select", "sel": "#h2", "value": "2", "text": "2기"},
+                 {"do": "click", "sel": "#q", "text": "1"}]                       # 누르기 글자 '1'은 그대로
+        t = recipes.templatize(steps, vals, "vat_range")
+        self.assertEqual([s.get("value") for s in t[:4]], ["{시작연도}", "{시작기}", "{끝연도}", "{끝기}"])
+        self.assertEqual(t[4]["text"], "1")
+        other = recipes.job_values(self.cv, catalog.Period(2022, year2=2024, half1=2, half2=1))
+        self.assertEqual([recipes.resolve_step(s, other)["value"] for s in t[:4]], ["2022", "2", "2024", "1"])
+        fs = recipes.templatize([{"do": "select", "sel": "#m", "value": "12"},
+                                 {"do": "fill", "sel": "#a", "value": "2024"}, {"do": "fill", "sel": "#b", "value": "2024"}],
+                                recipes.job_values(self.cv, catalog.Period(2024, fiscal=12)), "fs")
+        self.assertEqual([s["value"] for s in fs], ["{결산월}", "{시작연도}", "{끝연도}"])
 
     def test_store(self):
         path = Path(tempfile.mkdtemp()) / recipes.RECIPE_FILE_NAME
