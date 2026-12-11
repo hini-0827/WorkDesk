@@ -1299,6 +1299,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertTrue(af.start_b.isEnabled())
         af.apply_fonts()                                               # 화면 설정 글꼴을 따름
         self.assertEqual(af.client_table.font().family(), self.app.font().family())
+        self.assertEqual(self.app.font("QAbstractItemView").family(), self.app.font().family())  # 표·목록도 같은 글꼴
+        self.assertEqual(self.app.font("QTreeWidget").family(), self.app.font().family())
         self.assertIn('font-family: "가나 글꼴"', theme.build_stylesheet("#FFFFFF", 10, "x", "가나 글꼴"))
         af.shutdown()
         self.app.processEvents()

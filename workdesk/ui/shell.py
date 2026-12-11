@@ -250,7 +250,7 @@ class MainWindow(QMainWindow):
         bl.addLayout(top)
         name = QLabel(os.path.basename(self.ctx.db.path))
         name.setWordWrap(True)
-        name.setStyleSheet("font-weight: 600;")
+        name.setStyleSheet(theme.weight_css(600))
         name.setToolTip(self.ctx.db.path)
         bl.addWidget(name)
         v.addWidget(box)

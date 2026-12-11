@@ -1,9 +1,10 @@
 """공통 색상·글꼴·스타일시트. 모든 화면이 이 값을 사용해 통일성을 유지한다."""
 from __future__ import annotations
 
+import re
 import sys
 
-from PySide6.QtGui import QFont
+from PySide6.QtGui import QFont, QFontDatabase
 from PySide6.QtWidgets import QApplication, QWidget
 
 # ── 색상: 흰색 바탕 + 'Cotton Candy' 팔레트(파란색 제외) ──────────────────
@@ -67,6 +68,46 @@ def font_family() -> str:
     return "Noto Sans CJK KR"
 
 
+CURRENT_FAMILY = ""
+_WEIGHTS: dict[str, set[int]] = {}
+
+# 앱 글꼴(QApplication.setFont)만으로는 Windows가 따로 정해 두는 표·목록·메뉴 글꼴이 바뀌지 않아
+# (기본 글꼴로 보임) 이 종류들에도 같은 글꼴을 직접 지정한다.
+CLASS_FONT_WIDGETS = ("QAbstractItemView", "QHeaderView", "QMenu", "QMenuBar", "QMessageBox", "QToolTip",
+                      "QStatusBar", "QComboBox", "QLineEdit", "QTabBar", "QGroupBox", "QCheckBox", "QRadioButton")
+
+
+def _family_weights(family: str) -> set[int]:
+    key = family.casefold()
+    if key not in _WEIGHTS:
+        ws: set[int] = set()
+        try:
+            for st in QFontDatabase.styles(family):
+                w = int(QFontDatabase.weight(family, st))
+                if w > 0:
+                    ws.add(w)
+        except Exception:  # noqa: BLE001
+            ws = set()
+        _WEIGHTS[key] = ws
+    return _WEIGHTS[key]
+
+
+def real_weight(w: int, family: str = "") -> int:
+    """글꼴에 실제로 있는 굵기 중 가장 가까운 것 (같으면 더 굵은 쪽).
+
+    맑은 고딕처럼 보통(400)·굵게(700)만 있는 글꼴에 600·800을 쓰면 Windows가 굵기를 흉내 내어
+    그리면서 글자가 번지고 깨져 보이므로, 있는 굵기로 바꿔 쓴다.
+    """
+    ws = _family_weights(family or CURRENT_FAMILY) if (family or CURRENT_FAMILY) else set()
+    if not ws or w in ws:
+        return w
+    return min(ws, key=lambda x: (abs(x - w), -x))
+
+
+def weight_css(w: int) -> str:
+    return f"font-weight: {real_weight(w)};"
+
+
 def _css_family(family: str) -> str:
     return '"' + str(family).replace('\\', '').replace('"', '') + '"'
 
@@ -80,6 +121,13 @@ def build_stylesheet(bg: str, pt: float, check_path: str, family: str = "") -> s
     arrow_path = (check_path.rsplit("/", 1)[0] + "/chev_down.png") if "/" in check_path else ""
     BG = bg  # noqa: N806
     px = base_px(pt)
+    css = _build_css(BG, px, check_path, arrow_path, family)
+    if family:
+        css = re.sub(r"font-weight: (\d+)", lambda m: f"font-weight: {real_weight(int(m.group(1)), family)}", css)
+    return css
+
+
+def _build_css(BG: str, px: int, check_path: str, arrow_path: str, family: str) -> str:  # noqa: N803
     return f"""
 * {{ color: {TEXT};{(" font-family: " + _css_family(family) + ";") if family else ""} }}
 QWidget#AppRoot, QWidget#PageRoot {{ background: {BG}; }}
@@ -239,14 +287,18 @@ QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {TEXT}; }}
 
 def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     """글꼴·글자 크기·배경색을 적용한다. 실행 중에 다시 불러도 즉시 반영된다."""
-    global BG
+    global BG, CURRENT_FAMILY
     from . import icons
     a = normalize_appearance(appearance or {})
     BG = a["bg"]
+    CURRENT_FAMILY = a["font_family"]
     check_path = icons.register_resources()
     font = make_font(a["font_family"], base_px(a["font_size"]))
     if app.font() != font:
         app.setFont(font)
+    for cls in CLASS_FONT_WIDGETS:
+        if app.font(cls) != font:
+            QApplication.setFont(font, cls)
     if app.style().name().lower() != "fusion":
         app.setStyle("Fusion")
     # 글꼴 이름도 스타일시트에 넣는다: 스타일시트로 크기·굵기를 정한 곳(왼쪽 탭 바·제목 등)이 예전 글꼴로

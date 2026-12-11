@@ -149,7 +149,7 @@ class UpdateDialog(QDialog):
         bar.setFixedHeight(24)
         bar.setStyleSheet(
             f"QProgressBar#UpdateProgress {{ border: none; border-radius: 6px; height: 24px; min-height: 24px;"
-            f" background: {theme.HOVER}; color: {theme.TEXT}; font-weight: 600; text-align: center; }}"
+            f" background: {theme.HOVER}; color: {theme.TEXT}; {theme.weight_css(600)} text-align: center; }}"
             f"QProgressBar#UpdateProgress::chunk {{ border-radius: 6px; background: {theme.PRIMARY_FILL_HOVER}; }}")
         self._progress.setBar(bar)
         self._progress.setCancelButtonText("취소")
