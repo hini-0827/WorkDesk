@@ -1272,6 +1272,12 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(af.store.path.parent, _P(db.path).parent)    # 데이터 파일과 같은 폴더
         af.refresh_docs()
         self.assertIn("기록됨", af_it.text(2))
+        # 서류 이름이 잘리지 않음
+        af.doc_tree.expandAll()
+        self.app.processEvents()
+        from PySide6.QtGui import QFontMetrics as _FM
+        longest = max(_FM(af.doc_tree.font()).horizontalAdvance(d.label) for d in _cat.DOCS)
+        self.assertGreater(af.doc_tree.header().sectionSize(0), longest)
         # 서류마다 기간: 체크한 서류 옆에서 고르고, 한꺼번에 맞추기
         vat_it = next(i for i in af_items if i.data(0, Qt.ItemDataRole.UserRole) == "ht_ret_vat")
         vat_w = af.pickers["ht_ret_vat"]

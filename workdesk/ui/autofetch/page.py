@@ -127,8 +127,8 @@ class AutoFetchPage(BasePage):
 
         top = QHBoxLayout()
         top.setSpacing(14)
-        top.addWidget(self._build_clients_card(), 5)
-        top.addWidget(self._build_docs_card(cfg), 4)
+        top.addWidget(self._build_clients_card(), 4)
+        top.addWidget(self._build_docs_card(cfg), 5)
         root.addLayout(top, 3)
         root.addWidget(self._build_run_card(), 2)
 
@@ -235,9 +235,12 @@ class AutoFetchPage(BasePage):
         tree = QTreeWidget()
         tree.setColumnCount(3)
         tree.setHeaderLabels(["서류", "기간", "단계"])
-        tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.Stretch)
+        # 서류 이름이 잘리지 않게: 이름 칸은 글자 길이만큼, 남는 폭은 마지막(단계) 칸이 가짐
+        tree.header().setStretchLastSection(True)
+        tree.header().setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         tree.header().setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
-        tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.ResizeToContents)
+        tree.header().setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        tree.setTextElideMode(Qt.TextElideMode.ElideNone)
         tree.setRootIsDecorated(True)
         saved = set(cfg.get("autofetch_docs") or [])
         for site in catalog.SITES:
@@ -248,6 +251,7 @@ class AutoFetchPage(BasePage):
                 s_item.addChild(g_item)
                 for d in catalog.docs_in(site, group):
                     it = QTreeWidgetItem([d.label, "", ""])
+                    it.setToolTip(0, d.label)
                     it.setData(0, DOC_ROLE, d.key)
                     it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
                     it.setCheckState(0, Qt.CheckState.Checked if d.key in saved else Qt.CheckState.Unchecked)
@@ -565,7 +569,8 @@ class AutoFetchPage(BasePage):
         self.doc_tree.blockSignals(True)
         for it in self._doc_items():
             vs = self.store.variants(it.data(0, DOC_ROLE))
-            it.setText(2, "기록됨 (" + "·".join(vs) + ")" if vs else "기록 필요")
+            it.setText(2, "기록됨" if vs else "기록 필요")
+            it.setToolTip(2, ("기록된 단계: " + " · ".join(vs)) if vs else "[단계 기록]으로 먼저 알려 주세요")
             it.setForeground(2, QColor(theme.TEXT_SUB if vs else theme.WARN))
         self.doc_tree.blockSignals(False)
 
