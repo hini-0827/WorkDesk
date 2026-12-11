@@ -132,7 +132,7 @@ class WhtTests(unittest.TestCase):
         tid = self.db.save_filing_target(FilingTarget(tax="원천세", name="수동상회", rep_name="박"))   # 직접 추가
         rows = W.rows_for_month(self.db, "2027-01")
         self.assertEqual([r.name for r in rows], ["가나", "다라", "수동상회"])
-        self.assertEqual(rows[0].record.kinds, ["근로", "사업"])               # 거래처 소득 종류로 미리 체크
+        self.assertEqual(rows[0].record.kinds, [])                             # 거래처 소득 종류와 연동 안 함 (직접 체크)
         self.assertTrue(rows[2].manual and rows[2].rep_name == "박")
         # 반기 업체(다라)는 매달 리스트에 보이지만 1월·7월 신고분이 아니면 신고·전달·납부 없음 · 집계 안 함 (아래로)
         jul = W.rows_for_month(self.db, "2027-07")
@@ -227,6 +227,10 @@ class WhtTests(unittest.TestCase):
         self.assertEqual(W.KINDS, ["근로", "일용", "사업", "퇴직", "기타", "이자배당"])
         self.db.set_client_filing_taxes(self.a, ["원천세"])           # 가나: 근로·사업 (거래처 소득 종류)
         self.db.set_client_filing_taxes(self.b, ["원천세"])           # 다라: 소득 종류 없음
+        self.assertEqual(W.ps_rows_for_month(self.db, "2027-01"), [])   # 거래처 소득 종류만으로는 안 올라옴
+        gana = next(r for r in W.rows_for_month(self.db, "2027-01") if r.name == "가나")
+        gana.record.kinds = ["근로", "사업"]                            # 원천세에서 직접 체크
+        self.db.save_filing_record(gana.record)
         ps = W.ps_rows_for_month(self.db, "2027-01")
         self.assertEqual([(r.name, r.kinds, r.derived) for r in ps], [("가나", ["근로", "사업"], True)])
         # 원천세에서 다라에 일용 체크 → 지급명세서에도 자동

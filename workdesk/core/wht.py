@@ -50,7 +50,7 @@ class WhtRow:
     target: FilingTarget
     client: Optional[Client]
     record: FilingRecord
-    saved: bool               # 이 달 기록이 저장돼 있는지 (아니면 거래처 정보로 미리 채운 상태)
+    saved: bool               # 이 달 기록이 저장돼 있는지 (아니면 아무것도 체크 안 된 빈 상태)
     half_off: bool = False    # 반기 신고 업체의 신고 달(1·7월)이 아닌 달: 소득 체크만, 신고·전달·납부 없음 · 집계 안 함
 
     @property
@@ -156,7 +156,8 @@ def rows_for_month(db, month: str, tax: str = "원천세", half_filter: bool = T
         rec = recs.get(t.id)
         saved = rec is not None
         if rec is None:
-            rec = FilingRecord(target_id=t.id, month=month, kinds=default_kinds(c) if c else [])
+            # 소득 종류(근로·일용·사업 …)는 그 달에 직접 체크한다 (거래처 등록의 소득 종류로 미리 체크하지 않음)
+            rec = FilingRecord(target_id=t.id, month=month, kinds=[])
         out.append(WhtRow(t, c, rec, saved, half_off=tax == "원천세" and is_half_off_month(c, month)))
     out.sort(key=lambda r: (r.excluded, r.half_off, "".join(r.name.split()).casefold()))
     return out

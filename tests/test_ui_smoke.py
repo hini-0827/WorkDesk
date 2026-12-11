@@ -837,7 +837,10 @@ class UiSmokeTest(unittest.TestCase):
         def ridx():
             return next(i for i, row in enumerate(wp.shown) if row.client and row.client.id == wid)
         r = ridx()
-        self.assertEqual(wp.table.item(r, FP.C_KIND0).checkState(), Qt.CheckState.Checked)     # 근로 미리 체크
+        self.assertEqual(wp.table.item(r, FP.C_KIND0).checkState(), Qt.CheckState.Unchecked)   # 거래처 소득 종류와 연동 안 함
+        wp.table.item(r, FP.C_KIND0).setCheckState(Qt.CheckState.Checked)          # 근로는 직접 체크
+        self.app.processEvents()
+        r = ridx()
         wp.set_payday(wp.shown[r], "25")
         self.app.processEvents()
         r = ridx()
