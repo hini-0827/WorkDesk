@@ -163,6 +163,10 @@ class Engine:
         self._proc: Optional[subprocess.Popen] = None
         self._browser_name = ""
         self._downloads: list = []
+        self._pdf_responses: list = []      # 사이트가 보내 준 PDF (보고서 화면이 PDF로 뜨는 경우)
+        self._print_frame = None
+        self._print_page = None
+        self._print_at = 0.0
         self._recording = False
         self._rec: list[dict] = []
         self._rec_values: dict[str, str] = {}
@@ -379,6 +383,15 @@ class Engine:
     def _watch_page(self, page) -> None:
         page.on("dialog", _accept_dialog)
         page.on("download", self._on_download)
+        page.on("response", self._on_response)
+
+    def _on_response(self, response) -> None:
+        try:
+            ct = (response.headers.get("content-type") or "").lower()
+        except Exception:  # noqa: BLE001
+            return
+        if "application/pdf" in ct:
+            self._pdf_responses.append(response)
 
     def _on_ctx_closed(self) -> None:
         if self._ctx is None and not self._recording and getattr(self, "_closed_noted", False):
@@ -512,6 +525,8 @@ class Engine:
         self._state()
 
     def _run_job(self, job: Job, folder: Path) -> None:
+        self._pdf_responses.clear()
+        self._print_frame = None
         i = 0
         while i < len(job.steps):
             if self._stop.is_set():
@@ -731,17 +746,34 @@ class Engine:
         self._log(f"저장: {target.name}")
 
     def _save_pdf(self, job: Job, folder: Path, part: str) -> None:
+        """서류 저장. 좋은 것부터:
+        1) 사이트가 보고서를 PDF 파일로 보내 줬으면 그 파일 그대로
+        2) 사이트의 [인쇄]가 인쇄하려던 화면(보고서 프레임)만 따로 열어 PDF로
+        3) 가장 최근 창을 인쇄 모양(인쇄용 꾸밈 적용)으로 PDF
+        """
+        stem = self._stem(job, part)
+        folder = self._target_dir(job, folder)
+        self._pump(max(self.settle_ms, 1200))          # 보고서가 다 그려지고 PDF가 다 받아질 때까지
+        data = self._take_site_pdf()
+        if data is None:
+            data = self._print_frame_pdf()
+        if data is not None:
+            target = files.unique_path(folder, stem, ".pdf")
+            target.write_bytes(data)
+            job.files.append(str(target))
+            self._log(f"저장: {target.name}")
+            return
         pages = self._pages_newest_first()
         if not pages:
             raise StepError("저장할 창이 없습니다.")
         page = pages[0]
+        pp, self._print_page = self._print_page, None
+        if pp is not None and pp in pages:
+            page = pp                            # 사이트가 인쇄하려던 창
         try:
             page.wait_for_load_state("load", timeout=20000)
         except Exception:  # noqa: BLE001
             pass
-        self._pump(max(self.settle_ms, 1200))          # 보고서 화면이 다 그려질 때까지
-        stem = self._stem(job, part)
-        folder = self._target_dir(job, folder)
         try:
             cdp = page.context.new_cdp_session(page)
             res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
@@ -758,6 +790,63 @@ class Engine:
             page.screenshot(path=str(target), full_page=True)
         job.files.append(str(target))
         self._log(f"저장: {target.name}")
+
+    def _take_site_pdf(self) -> Optional[bytes]:
+        cands = [r for r in reversed(self._pdf_responses) if str(getattr(r, "url", "")).startswith("http")]
+        self._pdf_responses.clear()
+        for resp in cands[:3]:                   # 가장 최근에 받은 PDF부터
+            try:
+                body = resp.body()
+                if body[:5] == b"%PDF-":
+                    return body
+            except Exception:  # noqa: BLE001
+                pass
+            try:                                 # 브라우저 PDF 보기 화면으로 열린 경우: 같은 로그인으로 다시 받기
+                r = self._ctx.request.get(resp.url, timeout=30000)
+                body = r.body()
+                if body[:5] == b"%PDF-":
+                    return body
+            except Exception as e:  # noqa: BLE001
+                self._log(f"사이트 PDF를 받지 못했습니다 ({_friendly(e)})")
+        return None
+
+    def _print_frame_pdf(self) -> Optional[bytes]:
+        """사이트가 인쇄하려던 프레임이 창 전체가 아니면, 그 내용만 새 창에 열어 PDF로."""
+        frame = self._print_frame
+        self._print_frame = None
+        if frame is None or time.monotonic() - self._print_at > 120:
+            return None
+        try:
+            if frame.is_detached():
+                return None
+            if frame.parent_frame is None:       # 창 전체 인쇄 → 그 창을 3)번 방식으로
+                self._print_page = frame.page
+                return None
+            url, html = frame.url, frame.content()
+        except Exception:  # noqa: BLE001
+            return None
+        tmp = None
+        try:
+            tmp = self._ctx.new_page()
+            if url.startswith("http"):
+                tmp.goto(url, wait_until="load", timeout=30000)
+            else:
+                base = frame.page.url
+                tmp.goto(base, wait_until="domcontentloaded", timeout=30000) if base.startswith("http") else None
+                tmp.set_content(html, wait_until="load", timeout=30000)
+            self._pump(800)
+            cdp = tmp.context.new_cdp_session(tmp)
+            res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+            return base64.b64decode(res["data"])
+        except Exception as e:  # noqa: BLE001
+            self._log(f"인쇄 화면만 따로 저장하지 못했습니다 ({_friendly(e)})")
+            return None
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     def _cmd_script(self, js: str) -> None:
         """점검(테스트)용: 가장 최근 창에서 스크립트 실행."""
@@ -802,7 +891,14 @@ class Engine:
         self._emit("rec_done", steps=steps, keep=keep and was)
         self._state()
 
-    def _on_record(self, _source, payload) -> None:
+    def _on_record(self, source, payload) -> None:
+        if isinstance(payload, dict) and payload.get("type") == "print":
+            # 사이트가 인쇄하려던 바로 그 화면(프레임)을 기억 → PDF 저장 때 그 내용만 저장
+            try:
+                self._print_frame = source.get("frame") if isinstance(source, dict) else getattr(source, "frame", None)
+            except Exception:  # noqa: BLE001
+                self._print_frame = None
+            self._print_at = time.monotonic()
         if not self._recording or not isinstance(payload, dict):
             return
         add_recorded(self._rec, payload)

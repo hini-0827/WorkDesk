@@ -285,6 +285,32 @@ class EngineBrowserTest(unittest.TestCase):
             wait_for("login_ok")
             self.assertFalse(wait_for("done")["stopped"])
 
+            # 보고서가 프레임 안에 있고 그 프레임의 [인쇄]를 누르면 → 프레임 내용만 PDF로 (도구모음 없이)
+            (site / "viewer.html").write_text(
+                "<html><body><div>도구모음 확대 축소</div><iframe id='rp' style='width:600px;height:300px' srcdoc=\""
+                "<html><body><h1>증명서본문</h1><button onclick='window.print()'>인쇄하기</button></body></html>"
+                "\"></iframe></body></html>", encoding="utf-8")
+            vsteps = [{"do": "goto", "url": (site / "viewer.html").as_uri()},
+                      {"do": "click", "sel": "", "text": "인쇄하기"}, {"do": "save_pdf"}]
+            eng.run([Job(5, "뷰어", "증명", vsteps, other, folder=str(out / "v"), save_date="d")], out)
+            while True:
+                k, d = events.get(timeout=60)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    vfile = d["files"][0]
+                if k == "done":
+                    break
+            self.assertTrue(vfile.endswith(".pdf"))
+            try:
+                from pypdf import PdfReader
+            except ImportError:
+                PdfReader = None
+            if PdfReader is not None:
+                text = "".join(pg.extract_text() or "" for pg in PdfReader(vfile).pages)
+                self.assertIn("증명서본문", text)
+                self.assertNotIn("도구모음", text)
+
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]
             eng.run([Job(3, "가", "서류", bad, other)], out)
