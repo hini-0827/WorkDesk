@@ -94,6 +94,16 @@ class Job:
     values: dict[str, str]
     period_label: str = ""
     files: list[str] = field(default_factory=list)
+    site_name: str = ""          # 로그인 확인에 쓰는 사이트 이름·주소 (비어 있으면 확인 안 함)
+    login_url: str = ""
+
+
+LOGIN_STATE_JS = r"""
+() => {
+  const t = (document.body && document.body.innerText) || '';
+  return {out: t.includes('로그아웃'), inn: /로그인/.test(t)};
+}
+"""
 
 
 class Engine:
@@ -354,10 +364,17 @@ class Engine:
         self._state()
         folder.mkdir(parents=True, exist_ok=True)
         stopped = False
+        checked_sites: set[str] = set()
         for job in jobs:
             if self._stop.is_set():
                 stopped = True
                 break
+            if job.login_url and job.login_url not in checked_sites:
+                checked_sites.add(job.login_url)
+                if not self._ensure_login(job):
+                    self._emit("item", id=job.id, status="중지됨", detail="", files=[])
+                    stopped = True
+                    break
             job.files = []
             self._emit("item", id=job.id, status="진행 중", detail="", files=[])
             try:
@@ -409,6 +426,57 @@ class Engine:
                 if d == "skip":
                     raise _SkipJob() from e
                 raise _StopAll() from e
+
+    # ---------------- 로그인 확인 ----------------
+    def _login_state(self) -> str:
+        """'in'(로그인됨) · 'out'(로그인 필요) · '?'(알 수 없음). 열린 모든 창·프레임의 보이는 글자로 판단."""
+        seen_login = False
+        for page in self._pages_newest_first():
+            for frame in _frames(page):
+                try:
+                    r = frame.evaluate(LOGIN_STATE_JS)
+                except Exception:  # noqa: BLE001
+                    continue
+                if r.get("out"):
+                    return "in"
+                seen_login = seen_login or bool(r.get("inn"))
+        return "out" if seen_login else "?"
+
+    def _ensure_login(self, job: Job) -> bool:
+        """그 사이트에 로그인되어 있는지 보고, 안 되어 있으면 로그인할 때까지 기다린다. False = 중지."""
+        main = self._main_page()
+        try:
+            main.goto(job.login_url, wait_until="domcontentloaded", timeout=60000)
+        except Exception as e:  # noqa: BLE001
+            self._log(f"{job.site_name} 을(를) 여는 중 문제: {_friendly(e)}")
+        self._pump(max(self.settle_ms, 1500))          # 첫 화면(머리글)이 그려질 때까지
+        if self._login_state() != "out":
+            return True
+        _drain(self._answers)
+        name = job.site_name or "사이트"
+        self._emit("login", site=name)
+        self._log(f"{name} 로그인을 기다리는 중…")
+        try:
+            main.bring_to_front()
+        except Exception:  # noqa: BLE001
+            pass
+        while True:
+            if self._stop.is_set() or self._ctx is None:
+                return False
+            try:
+                d = self._answers.get_nowait()
+            except queue.Empty:
+                d = ""
+            if d == "stop":
+                return False
+            if d in ("next", "skip", "retry"):
+                break
+            self._pump(1500)
+            if self._login_state() == "in":
+                self._log(f"{name} 로그인을 확인했습니다. 시작합니다.")
+                break
+        self._emit("login_ok", site=name)
+        return True
 
     def _ask(self, job: Job, index: int, text: str, pause: bool = False) -> str:
         _drain(self._answers)
@@ -635,6 +703,8 @@ def add_recorded(steps: list[dict], p: dict) -> None:
     """브라우저에서 받은 기록 한 건을 단계 목록에 붙인다 (Enter·변경이 겹치면 하나로)."""
     t = p.get("type")
     sel = p.get("sel") or ""
+    if any(m in sel.lower() for m in recipes.LOGIN_MARKERS):
+        return                                  # 로그인 창에서 한 것은 기록하지 않음
     if t == "click":
         steps.append({"do": "click", "sel": sel, "text": p.get("text") or ""})
     elif t == "fill":
@@ -655,7 +725,7 @@ def add_recorded(steps: list[dict], p: dict) -> None:
             steps.pop()
         steps.append({"do": "select", "sel": sel, "value": p.get("value") or "", "text": p.get("text") or ""})
     elif t == "secret":
-        steps.append({"do": "pause", "text": "비밀번호 입력칸 — 직접 입력한 뒤 [계속]을 눌러 주세요."})
+        steps.append({"do": "pause", "text": recipes.SECRET_TEXT})
 
 
 # ---------------- 도우미 ----------------

@@ -532,7 +532,8 @@ class AutoFetchPage(BasePage):
                 need_rrn = bool(recipes.needed_vars(steps) & RRN_VARS)
                 vals = recipes.job_values(self._client_values(c, need_rrn), per)
                 n += 1
-                jobs.append(Job(n, c.name, d.label, steps, vals, per.label(d.period)))
+                jobs.append(Job(n, c.name, d.label, steps, vals, per.label(d.period),
+                                site_name=catalog.site_name(d.site), login_url=catalog.site_url(d.site)))
         return jobs, missing
 
     def start_run(self) -> None:
@@ -617,7 +618,7 @@ class AutoFetchPage(BasePage):
         self.rec_lb.setText(
             f"<b>기록 중: {doc.label}</b> · 거래처 <b>{c.name}</b>"
             + (f" · 기간 {self.period().label(doc.period)}" if doc.period != "none" else "")
-            + "<br>열린 브라우저 창에서 평소처럼 메뉴를 눌러 발급까지 진행하세요. 증명서·신고서 화면이 뜨면 "
+            + "<br>로그인은 기록 전에 끝내 주세요 (로그인 과정은 기록하지 않습니다). 열린 브라우저 창에서 평소처럼 메뉴를 눌러 발급까지 진행하세요. 증명서·신고서 화면이 뜨면 "
               "[지금 화면 PDF로 저장]을 누르고(사이트의 내려받기 단추를 눌러도 저장 단계가 됩니다), 끝나면 [기록 저장].")
         self.steps_list.clear()
         self.lower.setCurrentWidget(self.steps_list)
@@ -683,6 +684,10 @@ class AutoFetchPage(BasePage):
             self._on_item(d)
         elif kind == "help":
             self._on_help(d)
+        elif kind == "login":
+            self._on_login_wait(d.get("site", ""))
+        elif kind == "login_ok":
+            self.help_box.hide()
         elif kind == "done":
             self._on_done(bool(d.get("stopped")))
         elif kind == "rec_step":
@@ -733,7 +738,17 @@ class AutoFetchPage(BasePage):
         self.help_lb.setText(f"{who} — {d.get('step', 0) + 1}단계 ({d.get('step_text', '')})<br>{d.get('text', '')}"
                              + ("" if pause else "<br>브라우저에서 직접 처리했다면 [이 단계 건너뛰기]로 다음 단계부터 이어 갑니다."))
         self.retry_b.setVisible(not pause)
+        self.skip_b.show()
         self.next_b.setText("계속" if pause else "이 단계 건너뛰기")
+        self.help_box.show()
+        QApplication.alert(self.window())
+
+    def _on_login_wait(self, site: str) -> None:
+        self.help_lb.setText(f"<b>{site}에 로그인되어 있지 않습니다.</b><br>열린 브라우저 창에서 로그인해 주세요. "
+                             "로그인되면 자동으로 이어서 시작합니다.")
+        self.retry_b.hide()
+        self.skip_b.hide()
+        self.next_b.setText("로그인 확인 없이 진행")
         self.help_box.show()
         QApplication.alert(self.window())
 

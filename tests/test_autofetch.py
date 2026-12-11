@@ -121,6 +121,24 @@ class RecipeTest(unittest.TestCase):
         add_recorded(st, {"type": "secret", "sel": "#pw"})
         self.assertEqual([s["do"] for s in st], ["fill", "press", "select", "click", "pause"])
         self.assertEqual(st[2]["value"], "2")
+        n = len(st)
+        add_recorded(st, {"type": "fill", "sel": "#mf_txppWframe_loginboxFrame_iptUserId", "value": "myid"})
+        self.assertEqual(len(st), n)                                             # 로그인 칸은 기록 안 함
+
+    def test_login_steps_removed(self):
+        old = [{"do": "goto", "url": "https://hometax.go.kr"},
+               {"do": "click", "sel": "#mf_wfHeader_group1503", "text": "로그인"},
+               {"do": "fill", "sel": "#mf_txppWframe_loginboxFrame_iptUserId", "value": "sk24071cta069"},
+               {"do": "pause", "text": recipes.SECRET_TEXT},
+               {"do": "click", "sel": "#mf_txppWframe_loginboxFrame_anchor25", "text": "로그인"},
+               {"do": "click", "sel": "#menu", "text": "증명·등록·신청"}]
+        path = Path(tempfile.mkdtemp()) / recipes.RECIPE_FILE_NAME
+        st = recipes.RecipeStore(path)
+        st.data["recipes"]["ht_bizreg"] = {"steps": old}
+        st.save()
+        again = recipes.RecipeStore(path)
+        self.assertEqual([s.get("sel") for s in again.get("ht_bizreg")], [None, "#menu"])
+        self.assertNotIn("sk24071cta069", path.read_text(encoding="utf-8"))   # 아이디도 파일에서 지워짐
 
 
 SITE = {
@@ -227,6 +245,17 @@ class EngineBrowserTest(unittest.TestCase):
             self.assertTrue(pdf.startswith(b"%PDF"))
             self.assertEqual(items[2]["status"], "실패")
             self.assertIn("주민번호", items[2]["detail"])
+
+            # 로그인 확인: 로그인 안 됨 → 안내 → 로그인되면 자동으로 시작
+            (site / "login.html").write_text(
+                "<html><body><a id='lg'>로그인</a><script>setTimeout(()=>{document.getElementById('lg')"
+                ".textContent='로그아웃'}, 2500)</script></body></html>", encoding="utf-8")
+            lj = Job(4, "가", "서류", [{"do": "wait", "ms": 10}], other,
+                     site_name="홈택스", login_url=(site / "login.html").as_uri())
+            eng.run([lj], out)
+            self.assertEqual(wait_for("login")["site"], "홈택스")
+            wait_for("login_ok")
+            self.assertFalse(wait_for("done")["stopped"])
 
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]

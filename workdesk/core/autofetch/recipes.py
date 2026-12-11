@@ -43,6 +43,25 @@ ALL_VARS = set(CLIENT_VARS) | {v for vs in PERIOD_VARS.values() for v in vs} | {
 
 _VAR_RE = re.compile(r"\{([^{}]+)\}")
 
+# 로그인(아이디·비밀번호·인증서 창)은 단계에 넣지 않는다: 반복할 때는 이미 로그인된 상태라 그 칸이 없고,
+# 아이디 같은 값이 파일에 남지 않게 하려는 것.
+SECRET_TEXT = "비밀번호 입력칸 — 직접 입력한 뒤 [계속]을 눌러 주세요."
+LOGIN_MARKERS = ("login", "xwup", "dscert", "anysign", "magicline")
+LOGIN_TEXTS = {"로그인", "로그아웃", "인증서 로그인", "아이디 로그인", "공동·금융인증서", "공동인증서", "금융인증서"}
+
+
+def is_login_step(s: dict) -> bool:
+    sel = (s.get("sel") or "").lower()
+    if any(m in sel for m in LOGIN_MARKERS):
+        return True
+    if s.get("do") == "click" and (s.get("text") or "").strip() in LOGIN_TEXTS:
+        return True
+    return s.get("do") == "pause" and s.get("text") == SECRET_TEXT
+
+
+def clean_steps(steps: list[dict]) -> list[dict]:
+    return [s for s in steps if not is_login_step(s)]
+
 
 class MissingValue(Exception):
     """거래처에 필요한 값(예: 주민번호)이 없음."""
@@ -128,7 +147,7 @@ def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "no
                         s["sel"] = ""
                     break
         out.append(s)
-    return out
+    return clean_steps(out)
 
 
 # ---------------- 저장 ----------------
@@ -152,7 +171,19 @@ class RecipeStore:
             if isinstance(d, dict) and isinstance(d.get("recipes"), dict):
                 self.data = d
         except (OSError, ValueError):
-            pass
+            return
+        changed = False                       # 예전에 기록된 로그인 단계는 지운다
+        for r in self.recipes.values():
+            steps = r.get("steps") or []
+            kept = clean_steps(steps)
+            if len(kept) != len(steps):
+                r["steps"] = kept
+                changed = True
+        if changed:
+            try:
+                self.save()
+            except OSError:
+                pass
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
