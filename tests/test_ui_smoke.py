@@ -87,7 +87,7 @@ class UiSmokeTest(unittest.TestCase):
         win = MainWindow(ctx, LockFile(db))
         win.show()
         self.app.processEvents()
-        home, schedule, tasks, clients, recv, memo_page, filing_page = win.pages
+        home, schedule, tasks, clients, recv, memo_page, filing_page, autofetch_page = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -363,7 +363,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리", "메모", "신고 관리"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리", "메모", "신고 관리", "자동 발급"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
@@ -1237,6 +1237,68 @@ class UiSmokeTest(unittest.TestCase):
         # 미수 관리 체크 칸도 다른 탭과 같은 둥근 체크 상자
         from workdesk.ui.widgets import CenterCheckDelegate
         self.assertIsInstance(recv.table.itemDelegateForColumn(0), CenterCheckDelegate)
+        # 자동 발급: 거래처·서류 고르기, 기록된 단계로 작업 만들기, 작업자 알림 반영 (브라우저는 띄우지 않음)
+        from pathlib import Path as _P
+        from workdesk.core.autofetch import catalog as _cat
+        win.switch_to(win.pages.index(autofetch_page))
+        af = autofetch_page
+        af.reload_clients()
+        self.assertGreater(af.client_table.rowCount(), 0)
+        af_cid = af._client_id_at(0)
+        af.client_table.item(0, 0).setCheckState(Qt.CheckState.Checked)
+        self.assertEqual(af.checked, {af_cid})
+        af.client_search.setText("없는거래처이름")
+        self.assertEqual(af.client_table.rowCount(), 0)
+        af.client_search.clear()
+        af.kind_seg.set_value("법인")
+        af.apply_client_filter()
+        af.kind_seg.set_value("전체")
+        af.show_inactive.setChecked(True)
+        self.assertEqual(af.checked, {af_cid})                       # 걸러 보여도 체크는 유지
+        af_items = af._doc_items()
+        self.assertEqual(len(af_items), len(_cat.DOCS))
+        for it in af_items:
+            it.setCheckState(0, Qt.CheckState.Unchecked)
+        af_it = next(i for i in af_items if i.data(0, Qt.ItemDataRole.UserRole) == "ht_bizreg")
+        af_it.setCheckState(0, Qt.CheckState.Checked)
+        self.assertEqual([d.key for d in af.checked_docs()], ["ht_bizreg"])
+        self.assertIn("기록 필요", af_it.text(1))
+        self.assertEqual(af.build_jobs(), ([], [(db.get_client(af_cid).name, "사업자등록증명")]))
+        af.store.put("ht_bizreg", [{"do": "goto", "url": "https://hometax.go.kr"},
+                                   {"do": "fill", "sel": "#b", "value": "{사업자번호}"}, {"do": "save_pdf"}])
+        self.assertEqual(af.store.path.parent, _P(db.path).parent)    # 데이터 파일과 같은 폴더
+        af.refresh_docs()
+        self.assertIn("기록됨", af_it.text(1))
+        af_jobs, af_missing = af.build_jobs()
+        self.assertEqual((len(af_jobs), af_missing), (1, []))
+        self.assertEqual(af_jobs[0].values["사업자번호"], db.get_client(af_cid).biz_no)
+        self.assertEqual(af.today_folder().name, date.today().isoformat())
+        af.jobs = {j.id: j for j in af_jobs}
+        af.result_table.setRowCount(1)
+        af.job_rows = {1: 0}
+        af.print_after = False
+        af._on_event("item", {"id": 1, "status": "진행 중", "detail": "", "files": []})
+        af._on_event("help", {"id": 1, "step": 1, "text": "못 찾음", "step_text": "입력", "pause": False})
+        self.assertFalse(af.help_box.isHidden())
+        af.answer("skip")
+        self.assertTrue(af.help_box.isHidden())
+        af_pdf = os.path.join(tmp, "x.pdf")
+        with open(af_pdf, "wb") as fh:
+            fh.write(b"%PDF-1.4")
+        af._on_event("item", {"id": 1, "status": "완료", "detail": "", "files": [af_pdf]})
+        self.assertEqual(af._row_files(0), [af_pdf])
+        self.assertEqual(af.run_files, [af_pdf])
+        af._on_event("done", {"stopped": False})
+        self.assertIn("완료 1", af.summary_lb.text())
+        af._on_event("rec_step", {"steps": [{"do": "goto", "url": "u"}, {"do": "save_pdf"}]})
+        self.assertEqual(af.steps_list.count(), 2)
+        af._on_event("log", {"text": "안내"})
+        af._on_event("state", {"browser": True, "busy": False, "recording": False})
+        self.assertEqual(af.open_b.text(), "브라우저 다시 열기")
+        self.assertTrue(af.start_b.isEnabled())
+        af.shutdown()
+        self.app.processEvents()
+
         # 업데이트 알림 창
         from workdesk.core.updater import ReleaseInfo
         from workdesk.ui.update import UpdateDialog

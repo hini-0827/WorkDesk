@@ -23,6 +23,7 @@ from .tasks.page import TasksPage
 from .filings.page import FilingPage
 from .memos.page import MemoPage
 from .receivables.page import ReceivablesPage
+from .autofetch.page import AutoFetchPage
 from .widgets import AppContext, BasePage, label
 
 
@@ -85,6 +86,7 @@ PAGES: list[PageSpec] = [
     PageSpec("receivables", "미수 관리", "receipt", ReceivablesPage),
     PageSpec("memos", "메모", "note", MemoPage),
     PageSpec("filings", "신고 관리", "file", FilingPage),
+    PageSpec("autofetch", "자동 발급", "download", AutoFetchPage),
     # PageSpec("filing", "신고 관리", "file", FilingPage),   ← 추후 탭 추가 예시
 ]
 

@@ -1,0 +1,212 @@
+"""서류별 '단계' 저장과 변수 치환.
+
+단계는 한 거래처로 한 번 기록해 두면, 거래처마다 달라지는 값(사업자번호·주민번호·상호·기간 등)을
+{변수}로 바꿔 저장해 두고 모든 거래처에 반복한다.
+
+단계 한 줄(dict)의 종류 (do):
+  goto      {"url"}                              주소로 이동 (첫 화면)
+  click     {"sel", "text", "download"?}         누르기 (download=True 이면 받은 파일을 저장)
+  fill      {"sel", "value"}                     입력칸에 값 넣기
+  select    {"sel", "value", "text"?}            목록에서 고르기
+  press     {"sel", "key"}                       키 누르기 (Enter 등)
+  wait      {"ms"}                               기다리기
+  pause     {"text"}                             사람이 직접 처리하고 [계속]을 누를 때까지 멈춤
+  save_pdf  {"name"?}                            지금 보이는 (가장 최근에 열린) 창을 PDF로 저장
+  close_popups                                   첫 창만 남기고 나머지 창 닫기
+
+파일은 데이터 파일과 같은 폴더(동기화 폴더)에 두어 여러 컴퓨터에서 같이 쓴다. GitHub에는 올리지 않는다.
+"""
+from __future__ import annotations
+
+import json
+import re
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from . import catalog
+
+RECIPE_FILE_NAME = "OFFICE_자동발급_단계.json"
+VARIANTS = ("공통", "법인", "개인")
+CORP_TYPES = ("법인", "공익법인")
+
+CLIENT_VARS = ["사업자번호", "사업자번호-", "주민번호", "주민번호-", "주민앞", "주민뒤",
+               "법인번호", "법인번호-", "상호", "대표자", "거래처코드"]
+# 기간 종류별로 기록할 때 {변수}로 바꿀 기간 값
+PERIOD_VARS = {
+    "none": [],
+    "year": ["연도", "전년도"],
+    "vat": ["부가세기간", "연도", "예정확정", "부가세시작월", "부가세종료월"],
+    "month": ["연월", "연도", "월"],
+}
+ALL_VARS = set(CLIENT_VARS) | {v for vs in PERIOD_VARS.values() for v in vs} | {"월1", "기수", "반기시작월"}
+
+_VAR_RE = re.compile(r"\{([^{}]+)\}")
+
+
+class MissingValue(Exception):
+    """거래처에 필요한 값(예: 주민번호)이 없음."""
+
+    def __init__(self, name: str):
+        super().__init__(name)
+        self.name = name
+
+
+# ---------------- 거래처·기간 → 변수 ----------------
+def _dash_biz(b: str) -> str:
+    return f"{b[:3]}-{b[3:5]}-{b[5:]}" if len(b) == 10 else b
+
+
+def client_values(name: str, rep_name: str, biz_no: str, rrn: str = "", corp_no: str = "",
+                  code: str = "") -> dict[str, str]:
+    biz = re.sub(r"\D", "", biz_no or "")
+    rrn = re.sub(r"\D", "", rrn or "")
+    corp = re.sub(r"\D", "", corp_no or "")
+    v = {"상호": name or "", "대표자": rep_name or "", "거래처코드": code or "",
+         "사업자번호": biz, "사업자번호-": _dash_biz(biz)}
+    if rrn:
+        v.update({"주민번호": rrn, "주민번호-": f"{rrn[:6]}-{rrn[6:]}", "주민앞": rrn[:6], "주민뒤": rrn[6:]})
+    if corp:
+        v.update({"법인번호": corp, "법인번호-": f"{corp[:6]}-{corp[6:]}" if len(corp) == 13 else corp})
+    return {k: s for k, s in v.items() if s}
+
+
+def job_values(client: dict[str, str], period: catalog.Period) -> dict[str, str]:
+    out = dict(period.values())
+    out.update(client)
+    return out
+
+
+# ---------------- 치환 ----------------
+def fill_in(text, values: dict[str, str]):
+    """'{사업자번호}' 같은 변수를 실제 값으로. 값이 없으면 MissingValue."""
+    if not isinstance(text, str) or "{" not in text:
+        return text
+
+    def rep(m):
+        name = m.group(1)
+        if name not in ALL_VARS:
+            return m.group(0)
+        if not values.get(name):
+            raise MissingValue(name)
+        return values[name]
+
+    return _VAR_RE.sub(rep, text)
+
+
+def resolve_step(step: dict, values: dict[str, str]) -> dict:
+    return {k: fill_in(v, values) for k, v in step.items()}
+
+
+def needed_vars(steps: list[dict]) -> set[str]:
+    out: set[str] = set()
+    for s in steps:
+        for v in s.values():
+            if isinstance(v, str):
+                out |= {m for m in _VAR_RE.findall(v) if m in ALL_VARS}
+    return out
+
+
+def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "none") -> list[dict]:
+    """기록한 단계에서 그 거래처·기간의 값을 {변수}로 바꾼다 (값 전체가 같을 때만).
+
+    누르기 단계의 글자가 거래처 값(상호 등)이면, 그 줄의 위치(sel)는 거래처마다 달라지므로 지우고 글자로 찾는다.
+    """
+    order = CLIENT_VARS + PERIOD_VARS.get(period_kind, [])
+    pairs = [(n, values[n]) for n in order if len(values.get(n, "")) >= 2]
+    out = []
+    for s in steps:
+        s = dict(s)
+        for field in ("value", "text"):
+            val = s.get(field)
+            if not isinstance(val, str) or not val:
+                continue
+            for name, real in pairs:
+                if val.strip() == real:
+                    s[field] = "{" + name + "}"
+                    if field == "text" and name in CLIENT_VARS and s.get("do") == "click":
+                        s["sel"] = ""
+                    break
+        out.append(s)
+    return out
+
+
+# ---------------- 저장 ----------------
+def recipe_key(doc_key: str, variant: str = "공통") -> str:
+    return doc_key if variant in ("", "공통") else f"{doc_key}@{variant}"
+
+
+def variant_for(client_type: str) -> str:
+    return "법인" if client_type in CORP_TYPES else "개인"
+
+
+class RecipeStore:
+    def __init__(self, path: str | Path):
+        self.path = Path(path)
+        self.data: dict = {"version": 1, "recipes": {}}
+        self.load()
+
+    def load(self) -> None:
+        try:
+            d = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(d, dict) and isinstance(d.get("recipes"), dict):
+                self.data = d
+        except (OSError, ValueError):
+            pass
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(self.path)
+
+    @property
+    def recipes(self) -> dict:
+        return self.data["recipes"]
+
+    def get(self, doc_key: str, variant: str = "공통") -> Optional[list[dict]]:
+        r = self.recipes.get(recipe_key(doc_key, variant))
+        return list(r["steps"]) if r and r.get("steps") else None
+
+    def for_client(self, doc_key: str, client_type: str) -> Optional[list[dict]]:
+        """거래처 구분(법인·개인)에 맞는 단계, 없으면 공통 단계."""
+        return self.get(doc_key, variant_for(client_type)) or self.get(doc_key)
+
+    def variants(self, doc_key: str) -> list[str]:
+        return [v for v in VARIANTS if self.get(doc_key, v)]
+
+    def put(self, doc_key: str, steps: list[dict], variant: str = "공통") -> None:
+        self.load()                       # 다른 컴퓨터에서 바꾼 내용 위에 덮어쓰지 않게
+        self.recipes[recipe_key(doc_key, variant)] = {
+            "steps": steps, "updated": datetime.now().strftime("%Y-%m-%d %H:%M")}
+        self.save()
+
+    def remove(self, doc_key: str, variant: str = "공통") -> None:
+        self.load()
+        self.recipes.pop(recipe_key(doc_key, variant), None)
+        self.save()
+
+
+def describe(step: dict) -> str:
+    """단계 한 줄을 사람이 읽을 수 있게."""
+    do = step.get("do", "")
+    what = step.get("text") or step.get("sel") or ""
+    if do == "goto":
+        return f"이동  {step.get('url', '')}"
+    if do == "click":
+        return f"누르기  {what}" + ("  → 파일 저장" if step.get("download") else "")
+    if do == "fill":
+        return f"입력  {step.get('value', '')}  ({step.get('sel', '')})"
+    if do == "select":
+        return f"선택  {step.get('text') or step.get('value', '')}"
+    if do == "press":
+        return f"키  {step.get('key', '')}"
+    if do == "wait":
+        return f"기다리기  {step.get('ms', 0)}ms"
+    if do == "pause":
+        return f"직접 처리  {step.get('text', '')}"
+    if do == "save_pdf":
+        return "PDF 저장" + (f"  ({step['name']})" if step.get("name") else "")
+    if do == "close_popups":
+        return "다른 창 닫기"
+    return do

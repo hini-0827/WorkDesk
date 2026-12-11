@@ -39,6 +39,7 @@ jobs:
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name WorkDesk
+          --collect-all playwright
           main.py
 
       - name: 실행 파일 확인

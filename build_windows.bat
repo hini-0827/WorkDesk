@@ -24,7 +24,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo Building WorkDesk.exe (takes a few minutes)...
-".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name WorkDesk main.py
+".venv\Scripts\python.exe" -m PyInstaller --noconfirm --clean --onefile --windowed --name WorkDesk --collect-all playwright main.py
 if errorlevel 1 (
     echo Build failed.
     pause

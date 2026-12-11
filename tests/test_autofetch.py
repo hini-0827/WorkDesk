@@ -1,0 +1,248 @@
+"""자동 발급: 서류 목록·파일 이름·단계 저장·변수 치환, (선택) 실제 브라우저로 기록·반복 점검.
+
+실제 브라우저 점검은 WORKDESK_TEST_BROWSER=1 일 때만 (Chrome·playwright 필요).
+"""
+import os
+import queue
+import sys
+import tempfile
+import time
+import unittest
+from datetime import date
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from workdesk.core.autofetch import catalog, files, recipes  # noqa: E402
+from workdesk.core.autofetch.engine import Engine, Job, add_recorded  # noqa: E402
+
+
+class CatalogTest(unittest.TestCase):
+    def test_docs(self):
+        keys = [d.key for d in catalog.DOCS]
+        self.assertEqual(len(keys), len(set(keys)))
+        for d in catalog.DOCS:
+            self.assertIn(d.site, catalog.SITES)
+            self.assertIn(d.period, catalog.PERIOD_KINDS)
+        self.assertEqual(catalog.groups("hometax"), ["민원증명", "신고서·접수증", "납부서", "신고자료"])
+        self.assertEqual(catalog.get("ht_bizreg").label, "사업자등록증명")
+
+    def test_period(self):
+        p = catalog.Period(2026, 3, "2기 확정")
+        self.assertEqual(p.label("vat"), "2026_2기확정")
+        self.assertEqual(p.label("month"), "2026-03")
+        self.assertEqual(p.label("year"), "2026")
+        self.assertEqual(p.label("none"), "")
+        v = p.values()
+        self.assertEqual((v["기수"], v["예정확정"], v["부가세시작월"], v["부가세종료월"]), ("2", "확정", "10", "12"))
+        self.assertEqual(v["연월"], "202603")
+
+
+class FilesTest(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(files.safe_part('(주)가나:다/라 '), "(주)가나 다 라")
+        self.assertEqual(files.file_stem("(주)가나", "납세증명서(국세완납)", ""), "(주)가나_납세증명서(국세완납)")
+        self.assertEqual(files.file_stem("가나", "부가세 신고서", "2026_1기예정", "접수증"),
+                         "가나_부가세 신고서_접수증_2026_1기예정")
+        tmp = Path(tempfile.mkdtemp())
+        folder = files.day_folder(tmp, date(2026, 12, 11))
+        self.assertEqual(folder.name, "2026-12-11")
+        folder.mkdir()
+        a = files.unique_path(folder, "가나_증명", ".pdf")
+        a.write_bytes(b"x")
+        b = files.unique_path(folder, "가나_증명", "pdf")
+        self.assertEqual(b.name, "가나_증명 (2).pdf")
+
+
+class RecipeTest(unittest.TestCase):
+    def setUp(self):
+        self.cv = recipes.client_values("(주)가나", "홍길동", "123-45-67890", "8001011234567", "1101111234567", "A01")
+
+    def test_values(self):
+        cv = self.cv
+        self.assertEqual(cv["사업자번호"], "1234567890")
+        self.assertEqual(cv["사업자번호-"], "123-45-67890")
+        self.assertEqual(cv["주민앞"], "800101")
+        self.assertEqual(cv["법인번호-"], "110111-1234567")
+        no_rrn = recipes.client_values("가", "나", "1234567890")
+        self.assertNotIn("주민번호", no_rrn)
+
+    def test_fill_and_templatize(self):
+        vals = recipes.job_values(self.cv, catalog.Period(2025, 1, "1기 확정"))
+        steps = [
+            {"do": "goto", "url": "https://hometax.go.kr"},
+            {"do": "fill", "sel": "#biz", "value": "1234567890"},
+            {"do": "fill", "sel": "#rrn", "value": "800101-1234567"},
+            {"do": "select", "sel": "#yr", "value": "2025", "text": "2025년"},
+            {"do": "select", "sel": "#term", "value": "1기 확정", "text": "1기 확정"},
+            {"do": "click", "sel": "#grid_row_3", "text": "(주)가나"},
+            {"do": "click", "sel": "#btn", "text": "조회"},
+        ]
+        t = recipes.templatize(steps, vals, "vat")
+        self.assertEqual(t[1]["value"], "{사업자번호}")
+        self.assertEqual(t[2]["value"], "{주민번호-}")
+        self.assertEqual(t[3]["value"], "{연도}")
+        self.assertEqual(t[4]["value"], "{부가세기간}")
+        self.assertEqual((t[5]["text"], t[5]["sel"]), ("{상호}", ""))        # 줄 위치 대신 상호로 찾기
+        self.assertEqual(t[6], steps[6])
+        self.assertEqual(recipes.needed_vars(t), {"사업자번호", "주민번호-", "연도", "부가세기간", "상호"})
+        other = recipes.job_values(recipes.client_values("다라", "김", "2222222222"), catalog.Period(2026, 1, "2기 예정"))
+        self.assertEqual(recipes.resolve_step(t[1], other)["value"], "2222222222")
+        self.assertEqual(recipes.resolve_step(t[4], other)["value"], "2기 예정")
+        with self.assertRaises(recipes.MissingValue) as cm:
+            recipes.resolve_step(t[2], other)                                 # 주민번호 없는 거래처
+        self.assertEqual(cm.exception.name, "주민번호-")
+        self.assertEqual(recipes.fill_in("{모르는말}", other), "{모르는말}")
+
+    def test_store(self):
+        path = Path(tempfile.mkdtemp()) / recipes.RECIPE_FILE_NAME
+        st = recipes.RecipeStore(path)
+        self.assertIsNone(st.get("ht_bizreg"))
+        st.put("ht_bizreg", [{"do": "goto", "url": "u"}])
+        st.put("ht_bizreg", [{"do": "goto", "url": "corp"}], "법인")
+        st2 = recipes.RecipeStore(path)
+        self.assertEqual(st2.for_client("ht_bizreg", "법인")[0]["url"], "corp")
+        self.assertEqual(st2.for_client("ht_bizreg", "공익법인")[0]["url"], "corp")
+        self.assertEqual(st2.for_client("ht_bizreg", "개인")[0]["url"], "u")
+        self.assertEqual(st2.variants("ht_bizreg"), ["공통", "법인"])
+        st2.remove("ht_bizreg", "법인")
+        self.assertEqual(recipes.RecipeStore(path).variants("ht_bizreg"), ["공통"])
+        for s in [{"do": d} for d in ("goto", "click", "fill", "select", "press", "wait", "pause", "save_pdf",
+                                       "close_popups", "x")]:
+            self.assertIsInstance(recipes.describe(s), str)
+
+    def test_add_recorded(self):
+        st = []
+        add_recorded(st, {"type": "press", "sel": "#q", "value": "123", "key": "Enter"})
+        add_recorded(st, {"type": "fill", "sel": "#q", "value": "123"})          # Enter 뒤에 온 변경은 겹침
+        add_recorded(st, {"type": "select", "sel": "#s", "value": "1", "text": "가"})
+        add_recorded(st, {"type": "select", "sel": "#s", "value": "2", "text": "나"})  # 같은 목록은 마지막만
+        add_recorded(st, {"type": "click", "sel": "", "text": "조회"})
+        add_recorded(st, {"type": "secret", "sel": "#pw"})
+        self.assertEqual([s["do"] for s in st], ["fill", "press", "select", "click", "pause"])
+        self.assertEqual(st[2]["value"], "2")
+
+
+SITE = {
+    "main.html": """<html><body><h1>메인</h1><a id="menu1" href="form.html">증명 발급</a></body></html>""",
+    "form.html": """<html><body>
+<input id="biz" type="text"><select id="yr"><option>2024</option><option>2025</option></select>
+<span id="btnSearch" onclick="show()" style="cursor:pointer">조회</span>
+<div id="out"></div>
+<script>
+function show(){
+  const v=document.getElementById('biz').value, y=document.getElementById('yr').value;
+  document.getElementById('out').innerHTML =
+    '<div class="row" onclick="pick(this)">'+(v==='1234567890'?'(주)가나':'다라상회')+'</div>'+
+    '<button id="issue" onclick="issue()">발급</button>'+
+    '<a id="dl" download="증명.pdf" href="data:application/pdf;base64,JVBERi0xLjQK">내려받기</a>';
+  window._y = y;
+}
+function pick(el){ el.style.background='pink'; window._picked = el.textContent; }
+function issue(){ const w = window.open('report.html?y='+window._y+'&n='+encodeURIComponent(window._picked||''), '_blank'); }
+</script></body></html>""",
+    "report.html": """<html><body><h2>증명서</h2><p id="who"></p>
+<script>document.getElementById('who').textContent = location.search;</script></body></html>""",
+}
+
+
+@unittest.skipUnless(os.environ.get("WORKDESK_TEST_BROWSER") == "1", "실제 브라우저 점검은 WORKDESK_TEST_BROWSER=1 일 때만")
+class EngineBrowserTest(unittest.TestCase):
+    def test_record_and_replay(self):
+        tmp = Path(tempfile.mkdtemp())
+        site = tmp / "site"
+        site.mkdir()
+        for name, html in SITE.items():
+            (site / name).write_text(html, encoding="utf-8")
+        events: "queue.Queue" = queue.Queue()
+        eng = Engine(lambda k, d: events.put((k, d)), tmp / "profile", headless=os.environ.get("WORKDESK_TEST_HEADED") != "1", channels=("chrome",),
+                     step_timeout_ms=4000, settle_ms=150, download_timeout_ms=8000)
+
+        def wait_for(kind, timeout=30):
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                try:
+                    k, d = events.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if k == "error":
+                    raise AssertionError(d)
+                if k == kind:
+                    return d
+            raise AssertionError(f"{kind} 없음")
+
+        main = (site / "main.html").as_uri()
+        cv = recipes.client_values("(주)가나", "홍길동", "1234567890")
+        per = catalog.Period(2025)
+        vals = recipes.job_values(cv, per)
+        try:
+            eng.record_start(main, vals, "year")
+            wait_for("rec_step")
+            # 사람이 하는 것처럼: 메뉴 → 사업자번호 입력 → 연도 선택 → 조회 → 줄 선택 → 발급(새 창) → PDF 저장 → 내려받기
+            eng._send("script", "document.getElementById('menu1').click()")
+            time.sleep(1.0)
+            eng._send("script", "const b=document.getElementById('biz'); b.value='1234567890';"
+                                "b.dispatchEvent(new Event('change',{bubbles:true}));"
+                                "const s=document.getElementById('yr'); s.value='2025';"
+                                "s.dispatchEvent(new Event('change',{bubbles:true}));"
+                                "document.getElementById('btnSearch').click();"
+                                "document.querySelector('.row').click();"
+                                "document.getElementById('issue').click();")
+            time.sleep(1.0)
+            eng.record_add({"do": "save_pdf", "name": "증명서"})
+            eng._send("script", "1")       # 새 창에서 실행(아무것도 안 함)
+            eng.record_add({"do": "close_popups"})
+            eng._send("script", "document.getElementById('dl').click()")
+            time.sleep(1.0)
+            eng.record_stop(True)
+            done = wait_for("rec_done")
+            steps = done["steps"]
+            kinds = [s["do"] for s in steps]
+            self.assertEqual(kinds, ["goto", "click", "fill", "select", "click", "click", "click", "save_pdf",
+                                     "close_popups", "click"], steps)
+            self.assertEqual(steps[2]["value"], "{사업자번호}")
+            self.assertEqual(steps[3]["value"], "{연도}")
+            self.assertEqual(steps[5]["text"], "{상호}")
+            self.assertTrue(steps[9].get("download"))
+
+            # 다른 거래처·연도로 반복
+            other = recipes.job_values(recipes.client_values("다라상회", "김", "2222222222"), catalog.Period(2024))
+            out = tmp / "out"
+            jobs = [Job(1, "다라상회", "사업자등록증명", steps, other, "2024"),
+                    Job(2, "주민없음", "소득금액증명", [{"do": "fill", "sel": "#x", "value": "{주민번호}"}], other)]
+            eng.run(jobs, out)
+            items = {}
+            while True:
+                k, d = events.get(timeout=60)
+                if k == "item" and d["status"] not in ("진행 중",):
+                    items[d["id"]] = d
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "done":
+                    break
+            self.assertEqual(items[1]["status"], "완료", items[1])
+            names = sorted(Path(f).name for f in items[1]["files"])
+            self.assertEqual(names, ["다라상회_사업자등록증명_2024.pdf", "다라상회_사업자등록증명_증명서_2024.pdf"])
+            pdf = (out / "다라상회_사업자등록증명_증명서_2024.pdf").read_bytes()
+            self.assertTrue(pdf.startswith(b"%PDF"))
+            self.assertEqual(items[2]["status"], "실패")
+            self.assertIn("주민번호", items[2]["detail"])
+
+            # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
+            bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]
+            eng.run([Job(3, "가", "서류", bad, other)], out)
+            h = wait_for("help")
+            self.assertEqual(h["step"], 1)
+            eng.answer("skip")
+            while True:
+                k, d = events.get(timeout=30)
+                if k == "item" and d["status"] != "진행 중":
+                    self.assertEqual(d["status"], "건너뜀")
+                if k == "done":
+                    break
+        finally:
+            eng.shutdown()
+
+
+if __name__ == "__main__":
+    unittest.main()

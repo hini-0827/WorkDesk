@@ -12,5 +12,5 @@ if [ "$1" = "run" ]; then
 fi
 .venv/bin/python -m pip install -q pyinstaller
 .venv/bin/python -m unittest discover -s tests -q
-.venv/bin/python -m PyInstaller --noconfirm --clean --windowed --name WorkDesk main.py
+.venv/bin/python -m PyInstaller --noconfirm --clean --windowed --name WorkDesk --collect-all playwright main.py
 echo "완료: dist/WorkDesk.app"

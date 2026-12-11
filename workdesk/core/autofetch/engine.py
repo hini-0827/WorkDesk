@@ -1,0 +1,702 @@
+"""브라우저를 움직여 단계를 실행하는 작업자.
+
+- Playwright(동기 API)로 이 컴퓨터의 Microsoft Edge(없으면 Chrome)를 '자동 발급 전용 프로필'로 띄운다.
+  로그인(공동인증서·세무대리인 인증서)은 사람이 그 창에서 직접 하고, 로그인 상태는 이 프로필에 남는다.
+- 모든 브라우저 조작은 작업자 스레드 하나에서만 한다. 화면(Qt)과는 명령 대기열과 on_event 콜백으로만 주고받는다.
+- 단계가 막히면(화면에서 버튼을 못 찾는 등) 멈추고 사람에게 묻는다: 다시 시도 / 이 단계 건너뛰기 / 이 건 건너뛰기 / 중지.
+"""
+from __future__ import annotations
+
+import base64
+import queue
+import threading
+import time
+import traceback
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Optional
+
+from . import files, recipes
+
+RECORDER_JS = r"""
+(() => {
+  if (window.__wdRecInstalled) return;
+  window.__wdRecInstalled = true;
+  const post = (o) => { try { if (window.__wdRecord) window.__wdRecord(o); } catch (e) {} };
+  const css = (el) => {
+    if (el.id) return '#' + CSS.escape(el.id);
+    const n = el.getAttribute && el.getAttribute('name');
+    if (n) return el.tagName.toLowerCase() + '[name="' + n.replace(/"/g, '\\"') + '"]';
+    return '';
+  };
+  const CLICKABLE = /^(A|BUTTON|INPUT|SELECT|LABEL|LI|TD|IMG)$/;
+  const pick = (el) => {
+    let e = el;
+    for (let i = 0; i < 4 && e && e !== document.body; i++) {
+      if (e.id || CLICKABLE.test(e.tagName) || e.getAttribute('role') === 'button' || e.onclick) return e;
+      e = e.parentElement;
+    }
+    return el;
+  };
+  const txt = (el) => (((el.innerText || '') + '').trim() || el.value || el.getAttribute('title')
+                       || el.getAttribute('alt') || '').toString().trim().replace(/\s+/g, ' ').slice(0, 60);
+  const TEXTLIKE = /^(text|password|search|tel|number|email|date)$/i;
+  document.addEventListener('click', (ev) => {
+    const t = ev.target;
+    if (!(t instanceof Element)) return;
+    const el = pick(t);
+    if ((el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')) || el.tagName === 'SELECT'
+        || el.tagName === 'TEXTAREA') return;
+    post({type: 'click', sel: css(el), text: txt(el)});
+  }, true);
+  document.addEventListener('change', (ev) => {
+    const el = ev.target;
+    if (!(el instanceof Element)) return;
+    if (el.tagName === 'SELECT') {
+      const o = el.options[el.selectedIndex];
+      post({type: 'select', sel: css(el), value: el.value, text: o ? o.text.trim() : ''});
+    } else if ((el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')) || el.tagName === 'TEXTAREA') {
+      if ((el.type || '').toLowerCase() === 'password') post({type: 'secret', sel: css(el)});
+      else post({type: 'fill', sel: css(el), value: el.value});
+    }
+  }, true);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Enter') return;
+    const el = ev.target;
+    if (el instanceof Element && el.tagName === 'INPUT' && TEXTLIKE.test(el.type || 'text')
+        && (el.type || '').toLowerCase() !== 'password')
+      post({type: 'press', sel: css(el), key: 'Enter', value: el.value});
+  }, true);
+})();
+"""
+
+LAUNCH_ARGS = ["--disable-blink-features=AutomationControlled", "--no-first-run", "--no-default-browser-check"]
+
+
+class StepError(Exception):
+    """이 단계를 할 수 없음 → 사람에게 묻는다."""
+
+
+class _SkipJob(Exception):
+    pass
+
+
+class _StopAll(Exception):
+    pass
+
+
+@dataclass
+class Job:
+    id: int
+    client_name: str
+    doc_label: str
+    steps: list[dict]
+    values: dict[str, str]
+    period_label: str = ""
+    files: list[str] = field(default_factory=list)
+
+
+class Engine:
+    """작업자 스레드 하나로 브라우저를 다룬다. 공개 메서드는 모두 다른 스레드에서 불러도 된다."""
+
+    def __init__(self, on_event: Callable[[str, dict], None], profile_dir: str | Path,
+                 headless: bool = False, channels: tuple[str, ...] = ("msedge", "chrome"),
+                 step_timeout_ms: int = 20000, settle_ms: int = 700, download_timeout_ms: int = 60000):
+        self.on_event = on_event
+        self.profile_dir = Path(profile_dir)
+        self.headless = headless
+        self.channels = channels
+        self.step_timeout_ms = step_timeout_ms
+        self.settle_ms = settle_ms
+        self.download_timeout_ms = download_timeout_ms
+        self._q: "queue.Queue[tuple]" = queue.Queue()
+        self._answers: "queue.Queue[str]" = queue.Queue()
+        self._stop = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._pw = None
+        self._ctx = None
+        self._downloads: list = []
+        self._recording = False
+        self._rec: list[dict] = []
+        self._rec_values: dict[str, str] = {}
+        self._rec_kind = "none"
+        self.busy = False
+
+    # ================= 공개 (어느 스레드에서나) =================
+    def start(self) -> None:
+        if self._thread is None or not self._thread.is_alive():
+            self._thread = threading.Thread(target=self._loop, name="autofetch", daemon=True)
+            self._thread.start()
+
+    def open(self, urls: list[str]) -> None:
+        self._send("open", list(urls))
+
+    def run(self, jobs: list[Job], folder: str | Path) -> None:
+        self._stop.clear()
+        _drain(self._answers)
+        self._send("run", jobs, Path(folder))
+
+    def answer(self, decision: str) -> None:
+        """도움 요청에 대한 답: retry · next · skip · stop"""
+        self._answers.put(decision)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._answers.put("stop")
+
+    def record_start(self, url: str, values: dict[str, str], period_kind: str = "none") -> None:
+        self._send("rec_start", url, dict(values), period_kind)
+
+    def record_add(self, step: dict) -> None:
+        """기록 중에 화면에서 넣는 단계 (PDF 저장 지점·직접 처리 등)."""
+        self._send("rec_add", dict(step))
+
+    def record_undo(self) -> None:
+        self._send("rec_undo")
+
+    def record_stop(self, keep: bool = True) -> None:
+        self._send("rec_stop", keep)
+
+    def shutdown(self, wait: float = 5.0) -> None:
+        self._stop.set()
+        self._answers.put("stop")
+        self._send("quit")
+        if self._thread is not None:
+            self._thread.join(wait)
+
+    @property
+    def alive(self) -> bool:
+        return self._thread is not None and self._thread.is_alive()
+
+    # ================= 작업자 스레드 =================
+    def _send(self, *cmd) -> None:
+        self.start()
+        self._q.put(cmd)
+
+    def _emit(self, kind: str, **data) -> None:
+        try:
+            self.on_event(kind, data)
+        except Exception:  # noqa: BLE001 - 화면 쪽 오류로 작업자가 멈추지 않게
+            pass
+
+    def _log(self, text: str) -> None:
+        self._emit("log", text=text)
+
+    def _state(self) -> None:
+        self._emit("state", browser=self._ctx is not None, busy=self.busy, recording=self._recording)
+
+    def _loop(self) -> None:
+        while True:
+            try:
+                cmd = self._q.get(timeout=0.05)
+            except queue.Empty:
+                self._pump(50)
+                continue
+            name, args = cmd[0], cmd[1:]
+            if name == "quit":
+                break
+            try:
+                getattr(self, "_cmd_" + name)(*args)
+            except Exception as e:  # noqa: BLE001
+                self.busy = False
+                self._emit("error", text=_friendly(e), detail=traceback.format_exc())
+                self._state()
+        self._close_all()
+
+    def _pump(self, ms: int) -> None:
+        """브라우저 쪽 알림(기록·다운로드·창 닫힘)을 받으면서 잠깐 기다린다."""
+        page = self._any_page()
+        if page is None:
+            if self._ctx is not None:                 # 창이 모두 닫혔으면 브라우저가 끝났는지 확인
+                try:
+                    self._ctx.cookies()
+                except Exception:  # noqa: BLE001
+                    self._ctx = None
+                    self._on_ctx_closed()
+            time.sleep(ms / 1000)
+            return
+        try:
+            page.wait_for_timeout(ms)
+        except Exception:  # noqa: BLE001 - 창이 닫히는 중
+            time.sleep(ms / 1000)
+
+    # ---------------- 브라우저 ----------------
+    def _ensure_browser(self) -> None:
+        if self._ctx is not None:
+            try:
+                if not self._any_page():
+                    self._ctx.new_page()
+                return
+            except Exception:  # noqa: BLE001 - 사용자가 창을 모두 닫아 브라우저가 끝남 → 새로 띄움
+                try:
+                    self._ctx.close()
+                except Exception:  # noqa: BLE001
+                    pass
+                self._ctx = None
+        if self._pw is None:
+            try:
+                from playwright.sync_api import sync_playwright
+            except ImportError as e:
+                raise RuntimeError("브라우저 자동화 구성요소(playwright)가 없습니다. 새 버전으로 업데이트해 주세요.") from e
+            self._pw = sync_playwright().start()
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        last: Optional[Exception] = None
+        for ch in self.channels:
+            try:
+                kw = dict(channel=ch, headless=self.headless, accept_downloads=True, args=LAUNCH_ARGS,
+                          ignore_default_args=["--enable-automation"])
+                if not self.headless:
+                    kw["no_viewport"] = True
+                    kw["args"] = LAUNCH_ARGS + ["--start-maximized"]
+                self._ctx = self._pw.chromium.launch_persistent_context(str(self.profile_dir), **kw)
+                self._closed_noted = False
+                break
+            except Exception as e:  # noqa: BLE001
+                last = e
+        if self._ctx is None:
+            raise RuntimeError("Microsoft Edge 또는 Chrome을 실행하지 못했습니다. 이미 열려 있는 '자동 발급' 창이 있으면 "
+                               f"닫고 다시 시도해 주세요.\n({last})")
+        ctx = self._ctx
+        ctx.expose_binding("__wdRecord", self._on_record)
+        ctx.add_init_script(RECORDER_JS)
+        ctx.on("page", self._watch_page)
+        ctx.on("close", lambda *_: self._on_ctx_closed())
+        for p in ctx.pages:
+            self._watch_page(p)
+            for f in p.frames:
+                try:
+                    f.evaluate(RECORDER_JS)
+                except Exception:  # noqa: BLE001
+                    pass
+        self._log(f"브라우저를 열었습니다 ({'Edge' if self._ctx and ch == 'msedge' else 'Chrome'}).")
+        self._state()
+
+    def _watch_page(self, page) -> None:
+        page.on("dialog", _accept_dialog)
+        page.on("download", self._on_download)
+
+    def _on_ctx_closed(self) -> None:
+        if self._ctx is None and not self._recording and getattr(self, "_closed_noted", False):
+            return
+        self._closed_noted = True
+        self._ctx = None
+        self._recording = False
+        self._log("브라우저 창이 닫혔습니다.")
+        self._state()
+
+    def _any_page(self):
+        if self._ctx is None:
+            return None
+        try:
+            for p in self._ctx.pages:
+                if not p.is_closed():
+                    return p
+        except Exception:  # noqa: BLE001
+            return None
+        return None
+
+    def _main_page(self):
+        p = self._any_page()
+        if p is None:
+            self._ensure_browser()
+            p = self._any_page() or self._ctx.new_page()
+        return p
+
+    def _pages_newest_first(self) -> list:
+        try:
+            return [p for p in reversed(self._ctx.pages) if not p.is_closed()]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _close_popups(self) -> None:
+        main = self._any_page()
+        for p in self._pages_newest_first():
+            if p is not main:
+                try:
+                    p.close()
+                except Exception:  # noqa: BLE001
+                    pass
+
+    def _close_all(self) -> None:
+        try:
+            if self._ctx is not None:
+                self._ctx.close()
+        except Exception:  # noqa: BLE001
+            pass
+        self._ctx = None
+        try:
+            if self._pw is not None:
+                self._pw.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        self._pw = None
+
+    # ---------------- 명령: 열기 ----------------
+    def _cmd_open(self, urls: list[str]) -> None:
+        self._ensure_browser()
+        main = self._main_page()
+        for i, url in enumerate(urls):
+            page = main if i == 0 else self._ctx.new_page()
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            except Exception as e:  # noqa: BLE001
+                self._log(f"{url} 을(를) 여는 중 문제: {_friendly(e)}")
+        try:
+            main.bring_to_front()
+        except Exception:  # noqa: BLE001
+            pass
+        self._log("로그인이 필요하면 열린 창에서 직접 로그인해 주세요. 로그인 상태는 다음에도 유지됩니다.")
+
+    # ---------------- 명령: 실행 ----------------
+    def _cmd_run(self, jobs: list[Job], folder: Path) -> None:
+        self._ensure_browser()
+        self.busy = True
+        self._state()
+        folder.mkdir(parents=True, exist_ok=True)
+        stopped = False
+        for job in jobs:
+            if self._stop.is_set():
+                stopped = True
+                break
+            job.files = []
+            self._emit("item", id=job.id, status="진행 중", detail="", files=[])
+            try:
+                self._run_job(job, folder)
+                if job.files:
+                    self._emit("item", id=job.id, status="완료", detail="", files=list(job.files))
+                else:
+                    self._emit("item", id=job.id, status="완료", detail="저장한 파일 없음", files=[])
+            except _SkipJob:
+                self._emit("item", id=job.id, status="건너뜀", detail="", files=list(job.files))
+            except _StopAll:
+                self._emit("item", id=job.id, status="중지됨", detail="", files=list(job.files))
+                stopped = True
+                break
+            except recipes.MissingValue as e:
+                self._emit("item", id=job.id, status="실패", detail=f"거래처에 {e.name} 값이 없습니다", files=[])
+            except Exception as e:  # noqa: BLE001
+                self._emit("item", id=job.id, status="실패", detail=_friendly(e), files=list(job.files))
+                if self._ctx is None:
+                    stopped = True
+                    break
+            finally:
+                if self._ctx is not None:
+                    self._close_popups()
+        self.busy = False
+        self._emit("done", stopped=stopped or self._stop.is_set())
+        self._state()
+
+    def _run_job(self, job: Job, folder: Path) -> None:
+        i = 0
+        while i < len(job.steps):
+            if self._stop.is_set():
+                raise _StopAll()
+            step = recipes.resolve_step(job.steps[i], job.values)   # 값이 없으면 MissingValue (이 건 실패)
+            try:
+                if step.get("do") == "pause":
+                    raise StepError(step.get("text") or "브라우저에서 직접 처리한 뒤 [계속]을 눌러 주세요.")
+                self._do(step, job, folder)
+                i += 1
+            except StepError as e:
+                if self._ctx is None:
+                    raise RuntimeError("브라우저 창이 닫혔습니다.") from e
+                d = self._ask(job, i, str(e), pause=step.get("do") == "pause")
+                if d == "retry":
+                    continue
+                if d == "next":
+                    i += 1
+                    continue
+                if d == "skip":
+                    raise _SkipJob() from e
+                raise _StopAll() from e
+
+    def _ask(self, job: Job, index: int, text: str, pause: bool = False) -> str:
+        _drain(self._answers)
+        self._emit("help", id=job.id, step=index, text=text, pause=pause,
+                   step_text=recipes.describe(job.steps[index]))
+        while True:
+            if self._stop.is_set():
+                return "stop"
+            try:
+                d = self._answers.get_nowait()
+            except queue.Empty:
+                self._pump(100)
+                if self._ctx is None:
+                    return "stop"
+                continue
+            if d in ("retry", "next", "skip", "stop"):
+                return d
+
+    # ---------------- 단계 하나 ----------------
+    def _do(self, step: dict, job: Job, folder: Path) -> None:
+        do = step.get("do")
+        try:
+            if do == "goto":
+                self._main_page().goto(step["url"], wait_until="domcontentloaded", timeout=60000)
+            elif do == "click":
+                el, visible = self._find(step)
+                if step.get("download"):
+                    n = len(self._downloads)
+                    self._click(el, visible)
+                    self._save_download(n, job, folder, step.get("name", ""))
+                else:
+                    self._click(el, visible)
+            elif do == "fill":
+                el, _v = self._find(step)
+                el.fill(step.get("value", ""), timeout=10000)
+                try:
+                    el.dispatch_event("change")
+                except Exception:  # noqa: BLE001
+                    pass
+            elif do == "select":
+                el, _v = self._find(step)
+                try:
+                    el.select_option(value=step.get("value", ""), timeout=10000)
+                except Exception:  # noqa: BLE001
+                    el.select_option(label=step.get("text", ""), timeout=10000)
+            elif do == "press":
+                el, _v = self._find(step)
+                el.press(step.get("key", "Enter"), timeout=10000)
+            elif do == "wait":
+                self._pump(int(step.get("ms", 1000)))
+                return
+            elif do == "save_pdf":
+                self._save_pdf(job, folder, step.get("name", ""))
+                return
+            elif do == "close_popups":
+                self._close_popups()
+                return
+            else:
+                return
+        except StepError:
+            raise
+        except recipes.MissingValue:
+            raise
+        except Exception as e:  # noqa: BLE001 - 시간 초과 등 → 사람에게 묻기
+            if self._ctx is None:
+                raise RuntimeError("브라우저 창이 닫혔습니다.") from e
+            raise StepError(f"'{recipes.describe(step)}' 단계를 하지 못했습니다: {_friendly(e)}") from e
+        self._settle()
+
+    def _settle(self) -> None:
+        for p in self._pages_newest_first()[:1]:
+            try:
+                p.wait_for_load_state("domcontentloaded", timeout=15000)
+            except Exception:  # noqa: BLE001
+                pass
+        self._pump(self.settle_ms)
+
+    def _find(self, step: dict):
+        """모든 창·프레임에서 (최근 창부터) 찾는다. (요소, 보이는지)"""
+        sel, text = step.get("sel") or "", step.get("text") or ""
+        if not sel and not text:
+            raise StepError("이 단계에는 찾을 대상(위치·글자)이 기록되지 않았습니다. 직접 처리해 주세요.")
+        deadline = time.monotonic() + self.step_timeout_ms / 1000
+        half = time.monotonic() + self.step_timeout_ms / 2000
+        hidden = None
+        while True:
+            loose = time.monotonic() > half
+            for page in self._pages_newest_first():
+                for frame in _frames(page):
+                    for loc in _candidates(frame, sel, text, loose):
+                        try:
+                            n = loc.count()
+                        except Exception:  # noqa: BLE001
+                            continue
+                        for k in range(min(n, 8)):
+                            e = loc.nth(k)
+                            try:
+                                if e.is_visible():
+                                    return e, True
+                            except Exception:  # noqa: BLE001
+                                continue
+                            if hidden is None:
+                                hidden = e
+            if time.monotonic() > deadline:
+                break
+            self._pump(250)
+            if self._ctx is None:
+                raise RuntimeError("브라우저 창이 닫혔습니다.")
+        if hidden is not None:
+            return hidden, False
+        raise StepError(f"화면에서 '{text or sel}'을(를) 찾지 못했습니다.")
+
+    def _click(self, el, visible: bool) -> None:
+        if not visible:
+            el.dispatch_event("click")
+            return
+        try:
+            el.click(timeout=10000)
+        except Exception:  # noqa: BLE001 - 다른 요소가 가리는 경우 등
+            el.click(timeout=10000, force=True)
+
+    def _save_download(self, n: int, job: Job, folder: Path, part: str) -> None:
+        deadline = time.monotonic() + self.download_timeout_ms / 1000
+        while len(self._downloads) <= n:
+            if time.monotonic() > deadline:
+                raise StepError("파일 받기가 시작되지 않았습니다.")
+            self._pump(200)
+        d = self._downloads[n]
+        ext = Path(d.suggested_filename or "").suffix or ".pdf"
+        target = files.unique_path(folder, files.file_stem(job.client_name, job.doc_label, job.period_label, part), ext)
+        d.save_as(str(target))
+        job.files.append(str(target))
+        self._log(f"저장: {target.name}")
+
+    def _save_pdf(self, job: Job, folder: Path, part: str) -> None:
+        pages = self._pages_newest_first()
+        if not pages:
+            raise StepError("저장할 창이 없습니다.")
+        page = pages[0]
+        try:
+            page.wait_for_load_state("load", timeout=20000)
+        except Exception:  # noqa: BLE001
+            pass
+        self._pump(max(self.settle_ms, 1200))          # 보고서 화면이 다 그려질 때까지
+        stem = files.file_stem(job.client_name, job.doc_label, job.period_label, part)
+        try:
+            cdp = page.context.new_cdp_session(page)
+            res = cdp.send("Page.printToPDF", {"printBackground": True, "preferCSSPageSize": True})
+            try:
+                cdp.detach()
+            except Exception:  # noqa: BLE001
+                pass
+            data = base64.b64decode(res["data"])
+            target = files.unique_path(folder, stem, ".pdf")
+            target.write_bytes(data)
+        except Exception as e:  # noqa: BLE001 - PDF 저장이 안 되는 화면이면 그림으로
+            self._log(f"PDF로 저장하지 못해 화면 그림으로 저장합니다 ({_friendly(e)})")
+            target = files.unique_path(folder, stem, ".png")
+            page.screenshot(path=str(target), full_page=True)
+        job.files.append(str(target))
+        self._log(f"저장: {target.name}")
+
+    def _cmd_script(self, js: str) -> None:
+        """점검(테스트)용: 가장 최근 창에서 스크립트 실행."""
+        pages = self._pages_newest_first()
+        if pages:
+            pages[0].evaluate(js)
+
+    # ---------------- 기록 ----------------
+    def _cmd_rec_start(self, url: str, values: dict[str, str], kind: str) -> None:
+        self._ensure_browser()
+        self._close_popups()
+        self._rec = [{"do": "goto", "url": url}]
+        self._rec_values = values
+        self._rec_kind = kind
+        self._recording = True
+        main = self._main_page()
+        try:
+            main.goto(url, wait_until="domcontentloaded", timeout=60000)
+            main.bring_to_front()
+        except Exception as e:  # noqa: BLE001
+            self._log(f"첫 화면을 여는 중 문제: {_friendly(e)}")
+        self._emit("rec_step", steps=list(self._rec))
+        self._state()
+
+    def _cmd_rec_add(self, step: dict) -> None:
+        if self._recording:
+            self._rec.append(step)
+            if step.get("do") == "close_popups":
+                self._close_popups()
+            self._emit("rec_step", steps=list(self._rec))
+
+    def _cmd_rec_undo(self) -> None:
+        if self._recording and len(self._rec) > 1:
+            self._rec.pop()
+            self._emit("rec_step", steps=list(self._rec))
+
+    def _cmd_rec_stop(self, keep: bool) -> None:
+        was = self._recording
+        self._recording = False
+        steps = recipes.templatize(self._rec, self._rec_values, self._rec_kind) if (keep and was) else []
+        self._rec = []
+        self._emit("rec_done", steps=steps, keep=keep and was)
+        self._state()
+
+    def _on_record(self, _source, payload) -> None:
+        if not self._recording or not isinstance(payload, dict):
+            return
+        add_recorded(self._rec, payload)
+        self._emit("rec_step", steps=list(self._rec))
+
+    def _on_download(self, download) -> None:
+        self._downloads.append(download)
+        if self._recording:
+            for s in reversed(self._rec):
+                if s.get("do") == "click":
+                    s["download"] = True
+                    break
+            self._emit("rec_step", steps=list(self._rec))
+
+
+# ---------------- 기록 → 단계 ----------------
+def add_recorded(steps: list[dict], p: dict) -> None:
+    """브라우저에서 받은 기록 한 건을 단계 목록에 붙인다 (Enter·변경이 겹치면 하나로)."""
+    t = p.get("type")
+    sel = p.get("sel") or ""
+    if t == "click":
+        steps.append({"do": "click", "sel": sel, "text": p.get("text") or ""})
+    elif t == "fill":
+        val = p.get("value") or ""
+        recent = steps[-2:]
+        if any(s.get("do") == "fill" and s.get("sel") == sel and s.get("value") == val for s in recent):
+            return
+        steps.append({"do": "fill", "sel": sel, "value": val})
+    elif t == "press":
+        val = p.get("value") or ""
+        last = steps[-1] if steps else {}
+        if not (last.get("do") == "fill" and last.get("sel") == sel and last.get("value") == val):
+            steps.append({"do": "fill", "sel": sel, "value": val})
+        steps.append({"do": "press", "sel": sel, "key": p.get("key") or "Enter"})
+    elif t == "select":
+        last = steps[-1] if steps else {}
+        if last.get("do") == "select" and last.get("sel") == sel:
+            steps.pop()
+        steps.append({"do": "select", "sel": sel, "value": p.get("value") or "", "text": p.get("text") or ""})
+    elif t == "secret":
+        steps.append({"do": "pause", "text": "비밀번호 입력칸 — 직접 입력한 뒤 [계속]을 눌러 주세요."})
+
+
+# ---------------- 도우미 ----------------
+def _frames(page) -> list:
+    try:
+        return list(page.frames)
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _candidates(frame, sel: str, text: str, loose: bool) -> list:
+    out = []
+    try:
+        if sel:
+            out.append(frame.locator(sel))
+        if text:
+            out.append(frame.get_by_text(text, exact=True))
+            if loose:
+                out.append(frame.get_by_text(text))
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _accept_dialog(dialog) -> None:
+    try:
+        dialog.accept()
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _drain(q: "queue.Queue") -> None:
+    try:
+        while True:
+            q.get_nowait()
+    except queue.Empty:
+        pass
+
+
+def _friendly(e: Exception) -> str:
+    s = str(e).strip().splitlines()[0] if str(e).strip() else e.__class__.__name__
+    if "Timeout" in s or "timeout" in s:
+        return "시간 초과 (화면이 늦게 뜨거나 대상을 찾지 못함)"
+    return s[:200]
