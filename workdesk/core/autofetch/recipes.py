@@ -31,7 +31,9 @@ VARIANTS = ("공통", "법인", "개인")
 CORP_TYPES = ("법인", "공익법인")
 
 CLIENT_VARS = ["사업자번호", "사업자번호-", "주민번호", "주민번호-", "주민앞", "주민뒤",
-               "법인번호", "법인번호-", "상호", "대표자", "거래처코드"]
+               "법인번호", "법인번호-", "법인앞", "법인뒤", "상호", "대표자", "거래처코드"]
+# 홈택스처럼 사업자번호를 3칸(3·2·5자리)에 나눠 넣는 화면용. 짧은 값이라 세 칸이 차례로 맞을 때만 변수로 바꾼다.
+BIZ_PARTS = ["사업자번호1", "사업자번호2", "사업자번호3"]
 # 기간 종류별로 기록할 때 {변수}로 바꿀 기간 값
 PERIOD_VARS = {
     "none": [],
@@ -39,7 +41,7 @@ PERIOD_VARS = {
     "vat": ["부가세기간", "연도", "예정확정", "부가세시작월", "부가세종료월"],
     "month": ["연월", "연도", "월"],
 }
-ALL_VARS = set(CLIENT_VARS) | {v for vs in PERIOD_VARS.values() for v in vs} | {"월1", "기수", "반기시작월"}
+ALL_VARS = set(CLIENT_VARS) | set(BIZ_PARTS) | {v for vs in PERIOD_VARS.values() for v in vs} | {"월1", "기수", "반기시작월"}
 
 _VAR_RE = re.compile(r"\{([^{}]+)\}")
 
@@ -83,10 +85,14 @@ def client_values(name: str, rep_name: str, biz_no: str, rrn: str = "", corp_no:
     corp = re.sub(r"\D", "", corp_no or "")
     v = {"상호": name or "", "대표자": rep_name or "", "거래처코드": code or "",
          "사업자번호": biz, "사업자번호-": _dash_biz(biz)}
+    if len(biz) == 10:
+        v.update({"사업자번호1": biz[:3], "사업자번호2": biz[3:5], "사업자번호3": biz[5:]})
     if rrn:
         v.update({"주민번호": rrn, "주민번호-": f"{rrn[:6]}-{rrn[6:]}", "주민앞": rrn[:6], "주민뒤": rrn[6:]})
     if corp:
         v.update({"법인번호": corp, "법인번호-": f"{corp[:6]}-{corp[6:]}" if len(corp) == 13 else corp})
+        if len(corp) == 13:
+            v.update({"법인앞": corp[:6], "법인뒤": corp[6:]})
     return {k: s for k, s in v.items() if s}
 
 
@@ -147,7 +153,26 @@ def templatize(steps: list[dict], values: dict[str, str], period_kind: str = "no
                         s["sel"] = ""
                     break
         out.append(s)
+    # 사업자번호 3칸: 입력 단계 세 개가 차례로 앞3·가운데2·끝5자리이면
+    parts = [values.get(n, "") for n in BIZ_PARTS]
+    if all(parts):
+        fills = [i for i, s in enumerate(out) if s.get("do") == "fill"]
+        for a, b, c in zip(fills, fills[1:], fills[2:]):
+            if [out[a].get("value"), out[b].get("value"), out[c].get("value")] == parts:
+                for i, n in zip((a, b, c), BIZ_PARTS):
+                    out[i]["value"] = "{" + n + "}"
     return clean_steps(out)
+
+
+def fixed_inputs(steps: list[dict]) -> list[str]:
+    """변수로 바뀌지 않아 모든 거래처에 똑같이 들어가는 입력값 (기록 확인용)."""
+    out = []
+    for s in steps:
+        if s.get("do") in ("fill", "select"):
+            v = s.get("value") or ""
+            if v and "{" not in v:
+                out.append(s.get("text") or v if s.get("do") == "select" else v)
+    return out
 
 
 # ---------------- 저장 ----------------

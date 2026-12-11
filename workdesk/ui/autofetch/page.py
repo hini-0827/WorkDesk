@@ -607,6 +607,20 @@ class AutoFetchPage(BasePage):
             QMessageBox.information(self, "자동 발급", "체크한 서류의 단계가 아직 기록되지 않았습니다.\n"
                                                    "서류를 고르고 [단계 기록]으로 먼저 한 번 알려 주세요.")
             return
+        # 숫자가 그대로 저장된 단계: 기록한 거래처의 번호가 모든 거래처에 들어가 엉뚱한 서류가 발급될 수 있음
+        risky = []
+        for d in self.checked_docs():
+            for v in recipes.VARIANTS:
+                st = self.store.get(d.key, v)
+                nums = [x for x in recipes.fixed_inputs(st or []) if x.replace("-", "").isdigit() and len(x) >= 3]
+                if nums:
+                    risky.append(f"· {d.label}: {', '.join(nums[:4])}")
+        if risky:
+            r = QMessageBox.question(self, "자동 발급", "아래 서류는 기록할 때 입력한 번호가 모든 거래처에 똑같이 "
+                                     "들어갑니다. 거래처마다 다른 번호(사업자번호 등)라면 [기록 삭제] 후 다시 기록해 주세요.\n\n"
+                                     + "\n".join(risky) + "\n\n그래도 시작할까요?")
+            if r != QMessageBox.StandardButton.Yes:
+                return
         if missing:
             docs = sorted({d for _c, d in missing})
             r = QMessageBox.question(self, "자동 발급", "단계가 기록되지 않은 서류는 건너뜁니다.\n\n"
@@ -758,8 +772,17 @@ class AutoFetchPage(BasePage):
             rec = self.recording
             if d.get("keep") and rec and d.get("steps"):
                 self.store.put(rec["doc"].key, d["steps"], rec.get("variant", "공통"))
+                used = sorted(recipes.needed_vars(d["steps"]))
+                fixed = recipes.fixed_inputs(d["steps"])
                 self._log(f"'{rec['doc'].label}' 단계를 저장했습니다 ({len(d['steps'])}단계). "
                           "이제 거래처를 체크하고 [시작]하면 반복합니다.")
+                msg = ("거래처마다 자동으로 바꿔 넣는 값:\n  " + (", ".join(used) if used else "없음"))
+                if fixed:
+                    msg += ("\n\n모든 거래처에 똑같이 들어가는 값:\n  " + ", ".join(fixed[:12])
+                            + "\n\n이 중에 거래처마다 달라야 하는 값(번호·이름 등)이 있으면, 거래처에 등록된 값과 "
+                              "똑같이 입력되지 않아 바꿔 넣을 수 없었던 것입니다. [기록 삭제] 후 거래처 등록 정보와 같은 "
+                              "모양으로 입력해 다시 기록해 주세요.")
+                QMessageBox.information(self, "단계 기록", msg)
             self._end_record_ui()
             self.refresh_docs()
 

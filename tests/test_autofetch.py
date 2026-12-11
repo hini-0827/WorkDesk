@@ -105,6 +105,17 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(cm.exception.name, "주민번호-")
         self.assertEqual(recipes.fill_in("{모르는말}", other), "{모르는말}")
 
+    def test_biz_parts(self):
+        vals = recipes.job_values(self.cv, catalog.Period(2025))
+        steps = [{"do": "fill", "sel": "#b1", "value": "123"}, {"do": "fill", "sel": "#b2", "value": "45"},
+                 {"do": "fill", "sel": "#b3", "value": "67890"}, {"do": "fill", "sel": "#c", "value": "110111"},
+                 {"do": "select", "sel": "#m", "value": "45"}, {"do": "fill", "sel": "#n", "value": "메모"}]
+        t = recipes.templatize(steps, vals, "year")
+        self.assertEqual([s["value"] for s in t], ["{사업자번호1}", "{사업자번호2}", "{사업자번호3}", "{법인앞}", "45", "메모"])
+        self.assertEqual(recipes.fixed_inputs(t), ["45", "메모"])
+        other = recipes.job_values(recipes.client_values("다라", "김", "2223344444"), catalog.Period(2025))
+        self.assertEqual([recipes.resolve_step(s, other)["value"] for s in t[:3]], ["222", "33", "44444"])
+
     def test_store(self):
         path = Path(tempfile.mkdtemp()) / recipes.RECIPE_FILE_NAME
         st = recipes.RecipeStore(path)
