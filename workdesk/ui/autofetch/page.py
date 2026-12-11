@@ -1014,7 +1014,7 @@ class AutoFetchPage(BasePage):
         elif kind == "help":
             self._on_help(d)
         elif kind == "login":
-            self._on_login_wait(d.get("site", ""))
+            self._on_login_wait(d.get("site", ""), bool(d.get("manual")), bool(d.get("again")))
         elif kind == "login_ok":
             self.help_box.hide()
         elif kind == "done":
@@ -1149,16 +1149,24 @@ class AutoFetchPage(BasePage):
         self.help_lb.setText(f"{who} — {d.get('step', 0) + 1}단계 ({d.get('step_text', '')})<br>{d.get('text', '')}"
                              + ("" if pause else "<br>브라우저에서 직접 처리했다면 [이 단계 건너뛰기]로 다음 단계부터 이어 갑니다."))
         self.retry_b.setVisible(not pause)
+        self.retry_b.setText("다시 시도")
         self.skip_b.show()
         self.next_b.setText("계속" if pause else "이 단계 건너뛰기")
         self.help_box.show()
         QApplication.alert(self.window())
 
-    def _on_login_wait(self, site: str) -> None:
+    def _on_login_wait(self, site: str, manual: bool = False, again: bool = False) -> None:
         self._show_now(f"{site} 로그인 기다리는 중", "열린 브라우저 창에서 로그인해 주세요")
-        self.help_lb.setText(f"<b>{site}에 로그인되어 있지 않습니다.</b><br>열린 브라우저 창에서 로그인해 주세요. "
-                             "로그인되면 자동으로 이어서 시작합니다.")
-        self.retry_b.hide()
+        if manual:
+            self.help_lb.setText((f"<b>아직 {site}에 로그인되지 않았습니다.</b>" if again else
+                                  f"<b>{site}에 로그인되어 있지 않습니다.</b>")
+                                 + "<br>열린 브라우저 창에서 인증서로 로그인한 뒤 <b>[로그인 완료]</b>를 눌러 주세요.")
+            self.retry_b.setText("로그인 완료")
+            self.retry_b.show()
+        else:
+            self.help_lb.setText(f"<b>{site}에 로그인되어 있지 않습니다.</b><br>열린 브라우저 창에서 로그인해 주세요. "
+                                 "로그인되면 자동으로 이어서 시작합니다.")
+            self.retry_b.hide()
         self.skip_b.hide()
         self.next_b.setText("로그인 확인 없이 진행")
         self.help_box.show()

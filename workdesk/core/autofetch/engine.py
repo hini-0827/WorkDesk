@@ -263,6 +263,8 @@ class Engine:
         self._ctx = None
         self._browser = None          # 평범하게 띄운 브라우저에 연결한 경우
         self._proc: Optional[subprocess.Popen] = None
+        self._port = 0
+        self._detaching = False
         self._browser_name = ""
         self._downloads: list = []
         self._pdf_responses: list = []      # 사이트가 보내 준 PDF (보고서 화면이 PDF로 뜨는 경우)
@@ -336,7 +338,11 @@ class Engine:
         self._emit("log", text=text)
 
     def _state(self) -> None:
-        self._emit("state", browser=self._ctx is not None, busy=self.busy, recording=self._recording)
+        self._emit("state", browser=self._ctx is not None or self._proc_alive(), busy=self.busy,
+                   recording=self._recording)
+
+    def _proc_alive(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
 
     def _loop(self) -> None:
         while True:
@@ -375,6 +381,7 @@ class Engine:
 
     # ---------------- 브라우저 ----------------
     def _ensure_browser(self) -> None:
+        """작업(실행 · 기록)을 위해 브라우저에 연결."""
         if self._ctx is not None:
             try:
                 if not self._any_page():
@@ -382,17 +389,24 @@ class Engine:
                 return
             except Exception:  # noqa: BLE001 - 사용자가 창을 모두 닫아 브라우저가 끝남 → 새로 띄움
                 self._drop_browser()
+        self._start_pw()
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        if self.headless:
+            self._launch_playwright()              # 점검(테스트)용
+        else:
+            self._connect_plain()
+        self._setup_ctx()
+        self._state()
+
+    def _start_pw(self) -> None:
         if self._pw is None:
             try:
                 from playwright.sync_api import sync_playwright
             except ImportError as e:
                 raise RuntimeError("브라우저 자동화 구성요소(playwright)가 없습니다. 새 버전으로 업데이트해 주세요.") from e
             self._pw = sync_playwright().start()
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-        if self.headless:
-            self._launch_playwright()              # 점검(테스트)용
-        else:
-            self._launch_plain()
+
+    def _setup_ctx(self) -> None:
         ctx = self._ctx
         ctx.expose_binding("__wdRecord", self._on_record)
         ctx.add_init_script(RECORDER_JS)
@@ -405,27 +419,52 @@ class Engine:
                     f.evaluate(RECORDER_JS)
                 except Exception:  # noqa: BLE001
                     pass
-        self._log(f"브라우저를 열었습니다 ({self._browser_name}).")
-        self._state()
 
-    def _launch_plain(self) -> None:
-        """평소와 같은 Edge(없으면 Chrome)를 자동 발급 전용 프로필로 띄우고, 원격 조정 주소로만 연결한다.
+    # ---- 평소 Edge: 띄우기 / 연결 / 연결 끊기 ----
+    # 로그인(공동인증서 선택 창 등)은 OFFICE가 연결하지 않은 평범한 상태에서 하도록, 작업할 때만 연결하고
+    # 끝나면 연결을 끊는다 (브라우저 창은 그대로). 연결된 동안에는 사이트의 확인 창 등을 프로그램이 처리하므로
+    # 사람이 쓰는 로그인 창이 제대로 뜨지 않을 수 있다.
+    def _devtools_url(self) -> Optional[str]:
+        """이 프로필로 이미 떠 있는 브라우저의 원격 조정 주소 (없으면 None)."""
+        ports = []
+        if self._port:
+            ports.append(self._port)
+        try:
+            first = (self.profile_dir / "DevToolsActivePort").read_text(encoding="utf-8").split()[0]
+            ports.append(int(first))
+        except (OSError, ValueError, IndexError):
+            pass
+        for port in ports:
+            url = f"http://127.0.0.1:{port}"
+            try:
+                with urllib.request.urlopen(url + "/json/version", timeout=1) as r:
+                    r.read()
+                self._port = port
+                return url
+            except Exception:  # noqa: BLE001
+                continue
+        return None
 
-        Playwright가 직접 띄우면 '자동화 모드'(확장 프로그램 끄기·자동화 표시 등)로 열려, 홈택스 로그인에 필요한
-        보안 프로그램·확장이 동작하지 않아 로그인이 안 되는 경우가 있다. 그래서 브라우저는 평범하게 띄운다.
+    def _spawn_plain(self, urls: list[str]) -> str:
+        """평소와 같은 Edge(없으면 Chrome)를 자동 발급 전용 프로필로 띄운다. 원격 조정 주소를 돌려준다.
+
+        Playwright가 직접 띄우면 '자동화 모드'(확장 프로그램 끄기 · 자동화 표시 등)로 열려, 홈택스 로그인에 필요한
+        보안 프로그램 · 확장이 동작하지 않아 로그인이 안 되는 경우가 있다. 그래서 브라우저는 평범하게 띄운다.
         """
         exe, name = find_browser(self.channels)
         if not exe:
             raise RuntimeError("이 컴퓨터에서 Microsoft Edge 또는 Chrome을 찾지 못했습니다.")
         port = _free_port()
         args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={self.profile_dir}",
-                "--no-first-run", "--no-default-browser-check", "--start-maximized"]
+                "--no-first-run", "--no-default-browser-check", "--start-maximized", "--hide-crash-restore-bubble"]
         if not sys.platform.startswith("win") and hasattr(os, "geteuid") and os.geteuid() == 0:
             args.append("--no-sandbox")            # 리눅스 관리자 계정 점검용 (Windows에서는 쓰지 않음)
-        args.append("about:blank")
+        args += list(urls) or ["about:blank"]       # 처음 열 주소를 바로 넘겨 빈 창이 따로 생기지 않게
         flags = 0x08000000 if sys.platform.startswith("win") else 0     # CREATE_NO_WINDOW (검은 창 안 뜨게)
         self._proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       creationflags=flags)
+        self._port = port
+        self._browser_name = name
         url = f"http://127.0.0.1:{port}"
         deadline = time.monotonic() + 30
         last: Optional[Exception] = None
@@ -436,17 +475,45 @@ class Engine:
             try:
                 with urllib.request.urlopen(url + "/json/version", timeout=1) as r:
                     r.read()
-                break
+                return url
             except Exception as e:  # noqa: BLE001
                 last = e
                 time.sleep(0.3)
-        else:
-            raise RuntimeError(f"{name}에 연결하지 못했습니다. ({last})")
+        raise RuntimeError(f"{name}에 연결하지 못했습니다. ({last})")
+
+    def _connect_plain(self) -> None:
+        url = self._devtools_url() or self._spawn_plain([])
         self._browser = self._pw.chromium.connect_over_cdp(url)
         self._browser.on("disconnected", lambda *_: self._on_ctx_closed())
         self._ctx = self._browser.contexts[0] if self._browser.contexts else self._browser.new_context()
         self._closed_noted = False
-        self._browser_name = name
+        self._browser_name = self._browser_name or find_browser(self.channels)[1]
+        # 처음 뜰 때 생긴 빈 창이 여러 개면 하나만 남김
+        pages = [p for p in self._ctx.pages if not p.is_closed()]
+        blanks = [p for p in pages if p.url in ("about:blank", "")]
+        extra = blanks if len(blanks) < len(pages) else blanks[1:]
+        for p in extra:
+            try:
+                p.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _disconnect(self) -> None:
+        """작업이 끝나면 연결만 끊는다 (창은 그대로, 사람이 평소처럼 쓸 수 있게)."""
+        if self.headless or self._browser is None:
+            return
+        self._detaching = True
+        try:
+            self._browser.close()                  # 원격 연결로 붙은 브라우저는 창을 닫지 않고 연결만 끊음
+        except Exception:  # noqa: BLE001
+            pass
+        self._browser = None
+        self._ctx = None
+        self._detaching = False
+        self._state()
+
+    def _browser_alive(self) -> bool:
+        return self._ctx is not None or (not self.headless and self._devtools_url() is not None)
 
     def _launch_playwright(self) -> None:
         last: Optional[Exception] = None
@@ -496,6 +563,8 @@ class Engine:
             self._pdf_responses.append(response)
 
     def _on_ctx_closed(self) -> None:
+        if self._detaching:
+            return
         if self._ctx is None and not self._recording and getattr(self, "_closed_noted", False):
             return
         self._closed_noted = True
@@ -566,7 +635,26 @@ class Engine:
 
     # ---------------- 명령: 열기 ----------------
     def _cmd_open(self, urls: list[str]) -> None:
+        if not self.headless and self._ctx is None:
+            self._start_pw()
+            self.profile_dir.mkdir(parents=True, exist_ok=True)
+            if self._devtools_url() is None:
+                # 아직 안 떠 있으면 사이트 주소로 바로 띄우고, 연결은 하지 않는다 (로그인 · 인증서 창이 평소처럼 뜨게)
+                self._spawn_plain(urls)
+                self._log(f"브라우저를 열었습니다 ({self._browser_name}). 열린 창에서 직접 로그인해 주세요. "
+                          "로그인 상태는 다음에도 유지됩니다.")
+                self._state()
+                return
+            self._ensure_browser()
+            try:
+                self._open_urls(urls)
+            finally:
+                self._disconnect()
+            return
         self._ensure_browser()
+        self._open_urls(urls)
+
+    def _open_urls(self, urls: list[str]) -> None:
         main = self._main_page()
         for i, url in enumerate(urls):
             page = main if i == 0 else self._ctx.new_page()
@@ -623,6 +711,7 @@ class Engine:
                 if self._ctx is not None:
                     self._close_popups()
         self.busy = False
+        self._disconnect()                          # 끝나면 연결만 끊음 (창은 그대로)
         self._emit("done", stopped=stopped or self._stop.is_set())
         self._state()
 
@@ -681,12 +770,14 @@ class Engine:
             return True
         _drain(self._answers)
         name = job.site_name or "사이트"
-        self._emit("login", site=name)
-        self._log(f"{name} 로그인을 기다리는 중…")
         try:
             main.bring_to_front()
         except Exception:  # noqa: BLE001
             pass
+        if not self.headless:
+            return self._wait_manual_login(job, name)
+        self._emit("login", site=name)
+        self._log(f"{name} 로그인을 기다리는 중…")
         while True:
             if self._stop.is_set() or self._ctx is None:
                 return False
@@ -702,6 +793,41 @@ class Engine:
             if self._login_state() == "in":
                 self._log(f"{name} 로그인을 확인했습니다. 시작합니다.")
                 break
+        self._emit("login_ok", site=name)
+        return True
+
+    def _wait_manual_login(self, job: Job, name: str) -> bool:
+        """연결을 끊고(인증서 선택 창이 평소처럼 뜨게) 사람이 로그인한 뒤 [로그인 완료]를 누르면 다시 연결해 확인."""
+        again = False
+        while True:
+            self._emit("login", site=name, manual=True, again=again)
+            self._log(f"{name} 로그인을 기다리는 중… 로그인한 뒤 [로그인 완료]를 눌러 주세요.")
+            self._disconnect()
+            while True:
+                if self._stop.is_set():
+                    return False
+                try:
+                    d = self._answers.get(timeout=0.3)
+                except queue.Empty:
+                    continue
+                if d == "stop":
+                    return False
+                if d in ("retry", "next", "skip"):
+                    break
+            self._ensure_browser()
+            if d in ("next", "skip"):
+                break                               # 확인 없이 진행
+            main = self._main_page()
+            if self._login_state() == "out":
+                try:                                # 로그인 뒤 다른 화면이면 첫 화면에서 다시 확인
+                    main.goto(job.login_url, wait_until="domcontentloaded", timeout=60000)
+                    self._pump(1000)
+                except Exception:  # noqa: BLE001
+                    pass
+            if self._login_state() != "out":
+                self._log(f"{name} 로그인을 확인했습니다. 시작합니다.")
+                break
+            again = True
         self._emit("login_ok", site=name)
         return True
 
@@ -1149,6 +1275,7 @@ class Engine:
         self._recording = False
         steps = recipes.templatize(self._rec, self._rec_values, self._rec_kind) if (keep and was) else []
         self._rec = []
+        self._disconnect()
         self._emit("rec_done", steps=steps, keep=keep and was)
         self._state()
 

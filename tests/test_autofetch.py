@@ -328,7 +328,11 @@ class EngineBrowserTest(unittest.TestCase):
             lj = Job(4, "가", "서류", [{"do": "wait", "ms": 10}], other,
                      site_name="홈택스", login_url=(site / "login.html").as_uri())
             eng.run([lj], out)
-            self.assertEqual(wait_for("login")["site"], "홈택스")
+            lg = wait_for("login")
+            self.assertEqual(lg["site"], "홈택스")
+            if lg.get("manual"):                 # 평소 Edge 방식: 연결을 끊고 기다림 → [로그인 완료]
+                time.sleep(3)
+                eng.answer("retry")
             wait_for("login_ok")
             self.assertFalse(wait_for("done")["stopped"])
 
