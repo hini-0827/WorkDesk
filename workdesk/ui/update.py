@@ -251,7 +251,7 @@ class UpdateBanner(QFrame):
 class UpdateNotifier(QObject):
     """새 버전 확인: 켤 때 한 번(창으로 알림) + 쓰는 동안 주기적으로(창 맨 위 알림 띠)."""
 
-    INTERVAL_MS = 15 * 60 * 1000          # 쓰는 동안 15분마다 확인
+    INTERVAL_MS = 60 * 60 * 1000          # 쓰는 동안 1시간마다 확인 (GitHub 확인 횟수 제한을 아끼려고)
 
     def __init__(self, window):
         super().__init__(window)

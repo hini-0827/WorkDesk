@@ -22,6 +22,12 @@ from typing import Callable, Optional
 
 UPDATE_REPO = "hini-0827/WorkDesk"
 API_URL = f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest"
+# GitHub API는 인터넷 연결(공인 IP)마다 한 시간에 60번까지만 답한다. 사무실 여러 컴퓨터가 15분마다 확인하거나
+# 업데이트가 잦은 날에는 금방 막혀 '확인하지 못했습니다'가 뜨므로, 그때는 API가 아닌 릴리스 웹 페이지로 확인한다.
+LATEST_PAGE_URL = f"https://github.com/{UPDATE_REPO}/releases/latest"
+ASSET_URL = "https://github.com/" + UPDATE_REPO + "/releases/download/{tag}/{name}"
+NOTES_URL = "https://raw.githubusercontent.com/" + UPDATE_REPO + "/{tag}/RELEASE_NOTES.md"
+ASSET_NAME = "WorkDesk.exe"
 TIMEOUT = 6
 USER_AGENT = "WorkDesk-Updater"
 
@@ -93,12 +99,44 @@ def check_latest_status(current_version: str, prefer_ext: str = ".exe") -> tuple
     try:
         with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:
             data = json.loads(r.read().decode("utf-8"))
+        info = parse_release(data, prefer_ext)
     except (urllib.error.URLError, OSError, ValueError):
-        return None, False
-    info = parse_release(data, prefer_ext)
+        info = None
+    if info is None:                      # API가 막혔거나(횟수 제한) 답이 이상하면 웹 페이지로
+        try:
+            info = latest_from_page(prefer_ext)
+        except (urllib.error.URLError, OSError, ValueError):
+            return None, False
+        if info is None:
+            return None, False
     if info and is_newer(info.version, current_version):
         return info, True
     return None, info is not None
+
+
+def latest_from_page(prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:
+    """API 없이 최신 릴리스 확인: /releases/latest 가 /releases/tag/v1.2.3 으로 넘어가는 주소에서 태그를 읽는다."""
+    req = urllib.request.Request(LATEST_PAGE_URL, method="HEAD", headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(req, timeout=TIMEOUT, context=_ssl_context()) as r:
+        final = r.geturl()
+    m = re.search(r"/releases/tag/([^/?#]+)", final or "")
+    if not m:
+        return None
+    tag = urllib.request.unquote(m.group(1))
+    if not parse_version(tag):
+        return None
+    notes = ""
+    try:
+        nreq = urllib.request.Request(NOTES_URL.format(tag=tag), headers={"User-Agent": USER_AGENT})
+        with urllib.request.urlopen(nreq, timeout=TIMEOUT, context=_ssl_context()) as r:
+            notes = r.read().decode("utf-8", "replace").strip()
+    except (urllib.error.URLError, OSError, ValueError):
+        pass
+    name = ASSET_NAME if prefer_ext == ".exe" else ""
+    return ReleaseInfo(version=".".join(str(x) for x in parse_version(tag)), tag=tag, title=f"OFFICE {tag}",
+                       notes=notes, page_url=final,
+                       asset_url=ASSET_URL.format(tag=tag, name=name) if name else "", asset_name=name,
+                       asset_size=0)
 
 
 def check_latest(current_version: str, prefer_ext: str = ".exe") -> Optional[ReleaseInfo]:

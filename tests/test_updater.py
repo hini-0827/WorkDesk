@@ -66,6 +66,38 @@ class UpdaterTests(unittest.TestCase):
         with mock.patch.object(updater.urllib.request, "urlopen", mock.Mock(side_effect=OSError("x"))):
             self.assertEqual(updater.check_latest_status("1.0.0"), (None, False))
 
+        # API가 횟수 제한(403)으로 막히면 릴리스 웹 페이지 주소로 확인
+        class _Page:
+            def __init__(self, url, body=b""):
+                self.url, self.body = url, body
+
+            def geturl(self):
+                return self.url
+
+            def read(self):
+                return self.body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake(req, *a, **k):
+            url = req.full_url if hasattr(req, "full_url") else req
+            if "api.github.com" in url:
+                raise updater.urllib.error.HTTPError(url, 403, "rate limit", {}, None)
+            if url.endswith("/releases/latest"):
+                return _Page("https://github.com/hini-0827/WorkDesk/releases/tag/v9.1.0")
+            return _Page(url, "## OFFICE v9.1.0\n- 바뀜".encode())
+        with mock.patch.object(updater.urllib.request, "urlopen", fake):
+            info, ok = updater.check_latest_status("1.0.0")
+            self.assertTrue(ok)
+            self.assertEqual((info.version, info.tag, info.asset_name), ("9.1.0", "v9.1.0", "WorkDesk.exe"))
+            self.assertTrue(info.asset_url.endswith("/releases/download/v9.1.0/WorkDesk.exe"))
+            self.assertIn("바뀜", info.notes)
+            self.assertEqual(updater.check_latest_status("9.1.0"), (None, True))
+
     def test_download(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src.exe"
