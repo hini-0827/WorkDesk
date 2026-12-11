@@ -147,6 +147,10 @@ FIND_PAGES_JS = r"""
   for (const e of document.querySelectorAll('div,section,article,canvas,img,svg,table')) {
     const w = e.offsetWidth || e.getBoundingClientRect().width, h = e.offsetHeight || e.getBoundingClientRect().height;
     if (w < 450 || h < 450) continue;
+    // 숨겨 둔 인쇄용 사본(안 보이게 · 화면 밖 멀리)은 빼기
+    try { if (e.checkVisibility && !e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true})) continue; } catch (x) {}
+    const rr = e.getBoundingClientRect();
+    if (rr.right < -50 || rr.bottom < -50 || rr.left > innerWidth + 3000) continue;
     const q = h / w;
     if ((q > 1.33 && q < 1.5) || (q > 0.66 && q < 0.75)) cand.push(e);
   }
@@ -155,8 +159,12 @@ FIND_PAGES_JS = r"""
   const seen = [];
   pages = pages.filter(e => {
     const r = e.getBoundingClientRect();
-    const dup = seen.some(s => Math.abs(s.left - r.left) < 6 && Math.abs(s.top - r.top) < 6
-                               && Math.abs(s.width - r.width) < 6 && Math.abs(s.height - r.height) < 6);
+    // 대부분(80% 이상) 겹치면 같은 쪽 (테두리 · 그림자 틀과 안쪽 서류 등)
+    const dup = seen.some(s => {
+      const ix = Math.max(0, Math.min(s.right, r.right) - Math.max(s.left, r.left));
+      const iy = Math.max(0, Math.min(s.bottom, r.bottom) - Math.max(s.top, r.top));
+      return ix * iy >= 0.8 * Math.min(s.width * s.height, r.width * r.height);
+    });
     if (!dup) seen.push(r);
     return !dup;
   });
@@ -1000,9 +1008,13 @@ class Engine:
                     cdp.detach()
                 except Exception:  # noqa: BLE001
                     pass
-        if not shots:
+        uniq: list[tuple[bytes, bool]] = []
+        for p in shots:                            # 똑같이 찍힌 쪽은 한 번만
+            if all(p[0] != q[0] for q in uniq):
+                uniq.append(p)
+        if not uniq:
             return None
-        return self._images_to_pdf(shots)
+        return self._images_to_pdf(uniq)
 
     def _images_to_pdf(self, shots: list[tuple[bytes, bool]]) -> Optional[bytes]:
         landscape = any(land for _p, land in shots)
