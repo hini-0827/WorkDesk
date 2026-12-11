@@ -8,11 +8,12 @@
 """
 from __future__ import annotations
 
+import time
 from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
                                QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QProgressBar,
@@ -29,7 +30,13 @@ from ..widgets import AppContext, BasePage, Card, Segment, label
 
 DOC_ROLE = Qt.ItemDataRole.UserRole
 CLIENT_COLS = ["", "코드", "상호", "대표자", "사업자번호", "구분", "상태"]
-RESULT_COLS = ["거래처", "서류", "상태", "내용", "저장한 파일"]
+RESULT_COLS = ["거래처", "서류", "상태", "소요 시간", "내용", "저장한 파일"]
+R_STATUS, R_TIME, R_DETAIL, R_FILES = 2, 3, 4, 5
+
+
+def _fmt_secs(s: float) -> str:
+    s = int(round(s))
+    return f"{s}초" if s < 60 else f"{s // 60}분 {s % 60:02d}초"
 INACTIVE = ("폐업", "이관")
 RRN_VARS = {"주민번호", "주민번호-", "주민앞", "주민뒤"}
 
@@ -116,6 +123,13 @@ class AutoFetchPage(BasePage):
         self.busy = False
         self.recording: Optional[dict] = None         # {"doc", "variant", "client"}
         self.browser_open = False
+        self._job_start: dict[int, float] = {}
+        self._running_id: Optional[int] = None
+        self._run_start = 0.0
+        self._run_total = 0.0
+        self._tick = QTimer(self)                     # 진행 중인 서류의 소요 시간을 1초마다
+        self._tick.setInterval(1000)
+        self._tick.timeout.connect(self._on_tick)
         cfg = load_config()
 
         root = QVBoxLayout(self)
@@ -449,7 +463,7 @@ class AutoFetchPage(BasePage):
         hh = t.horizontalHeader()
         for c in range(len(RESULT_COLS)):
             hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(R_FILES, QHeaderView.ResizeMode.Stretch)
         t.cellDoubleClicked.connect(self._open_result_files)
         t.setToolTip("두 번 누르면 저장한 파일을 엽니다.")
         self.result_table = t
@@ -722,16 +736,20 @@ class AutoFetchPage(BasePage):
             r = t.rowCount()
             t.insertRow(r)
             for k, v in enumerate([j.client_name, j.doc_label + (f" ({j.period_label})" if j.period_label else ""),
-                                   "대기", "", ""]):
-                t.setItem(r, k, _center(v) if k < 3 else QTableWidgetItem(v))
+                                   "대기", "", "", ""]):
+                t.setItem(r, k, _center(v) if k <= R_TIME else QTableWidgetItem(v))
             self.job_rows[j.id] = r
         for name, doc in missing:
             r = t.rowCount()
             t.insertRow(r)
-            for k, v in enumerate([name, doc, "기록 필요", "단계를 먼저 기록해 주세요", ""]):
-                t.setItem(r, k, _center(v) if k < 3 else QTableWidgetItem(v))
+            for k, v in enumerate([name, doc, "기록 필요", "", "단계를 먼저 기록해 주세요", ""]):
+                t.setItem(r, k, _center(v) if k <= R_TIME else QTableWidgetItem(v))
         self.lower.setCurrentWidget(self.result_table)
         self.busy = True
+        self._job_start = {}
+        self._running_id = None
+        self._run_start = time.monotonic()
+        self._run_total = 0.0
         self._sync_buttons()
         self._show_now("시작하는 중", "브라우저를 준비하고 있습니다")
         folder = self.root_folder()
@@ -910,7 +928,7 @@ class AutoFetchPage(BasePage):
     def _finished_count(self) -> int:
         n = 0
         for r in self.job_rows.values():
-            it = self.result_table.item(r, 2)
+            it = self.result_table.item(r, R_STATUS)
             if it is not None and it.text() in ("완료", "실패", "건너뜀", "중지됨"):
                 n += 1
         return n
@@ -925,6 +943,19 @@ class AutoFetchPage(BasePage):
         self.now_bar.setRange(0, 1000)
         self.now_bar.setValue(int(1000 * min((done + step_frac) / total, 1.0)))
         self.now_box.show()
+
+    def _on_tick(self) -> None:
+        jid = self._running_id
+        if not self.busy or jid is None:
+            if not self.busy:
+                self._tick.stop()
+            return
+        r = self.job_rows.get(jid)
+        if r is not None and jid in self._job_start:
+            self.result_table.setItem(r, R_TIME, _center(_fmt_secs(time.monotonic() - self._job_start[jid])))
+        if self._run_start:
+            self.now_count_lb.setText(self.now_count_lb.text().split("  ·")[0]
+                                      + f"  · 전체 {_fmt_secs(time.monotonic() - self._run_start)}")
 
     def _on_step(self, d: dict) -> None:
         job = self.jobs.get(d.get("id"))
@@ -943,12 +974,23 @@ class AutoFetchPage(BasePage):
         it = _center(status)
         color = {"완료": theme.SUCCESS, "실패": theme.DANGER, "진행 중": theme.PRIMARY}.get(status, theme.TEXT_SUB)
         it.setForeground(QColor(color))
-        t.setItem(r, 2, it)
-        t.setItem(r, 3, QTableWidgetItem(d.get("detail", "")))
+        t.setItem(r, R_STATUS, it)
+        t.setItem(r, R_DETAIL, QTableWidgetItem(d.get("detail", "")))
         fl = d.get("files") or []
         fi = QTableWidgetItem(", ".join(Path(f).name for f in fl))
         fi.setData(Qt.ItemDataRole.UserRole, list(fl))
-        t.setItem(r, 4, fi)
+        t.setItem(r, R_FILES, fi)
+        jid = d.get("id")
+        now = time.monotonic()
+        if status == "진행 중":
+            self._job_start[jid] = now
+            self._running_id = jid
+            t.setItem(r, R_TIME, _center("0초"))
+            self._tick.start()
+        elif jid in self._job_start:
+            t.setItem(r, R_TIME, _center(_fmt_secs(now - self._job_start[jid])))
+            if self._running_id == jid:
+                self._running_id = None
         if status == "진행 중":
             t.scrollToItem(it)
             t.selectRow(r)
@@ -985,6 +1027,9 @@ class AutoFetchPage(BasePage):
 
     def _on_done(self, stopped: bool) -> None:
         self.busy = False
+        self._tick.stop()
+        if self._run_start:
+            self._run_total = time.monotonic() - self._run_start
         self._update_summary()
         stats = self.summary_lb.text()
         self._show_now("중지했습니다" if stopped else "모두 끝났습니다", stats, 0.0)
@@ -1002,15 +1047,17 @@ class AutoFetchPage(BasePage):
         t = self.result_table
         stats: dict[str, int] = {}
         for r in range(t.rowCount()):
-            it = t.item(r, 2)
+            it = t.item(r, R_STATUS)
             s = it.text() if it is not None else ""
             stats[s] = stats.get(s, 0) + 1
         parts = [f"{k} {stats[k]}" for k in ("완료", "실패", "건너뜀", "기록 필요", "대기") if stats.get(k)]
+        if not self.busy and self._run_total:
+            parts.append(f"총 {_fmt_secs(self._run_total)}")
         self.summary_lb.setText(" · ".join(parts))
 
     # ================= 파일 =================
     def _row_files(self, row: int) -> list[str]:
-        it = self.result_table.item(row, 4)
+        it = self.result_table.item(row, R_FILES)
         return list(it.data(Qt.ItemDataRole.UserRole) or []) if it is not None else []
 
     def _open_result_files(self, row: int, _col: int) -> None:

@@ -29,7 +29,12 @@ RECORDER_JS = r"""
 (() => {
   if (window.__wdRecInstalled) return;
   window.__wdRecInstalled = true;
-  const post = (o) => { try { if (window.__wdRecord) window.__wdRecord(o); } catch (e) {} };
+  // 스크립트로 만든 팝업 틀(빈 iframe)에는 기록 통로가 없을 수 있어 바깥 창의 것을 쓴다
+  const post = (o) => {
+    for (const w of [window, window.parent, window.top]) {
+      try { if (w && w.__wdRecord) { w.__wdRecord(o); return; } } catch (e) {}
+    }
+  };
   // 사이트의 [인쇄] 단추: 인쇄 창 대신 'PDF 저장' 단계로 (인쇄 창이 뜨면 자동 진행이 멈춤)
   try { window.print = function () { post({type: 'print'}); }; } catch (e) {}
   // 자동으로 만들어지는 번호 id(wq_uuid_123 등)는 다음에 열 때 바뀌므로 쓰지 않는다
@@ -102,6 +107,38 @@ RECORDER_JS = r"""
 
 # Edge/Chrome이 '지원되지 않는 명령 줄 플래그' 안내를 띄우지 않는 것만 쓴다
 # (--no-sandbox 는 chromium_sandbox=True 로 빼고, AutomationControlled 같은 실험용 플래그는 쓰지 않음)
+OK_TEXTS = ("확인", "닫기", "OK")
+
+# 화면 맨 위에 떠 있는 '알림' 창의 [확인] (같은 창에 취소 · 아니오가 있으면 묻는 창이므로 제외)
+ALERT_OK_JS = r"""
+() => {
+  document.querySelectorAll('[data-wd-ok]').forEach(e => e.removeAttribute('data-wd-ok'));
+  const isOk = (e) => { const t = ((e.innerText || e.value || '') + '').trim(); return t === '확인' || t === 'OK'; };
+  const els = [...document.querySelectorAll('button,input[type=button],input[type=submit],a,span')]
+    .filter(e => isOk(e) && e.offsetWidth > 0 && e.offsetHeight > 0);
+  for (const e of els.reverse()) {
+    const r = e.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) continue;
+    const hit = document.elementFromPoint(x, y);
+    if (!hit || !(hit === e || e.contains(hit) || hit.contains(e))) continue;
+    let box = null;
+    for (let a = e.parentElement; a && a !== document.body; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (a.getAttribute('role') === 'dialog' || a.getAttribute('role') === 'alertdialog'
+          || /popup|alert|modal|dialog|layer|msg|message/i.test((a.className || '') + ' ' + (a.id || ''))
+          || ((cs.position === 'fixed' || cs.position === 'absolute') && parseInt(cs.zIndex || '0') > 0)) { box = a; break; }
+    }
+    if (!box) continue;
+    const txt = (box.innerText || '').trim();
+    if (/취소|아니오|아니요/.test(txt) || txt.length > 400) continue;
+    e.setAttribute('data-wd-ok', '1');
+    return txt.replace(/\s+/g, ' ').slice(0, 60) || '확인';
+  }
+  return '';
+}
+"""
+
 # 보고서 보기 화면에서 A4 모양(세로 1.41:1 또는 가로)의 큰 서류 쪽을 찾아 번호를 붙인다 (가장 바깥 것만).
 FIND_PAGES_JS = r"""
 () => {
@@ -193,7 +230,7 @@ class Engine:
 
     def __init__(self, on_event: Callable[[str, dict], None], profile_dir: str | Path,
                  headless: bool = False, channels: tuple[str, ...] = ("msedge", "chrome"),
-                 step_timeout_ms: int = 20000, settle_ms: int = 700, download_timeout_ms: int = 60000):
+                 step_timeout_ms: int = 20000, settle_ms: int = 300, download_timeout_ms: int = 60000):
         self.on_event = on_event
         self.profile_dir = Path(profile_dir)
         self.headless = headless
@@ -622,7 +659,7 @@ class Engine:
             main.goto(job.login_url, wait_until="domcontentloaded", timeout=60000)
         except Exception as e:  # noqa: BLE001
             self._log(f"{job.site_name} 을(를) 여는 중 문제: {_friendly(e)}")
-        self._pump(max(self.settle_ms, 1500))          # 첫 화면(머리글)이 그려질 때까지
+        self._pump(max(self.settle_ms, 1000))          # 첫 화면(머리글)이 그려질 때까지
         if self._login_state() != "out":
             return True
         _drain(self._answers)
@@ -675,6 +712,16 @@ class Engine:
             if do == "goto":
                 self._main_page().goto(step["url"], wait_until="domcontentloaded", timeout=60000)
             elif do == "click":
+                if (step.get("text") or "").strip() in OK_TEXTS and not step.get("download"):
+                    # '확인' · '닫기' 알림은 이미 자동으로 닫혔을 수 있으므로, 잠깐 찾아보고 없으면 넘어감
+                    try:
+                        el, visible = self._find(step, timeout_ms=4000, auto_ok=False)
+                    except StepError:
+                        self._log(f"'{step.get('text')}' 단추가 없어 넘어갑니다 (이미 닫힌 알림).")
+                        return
+                    self._click(el, visible)
+                    self._settle("click")
+                    return
                 el, visible = self._find(step)
                 if step.get("download"):
                     n = len(self._downloads)
@@ -717,9 +764,14 @@ class Engine:
             if self._ctx is None:
                 raise RuntimeError("브라우저 창이 닫혔습니다.") from e
             raise StepError(f"'{recipes.describe(step)}' 단계를 하지 못했습니다: {_friendly(e)}") from e
-        self._settle()
+        self._settle(do)
 
-    def _settle(self) -> None:
+    def _settle(self, do: str = "") -> None:
+        """단계 뒤 잠깐 기다리기. 다음 단계는 대상이 나타날 때까지 알아서 기다리므로 짧게만.
+        입력 · 선택은 화면이 바뀌지 않으므로 아주 짧게."""
+        if do in ("fill", "select"):
+            self._pump(80)
+            return
         for p in self._pages_newest_first()[:1]:
             try:
                 p.wait_for_load_state("domcontentloaded", timeout=15000)
@@ -727,13 +779,19 @@ class Engine:
                 pass
         self._pump(self.settle_ms)
 
-    def _find(self, step: dict):
-        """모든 창·프레임에서 (최근 창부터) 찾는다. (요소, 보이는지)"""
+    def _find(self, step: dict, timeout_ms: Optional[int] = None, auto_ok: bool = True):
+        """모든 창·프레임에서 (최근 창부터) 찾는다. (요소, 보이는지)
+
+        찾는 동안 '정상적으로 접수되었습니다 [확인]' 같은 알림 창이 가리고 있으면 [확인]을 눌러 닫는다
+        (확인 · 취소를 묻는 창은 건드리지 않음)."""
         sel, text = step.get("sel") or "", step.get("text") or ""
         if not sel and not text:
             raise StepError("이 단계에는 찾을 대상(위치·글자)이 기록되지 않았습니다. 직접 처리해 주세요.")
-        deadline = time.monotonic() + self.step_timeout_ms / 1000
+        start = time.monotonic()
+        deadline = start + (timeout_ms or self.step_timeout_ms) / 1000
+        next_ok = start + 1.2
         hidden = None
+        covered = None
         while True:
             for page in self._pages_newest_first():
                 for frame in _frames(page):
@@ -757,16 +815,47 @@ class Engine:
                                 continue
                             if hidden is None:
                                 hidden = e
-                        if visible:
-                            return visible[0], True
+                        if visible and covered is None:
+                            covered = visible[0]       # 보이지만 다른 창(알림 등)에 가려짐 → 잠시 더 기다려 봄
             if time.monotonic() > deadline:
                 break
-            self._pump(250)
+            if covered is not None and time.monotonic() > start + 3:
+                return covered, True                  # 가림이 안 풀리면 그대로 눌러 봄
+            if auto_ok and time.monotonic() > next_ok:
+                next_ok = time.monotonic() + 1.0
+                if self._dismiss_alerts():
+                    continue
+            self._pump(100)
             if self._ctx is None:
                 raise RuntimeError("브라우저 창이 닫혔습니다.")
+        if covered is not None:
+            return covered, True
         if hidden is not None:
             return hidden, False
         raise StepError(f"화면에서 '{text or sel}'을(를) 찾지 못했습니다.")
+
+    def _dismiss_alerts(self) -> bool:
+        """화면을 가리는 알림 창(단추가 [확인] 하나뿐)의 [확인]을 누른다. 눌렀으면 True."""
+        for page in self._pages_newest_first():
+            for frame in _frames(page):
+                try:
+                    msg = frame.evaluate(ALERT_OK_JS)
+                except Exception:  # noqa: BLE001
+                    continue
+                if not msg:
+                    continue
+                try:
+                    frame.locator('[data-wd-ok="1"]').first.click(timeout=5000)
+                    self._log(f"알림 창을 닫았습니다: {msg}")
+                    self._pump(max(self.settle_ms, 300))
+                    return True
+                except Exception:  # noqa: BLE001
+                    try:
+                        frame.evaluate("() => document.querySelectorAll('[data-wd-ok]')"
+                                       ".forEach(e => e.removeAttribute('data-wd-ok'))")
+                    except Exception:  # noqa: BLE001
+                        pass
+        return False
 
     def _click(self, el, visible: bool) -> None:
         if not visible:
@@ -809,7 +898,7 @@ class Engine:
         """
         stem = self._stem(job, part)
         folder = self._target_dir(job, folder)
-        self._pump(max(self.settle_ms, 1200))          # 보고서가 다 그려지고 PDF가 다 받아질 때까지
+        self._pump(max(self.settle_ms, 700))           # 보고서가 다 그려지고 PDF가 다 받아질 때까지
         data = self._take_site_pdf()
         if data is None:
             data = self._print_frame_pdf()

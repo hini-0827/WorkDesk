@@ -373,6 +373,36 @@ class EngineBrowserTest(unittest.TestCase):
                 if k == "done":
                     break
 
+            # '알림 — 정상적으로 접수되었습니다 [확인]' 창: 기록에 없어도 자동으로 닫고 다음 단계로,
+            # 기록에 있는데 이미 닫혔으면 넘어감
+            (site / "alert.html").write_text(
+                "<html><body><span id='go' onclick='alertM()'>신청</span>"
+                "<span id='nx' onclick=\"document.getElementById('ok2').style.display='inline'\">다음</span>"
+                "<span id='ok2' style='display:none'>끝</span>"
+                "<script>function alertM(){const d=document.createElement('div');d.className='w2popup_window';"
+                "d.style='position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.2)';"
+                "d.innerHTML=\"<div><b>알림</b><p>정상적으로 접수되었습니다.</p><button>확인</button></div>\";"
+                "d.querySelector('button').onclick=()=>d.remove();document.body.appendChild(d)}</script></body></html>",
+                encoding="utf-8")
+            au = (site / "alert.html").as_uri()
+            a1 = [{"do": "goto", "url": au}, {"do": "click", "sel": "#go", "text": "신청"},
+                  {"do": "click", "sel": "#nx", "text": "다음"}, {"do": "click", "sel": "#ok2", "text": "끝"}]
+            a2 = [{"do": "goto", "url": au}, {"do": "click", "sel": "#go", "text": "신청"},
+                  {"do": "click", "sel": "body > div:nth-of-type(9) > button", "text": "확인"},
+                  {"do": "click", "sel": "", "text": "확인"},                       # 이미 닫힘 → 넘어감
+                  {"do": "click", "sel": "#nx", "text": "다음"}, {"do": "click", "sel": "#ok2", "text": "끝"}]
+            eng.run([Job(8, "알", "증명", a1, other), Job(9, "알2", "증명", a2, other)], out)
+            st = {}
+            while True:
+                k, d = events.get(timeout=90)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    st[d["id"]] = d["status"]
+                if k == "done":
+                    break
+            self.assertEqual(st, {8: "완료", 9: "완료"})
+
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]
             eng.run([Job(3, "가", "서류", bad, other)], out)

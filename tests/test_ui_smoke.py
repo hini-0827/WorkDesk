@@ -1317,6 +1317,9 @@ class UiSmokeTest(unittest.TestCase):
             fh.write(b"%PDF-1.4")
         af._on_event("item", {"id": 1, "status": "완료", "detail": "", "files": [af_pdf]})
         self.assertEqual(af._row_files(0), [af_pdf])
+        from workdesk.ui.autofetch.page import R_TIME as _RT, _fmt_secs
+        self.assertTrue(af.result_table.item(0, _RT).text().endswith("초"))      # 서류별 소요 시간
+        self.assertEqual((_fmt_secs(7.4), _fmt_secs(65)), ("7초", "1분 05초"))
         self.assertEqual(af.run_files, [af_pdf])
         af._on_event("done", {"stopped": False})
         self.assertIn("완료 1", af.summary_lb.text())
