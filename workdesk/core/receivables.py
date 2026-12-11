@@ -103,6 +103,7 @@ class Summary:
     not_issued: int = 0
     not_created: int = 0
     rows: int = 0
+    billed_count: int = 0       # 이 달 청구한 거래처 수
 
 
 def build_month(db, month: str, group: Optional[str] = None) -> list[Row]:
@@ -135,17 +136,33 @@ def build_month(db, month: str, group: Optional[str] = None) -> list[Row]:
 
 
 def summarize(rows: list[Row]) -> Summary:
+    """집계는 이 달 청구한 거래처만 (청구 전 줄은 지금 기장료로 보여 주기만 하고 청구액 · 미수에 넣지 않음).
+    누적 미수에는 청구 전 거래처의 지난 달까지 미수만 들어간다."""
     s = Summary(rows=len(rows))
     for r in rows:
         rec = r.record
-        s.billed += rec.total
-        s.paid += rec.paid_total
-        s.unpaid += rec.unpaid
-        s.cumulative_unpaid += r.cumulative_unpaid
-        s.not_issued += not_issued_count(rec)
-        if not r.saved and rec.total:
-            s.not_created += 1
+        if r.saved:
+            s.billed += rec.total
+            s.paid += rec.paid_total
+            s.unpaid += rec.unpaid
+            s.cumulative_unpaid += r.cumulative_unpaid
+            s.not_issued += not_issued_count(rec)
+            if rec.total:
+                s.billed_count += 1
+        else:
+            s.cumulative_unpaid += r.prior_unpaid
+            if rec.total:
+                s.not_created += 1
     return s
+
+
+def diff_text(cur: int, prev: int, unit: str = "원") -> str:
+    """전월 대비: '전월 대비 ▲120,000원 (+12%)' · '▼…' · '전월과 같음'."""
+    d = cur - prev
+    if d == 0:
+        return "전월과 같음"
+    pct = f" ({'+' if d > 0 else ''}{round(d * 100 / prev)}%)" if prev else ""
+    return f"전월 대비 {'▲' if d > 0 else '▼'}{abs(d):,}{unit}{pct}"
 
 
 def create_month(db, month: str, group: Optional[str] = None) -> int:

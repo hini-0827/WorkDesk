@@ -116,6 +116,21 @@ class _StatCard(Card):
         self.body.addWidget(self.value)
         self.sub = label("", "muted")
         self.body.addWidget(self.sub)
+        self.cmp = label("", "muted")              # 전월 대비
+        self.cmp.hide()
+        self.body.addWidget(self.cmp)
+
+    def set_cmp(self, cur: int, prev: int, unit: str = "원", up_good: bool = True) -> None:
+        """전월 대비 표시. 늘어난 게 좋은 값(청구 · 입금)은 ▲ 초록, 나쁜 값(미수 · 미발급)은 ▲ 빨강."""
+        self.cmp.setText(R.diff_text(cur, prev, unit))
+        d = cur - prev
+        color = theme.TEXT_SUB if d == 0 else (theme.SUCCESS if (d > 0) == up_good else theme.DANGER)
+        self.cmp.setStyleSheet(f"color: {color};")
+        self.cmp.setToolTip(f"전월 {prev:,}{unit}")
+        self.cmp.show()
+
+    def clear_cmp(self) -> None:
+        self.cmp.hide()
 
     def changeEvent(self, e):
         """화면 설정에서 글꼴을 바꾸면 큰 숫자도 새 글꼴로 (섞여 보이지 않게)."""
@@ -513,8 +528,13 @@ class ReceivablesPage(BasePage):
         self.hint_lb.setText(self._hint_bk)
         self.rows = R.build_month(self.ctx.db, self.month, g)
         s = R.summarize(self.rows)
+        ps = R.summarize(R.build_month(self.ctx.db, R.shift_month(self.month, -1), g))    # 전월
         self.st_billed.value.setText(f"{s.billed:,}원")
-        self.st_billed.sub.setText(f"{sum(1 for r in self.rows if r.record.total)}곳 · {what}+조정료")
+        self.st_billed.sub.setText(f"이 달 청구한 {s.billed_count}곳 · {what}+조정료")
+        self.st_billed.set_cmp(s.billed, ps.billed)
+        self.st_paid.set_cmp(s.paid, ps.paid)
+        self.st_unpaid.set_cmp(s.unpaid, ps.unpaid, up_good=False)
+        self.st_inv.set_cmp(s.not_issued, ps.not_issued, "건", up_good=False)
         self.st_paid.value.setText(f"{s.paid:,}원")
         self.st_paid.sub.setText(f"입금률 {round(s.paid * 100 / s.billed) if s.billed else 0}%")
         self.st_unpaid.value.setText(f"{s.unpaid:,}원")
@@ -788,6 +808,11 @@ class ReceivablesPage(BasePage):
         self.rows = []                      # 기장 방식 줄은 이 페이지에서 쓰지 않음
         self.arows, s = R.build_agency_month(self.ctx.db, self.month)
         self.asummary = s
+        ps = R.build_agency_month(self.ctx.db, R.shift_month(self.month, -1))[1]     # 전월
+        self.st_billed.set_cmp(s.billed, ps.billed)
+        self.st_paid.set_cmp(s.paid, ps.paid)
+        self.st_unpaid.set_cmp(s.unpaid, ps.unpaid, up_good=False)
+        self.st_inv.set_cmp(s.not_issued, ps.not_issued, "건", up_good=False)
         self.st_billed.value.setText(f"{s.billed:,}원")
         self.st_billed.sub.setText(f"{s.rows}건 · 수수료")
         self.st_paid.value.setText(f"{s.paid:,}원")

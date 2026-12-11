@@ -686,6 +686,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(recv.atable.item(0, RP.A_NAME).text(), "새로운상회")
         self.assertEqual(recv.atable.item(0, RP.A_UNPAID).text(), "230,000")
         self.assertIn("330,000", recv.st_billed.value.text())
+        self.assertFalse(recv.st_billed.cmp.isHidden())                          # 전월 대비
+        self.assertIn("전월", recv.st_billed.cmp.text())
         # 표에서 바로: 입금액 → 미수 0
         recv.atable.item(0, RP.A_PAID).setText("330,000")
         self.app.processEvents()

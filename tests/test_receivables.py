@@ -39,7 +39,19 @@ class ReceivableTests(unittest.TestCase):
         self.assertEqual([r.client.name for r in rows], ["가나상사", "다라상회"])
         self.assertEqual((rows[0].record.fee, rows[0].record.total), (150000, 150000))   # 부가세 안 더함
         s = R.summarize(rows)
-        self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (370000, 0, 370000, 2, 2))
+        # 청구 전에는 집계에 넣지 않음 (이달 청구한 곳만)
+        self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (0, 0, 0, 0, 2))
+        R.bill_rows(self.db, rows[:1])
+        s = R.summarize(R.build_month(self.db, "2026-12"))
+        self.assertEqual((s.billed, s.unpaid, s.not_issued, s.not_created, s.billed_count), (150000, 150000, 1, 1, 1))
+        R.create_month(self.db, "2026-12")
+        s = R.summarize(R.build_month(self.db, "2026-12"))
+        self.assertEqual((s.billed, s.paid, s.unpaid, s.not_issued, s.not_created), (370000, 0, 370000, 2, 0))
+        # 전월 대비
+        self.assertEqual(R.diff_text(370000, 300000), "전월 대비 ▲70,000원 (+23%)")
+        self.assertEqual(R.diff_text(100, 200), "전월 대비 ▼100원 (-50%)")
+        self.assertEqual(R.diff_text(5, 5), "전월과 같음")
+        self.assertEqual(R.diff_text(5, 0), "전월 대비 ▲5원")
 
     def test_adjust_carried_through_year(self):
         """한 해 중 입력한 조정료는 12월까지 뒤의 달에도 보이고(입금일·입금액 포함), 청구·미수는 입력한 달에만."""
@@ -57,6 +69,7 @@ class ReceivableTests(unittest.TestCase):
         jan = R.find_row(R.build_month(self.db, "2026-01"), self.a)
         self.assertFalse(jan.adjust_carried)
         self.assertIs(jan.adj_record, jan.record)
+        R.create_month(self.db, "2026-03")
         rows = R.build_month(self.db, "2026-03")
         self.assertEqual(R.summarize(rows).billed, 370000)                     # 조정료를 두 번 세지 않음
         self.assertFalse(R.find_row(R.build_month(self.db, "2027-01"), self.a).adjust_carried)   # 해가 바뀌면 끝
