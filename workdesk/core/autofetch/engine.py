@@ -411,6 +411,8 @@ class Engine:
         while i < len(job.steps):
             if self._stop.is_set():
                 raise _StopAll()
+            # 화면에 '지금 하는 일' 표시 (변수 그대로 보여 주민번호 등은 화면에 나오지 않음)
+            self._emit("step", id=job.id, index=i, total=len(job.steps), text=recipes.describe(job.steps[i]))
             step = recipes.resolve_step(job.steps[i], job.values)   # 값이 없으면 MissingValue (이 건 실패)
             try:
                 if step.get("do") == "pause":

@@ -15,7 +15,8 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QObject, Qt, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QPushButton,
+                               QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QProgressBar,
+                               QPushButton,
                                QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout)
 
@@ -295,6 +296,27 @@ class AutoFetchPage(BasePage):
         bar.addWidget(self.summary_lb)
         bar.addWidget(self.print_b)
         card.body.addLayout(bar)
+
+        # ---- 지금 하는 일 ----
+        self.now_box = QFrame()
+        nb = QVBoxLayout(self.now_box)
+        nb.setContentsMargins(2, 0, 2, 0)
+        nb.setSpacing(4)
+        nr = QHBoxLayout()
+        self.now_lb = label("", "sectionTitle")
+        self.now_step_lb = label("", "sub")
+        self.now_count_lb = label("", "count")
+        nr.addWidget(self.now_lb)
+        nr.addSpacing(10)
+        nr.addWidget(self.now_step_lb, 1)
+        nr.addWidget(self.now_count_lb)
+        nb.addLayout(nr)
+        self.now_bar = QProgressBar()
+        self.now_bar.setTextVisible(False)
+        self.now_bar.setFixedHeight(6)
+        nb.addWidget(self.now_bar)
+        self.now_box.hide()
+        card.body.addWidget(self.now_box)
 
         # ---- 막혔을 때 묻는 줄 ----
         self.help_box = QFrame()
@@ -612,6 +634,7 @@ class AutoFetchPage(BasePage):
         self.lower.setCurrentWidget(self.result_table)
         self.busy = True
         self._sync_buttons()
+        self._show_now("시작하는 중", "브라우저를 준비하고 있습니다")
         folder = self.root_folder()
         self._engine().run(jobs, folder)
         self._log(f"{len(jobs)}건 시작 — 저장 폴더: {folder}")
@@ -716,6 +739,8 @@ class AutoFetchPage(BasePage):
             self._sync_buttons()
         elif kind == "item":
             self._on_item(d)
+        elif kind == "step":
+            self._on_step(d)
         elif kind == "help":
             self._on_help(d)
         elif kind == "login":
@@ -744,6 +769,34 @@ class AutoFetchPage(BasePage):
         self.lower.setCurrentWidget(self.result_table)
         self._sync_buttons()
 
+    # ---------------- 지금 하는 일 ----------------
+    def _finished_count(self) -> int:
+        n = 0
+        for r in self.job_rows.values():
+            it = self.result_table.item(r, 2)
+            if it is not None and it.text() in ("완료", "실패", "건너뜀", "중지됨"):
+                n += 1
+        return n
+
+    def _show_now(self, title: str, step: str = "", step_frac: float = 0.0) -> None:
+        total = max(len(self.jobs), 1)
+        done = self._finished_count()
+        self.now_lb.setText(title)
+        self.now_step_lb.setText(step)
+        self.now_count_lb.setText(f"{min(done + (1 if self.busy and done < len(self.jobs) else 0), len(self.jobs))}"
+                                  f" / {len(self.jobs)}건" if self.jobs else "")
+        self.now_bar.setRange(0, 1000)
+        self.now_bar.setValue(int(1000 * min((done + step_frac) / total, 1.0)))
+        self.now_box.show()
+
+    def _on_step(self, d: dict) -> None:
+        job = self.jobs.get(d.get("id"))
+        if job is None:
+            return
+        i, n = int(d.get("index", 0)), max(int(d.get("total", 1)), 1)
+        self._cur_job = job
+        self._show_now(f"{job.client_name} · {job.doc_label}", f"{i + 1}/{n}단계  {d.get('text', '')}", i / n)
+
     def _on_item(self, d: dict) -> None:
         r = self.job_rows.get(d.get("id"))
         if r is None:
@@ -761,12 +814,18 @@ class AutoFetchPage(BasePage):
         t.setItem(r, 4, fi)
         if status == "진행 중":
             t.scrollToItem(it)
+            t.selectRow(r)
+            job = self.jobs.get(d.get("id"))
+            if job is not None:
+                self._show_now(f"{job.client_name} · {job.doc_label}", "시작하는 중…")
         if status in ("완료", "건너뜀", "중지됨", "실패"):
             self.run_files += [f for f in fl if f not in self.run_files]
         self._update_summary()
 
     def _on_help(self, d: dict) -> None:
         job = self.jobs.get(d.get("id"))
+        if job is not None:
+            self.now_step_lb.setText(f"{d.get('step', 0) + 1}단계에서 멈춤 — 아래에서 골라 주세요")
         who = f"<b>{job.client_name}</b> · {job.doc_label}" if job else ""
         pause = bool(d.get("pause"))
         self.help_lb.setText(f"{who} — {d.get('step', 0) + 1}단계 ({d.get('step_text', '')})<br>{d.get('text', '')}"
@@ -778,6 +837,7 @@ class AutoFetchPage(BasePage):
         QApplication.alert(self.window())
 
     def _on_login_wait(self, site: str) -> None:
+        self._show_now(f"{site} 로그인 기다리는 중", "열린 브라우저 창에서 로그인해 주세요")
         self.help_lb.setText(f"<b>{site}에 로그인되어 있지 않습니다.</b><br>열린 브라우저 창에서 로그인해 주세요. "
                              "로그인되면 자동으로 이어서 시작합니다.")
         self.retry_b.hide()
@@ -788,6 +848,11 @@ class AutoFetchPage(BasePage):
 
     def _on_done(self, stopped: bool) -> None:
         self.busy = False
+        self._update_summary()
+        stats = self.summary_lb.text()
+        self._show_now("중지했습니다" if stopped else "모두 끝났습니다", stats, 0.0)
+        if not stopped:
+            self.now_bar.setValue(self.now_bar.maximum())
         self.help_box.hide()
         self._sync_buttons()
         self._update_summary()

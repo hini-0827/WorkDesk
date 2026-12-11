@@ -1279,6 +1279,10 @@ class UiSmokeTest(unittest.TestCase):
         af.job_rows = {1: 0}
         af.print_after = False
         af._on_event("item", {"id": 1, "status": "진행 중", "detail": "", "files": []})
+        af._on_event("step", {"id": 1, "index": 1, "total": 3, "text": "누르기  조회"})
+        self.assertFalse(af.now_box.isHidden())                        # 지금 하는 일 표시
+        self.assertIn(af_jobs[0].client_name, af.now_lb.text())
+        self.assertIn("2/3단계", af.now_step_lb.text())
         af._on_event("help", {"id": 1, "step": 1, "text": "못 찾음", "step_text": "입력", "pause": False})
         self.assertFalse(af.help_box.isHidden())
         af.answer("skip")
@@ -1291,6 +1295,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(af.run_files, [af_pdf])
         af._on_event("done", {"stopped": False})
         self.assertIn("완료 1", af.summary_lb.text())
+        self.assertEqual(af.now_lb.text(), "모두 끝났습니다")
         af._on_event("rec_step", {"steps": [{"do": "goto", "url": "u"}, {"do": "save_pdf"}]})
         self.assertEqual(af.steps_list.count(), 2)
         af._on_event("log", {"text": "안내"})
