@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import sys
 
-from PySide6.QtGui import QFont, QFontDatabase
+from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
 from PySide6.QtWidgets import QApplication, QWidget
 
 # ── 색상: 흰색 바탕 + 'Cotton Candy' 팔레트(파란색 제외) ──────────────────
@@ -77,18 +77,32 @@ CLASS_FONT_WIDGETS = ("QAbstractItemView", "QHeaderView", "QMenu", "QMenuBar", "
                       "QStatusBar", "QComboBox", "QLineEdit", "QTabBar", "QGroupBox", "QCheckBox", "QRadioButton")
 
 
+def _styles_weights(family: str) -> set[int]:
+    ws: set[int] = set()
+    try:
+        for st in QFontDatabase.styles(family):
+            w = int(QFontDatabase.weight(family, st))
+            if w > 0:
+                ws.add(w)
+    except Exception:  # noqa: BLE001
+        pass
+    return ws
+
+
 def _family_weights(family: str) -> set[int]:
+    """글꼴에 들어 있는 굵기들. 한글 이름(맑은 고딕 등)으로 못 찾으면 실제로 쓰이는 글꼴 이름으로 다시 찾고,
+    그래도 모르면 보통·굵게만 있다고 본다 (없는 굵기를 흉내 내어 깨져 보이는 것을 막기 위해)."""
     key = family.casefold()
     if key not in _WEIGHTS:
-        ws: set[int] = set()
-        try:
-            for st in QFontDatabase.styles(family):
-                w = int(QFontDatabase.weight(family, st))
-                if w > 0:
-                    ws.add(w)
-        except Exception:  # noqa: BLE001
-            ws = set()
-        _WEIGHTS[key] = ws
+        ws = _styles_weights(family)
+        if not ws:
+            try:
+                real = QFontInfo(QFont(family)).family()
+            except Exception:  # noqa: BLE001
+                real = ""
+            if real and real.casefold() != key:
+                ws = _styles_weights(real)
+        _WEIGHTS[key] = ws or {400, 700}
     return _WEIGHTS[key]
 
 
@@ -136,9 +150,11 @@ QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; bo
 /* ---------- 왼쪽 탭 바 ---------- */
 QFrame#NavRail {{ background: {SURFACE}; border-right: 1px solid {BORDER}; }}
 QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
+/* 탭 단추는 투명 대신 탭 바와 같은 흰 바탕: 투명 바탕 위 글자는 Windows가 흐리게(회색 번짐) 그려
+   누르기 전·후 글자가 달라 보이던 문제. 굵기도 글꼴에 실제로 있는 굵게(700)로 같게. */
 QPushButton#NavButton {{
-    text-align: left; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px;
-    background: transparent; color: {TEXT}; font-size: {px + 1}px; font-weight: 600;
+    text-align: left; padding: 8px 12px; border: 1px solid {SURFACE}; border-radius: 8px;
+    background: {SURFACE}; color: {TEXT}; font-size: {px + 1}px; font-weight: 700;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#NavButton:checked {{
@@ -146,7 +162,7 @@ QPushButton#NavButton:checked {{
 }}
 QPushButton#NavSubButton {{
     text-align: left; padding: 5px 12px 5px 39px; border: none; border-radius: 6px;
-    background: transparent; color: {TEXT_SUB}; font-size: {px}px; font-weight: 600;
+    background: {SURFACE}; color: {TEXT_SUB}; font-size: {px}px; font-weight: 700;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QToolButton#NavFold {{ border: none; border-radius: 5px; background: transparent; padding: 0px; }}
