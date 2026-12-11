@@ -3,8 +3,9 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QMenu,
-                               QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget,
+                               QListWidgetItem, QMenu, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
+                               QVBoxLayout)
 
 from ...core.autofetch import catalog, recipes
 from .. import theme
@@ -204,3 +205,63 @@ class StepEditor(QDialog):
 
     def result_steps(self) -> list[dict]:
         return [dict(s) for s in self.steps]
+
+
+class CopyDialog(QDialog):
+    """한 서류의 단계를 복사할 다른 서류 고르기."""
+
+    def __init__(self, src: catalog.Doc, store: recipes.RecipeStore, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"단계 복사 — {src.label}")
+        self.resize(460, 560)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(10)
+        root.addWidget(label(f"'{src.label}' 단계를 복사할 서류", "cardTitle"))
+        root.addWidget(label("같은 사이트의 비슷한 서류(다른 민원증명 등)에 복사한 뒤, 메뉴 이름이 다른 곳만 "
+                             "[단계 편집]에서 고치면 됩니다.", "muted"))
+        self.list = QListWidget()
+        for d in catalog.DOCS:
+            if d.key == src.key:
+                continue
+            tag = " · 마감" if store.is_locked(d.key) else (" · 기록됨" if store.variants(d.key) else "")
+            it = QListWidgetItem(f"{catalog.site_name(d.site)} · {d.group} · {d.label}{tag}")
+            it.setData(Qt.ItemDataRole.UserRole, d.key)
+            it.setFlags(it.flags() | Qt.ItemFlag.ItemIsUserCheckable)
+            it.setCheckState(Qt.CheckState.Unchecked)
+            if d.site != src.site:
+                it.setForeground(QColor(theme.TEXT_SUB))
+            self.list.addItem(it)
+        self.list.itemDoubleClicked.connect(lambda it: it.setCheckState(
+            Qt.CheckState.Unchecked if it.checkState() == Qt.CheckState.Checked else Qt.CheckState.Checked))
+        root.addWidget(self.list, 1)
+        bar = QHBoxLayout()
+        same = QPushButton("같은 묶음 모두 체크")
+        same.clicked.connect(lambda: self._check_group(src))
+        bar.addWidget(same)
+        bar.addStretch(1)
+        ok = QPushButton("복사")
+        ok.setProperty("primary", True)
+        ok.clicked.connect(self._accept)
+        cancel = QPushButton("취소")
+        cancel.clicked.connect(self.reject)
+        bar.addWidget(ok)
+        bar.addWidget(cancel)
+        root.addLayout(bar)
+
+    def _check_group(self, src: catalog.Doc) -> None:
+        for i in range(self.list.count()):
+            it = self.list.item(i)
+            d = catalog.get(it.data(Qt.ItemDataRole.UserRole))
+            if d.site == src.site and d.group == src.group:
+                it.setCheckState(Qt.CheckState.Checked)
+
+    def selected(self) -> list[str]:
+        return [self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())
+                if self.list.item(i).checkState() == Qt.CheckState.Checked]
+
+    def _accept(self) -> None:
+        if not self.selected():
+            QMessageBox.information(self, "단계 복사", "복사할 서류를 체크해 주세요.")
+            return
+        self.accept()

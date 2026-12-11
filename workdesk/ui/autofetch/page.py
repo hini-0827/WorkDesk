@@ -274,6 +274,7 @@ class AutoFetchPage(BasePage):
             for i in range(s_item.childCount()):
                 s_item.child(i).setExpanded(site == "hometax")
         tree.itemChanged.connect(self._on_doc_item_changed)
+        tree.currentItemChanged.connect(lambda *_a: hasattr(self, "lock_rec_b") and self._sync_buttons())
         self.doc_tree = tree
         card.body.addWidget(tree, 1)
 
@@ -354,6 +355,12 @@ class AutoFetchPage(BasePage):
         self.edit_rec_b = _btn("단계 편집", "edit")
         self.edit_rec_b.setToolTip("고른 서류의 기록된 단계를 고칩니다 (순서 · 지우기 · 값 · 단계 넣기).")
         self.edit_rec_b.clicked.connect(self.edit_record)
+        self.copy_rec_b = _btn("단계 복사", "copy")
+        self.copy_rec_b.setToolTip("고른 서류의 단계를 다른 서류(다른 민원증명 등)에도 그대로 쓰도록 복사합니다.")
+        self.copy_rec_b.clicked.connect(self.copy_record)
+        self.lock_rec_b = _btn("마감", "check")
+        self.lock_rec_b.setToolTip("최종으로 정한 단계를 잠급니다. 마감된 단계는 [마감 풀기] 후에만 기록 · 편집 · 삭제할 수 있습니다.")
+        self.lock_rec_b.clicked.connect(self.toggle_lock)
         self.del_rec_b = _btn("기록 삭제", "trash")
         self.del_rec_b.clicked.connect(self.delete_record)
         self.print_b = _btn("선택 파일 출력", "file")
@@ -366,6 +373,8 @@ class AutoFetchPage(BasePage):
         bar.addWidget(sep)
         bar.addWidget(self.rec_b)
         bar.addWidget(self.edit_rec_b)
+        bar.addWidget(self.copy_rec_b)
+        bar.addWidget(self.lock_rec_b)
         bar.addWidget(self.del_rec_b)
         bar.addStretch(1)
         self.summary_lb = label("", "count")
@@ -583,10 +592,13 @@ class AutoFetchPage(BasePage):
         self.doc_tree.blockSignals(True)
         for it in self._doc_items():
             vs = self.store.variants(it.data(0, DOC_ROLE))
-            it.setText(2, "기록됨" if vs else "기록 필요")
+            locked = bool(vs) and self.store.is_locked(it.data(0, DOC_ROLE))
+            it.setText(2, ("마감" if locked else "기록됨") if vs else "기록 필요")
             it.setToolTip(2, ("기록된 단계: " + " · ".join(vs)) if vs else "[단계 기록]으로 먼저 알려 주세요")
             it.setForeground(2, QColor(theme.TEXT_SUB if vs else theme.WARN))
         self.doc_tree.blockSignals(False)
+        if hasattr(self, "lock_rec_b"):
+            self._sync_buttons()
 
     def _save_doc_choice(self) -> None:
         self._save_cfg("autofetch_docs", [d.key for d in self.checked_docs()])
@@ -768,12 +780,22 @@ class AutoFetchPage(BasePage):
             self.engine.answer(decision)
 
     # ---------------- 기록 ----------------
+    def _blocked_by_lock(self, doc: catalog.Doc, title: str) -> bool:
+        if self.store.is_locked(doc.key):
+            QMessageBox.information(self, title, f"'{doc.label}' 단계는 마감되어 있습니다.\n"
+                                                 "바꾸려면 먼저 [마감 풀기]를 눌러 주세요.")
+            return True
+        return False
+
     def start_record(self) -> None:
         if self.busy or self.recording:
             return
         doc = self.current_doc()
         if doc is None:
             QMessageBox.information(self, "단계 기록", "서류 목록에서 기록할 서류를 한 번 눌러 선택해 주세요.")
+            return
+        self.store.load()
+        if self._blocked_by_lock(doc, "단계 기록"):
             return
         cl = self.checked_clients()
         if len(cl) != 1:
@@ -832,6 +854,8 @@ class AutoFetchPage(BasePage):
         if not vs:
             QMessageBox.information(self, "단계 편집", f"'{doc.label}'은(는) 기록된 단계가 없습니다. 먼저 [단계 기록]을 해 주세요.")
             return
+        if self._blocked_by_lock(doc, "단계 편집"):
+            return
         variant = vs[0]
         if len(vs) > 1:
             from PySide6.QtWidgets import QInputDialog
@@ -850,6 +874,51 @@ class AutoFetchPage(BasePage):
             self.refresh_docs()
             self._log(f"'{doc.label}' 단계를 고쳤습니다 ({len(steps)}단계).")
 
+    def copy_record(self) -> None:
+        doc = self.current_doc()
+        if doc is None:
+            QMessageBox.information(self, "단계 복사", "서류 목록에서 복사할 단계가 있는 서류를 한 번 눌러 선택해 주세요.")
+            return
+        self.store.load()
+        if not self.store.variants(doc.key):
+            QMessageBox.information(self, "단계 복사", f"'{doc.label}'은(는) 기록된 단계가 없습니다.")
+            return
+        from .editor import CopyDialog
+        dlg = CopyDialog(doc, self.store, self)
+        if not dlg.exec():
+            return
+        targets = dlg.selected()
+        locked = [catalog.get(k).label for k in targets if self.store.is_locked(k)]
+        if locked:
+            QMessageBox.information(self, "단계 복사", "마감된 서류에는 복사하지 않았습니다:\n" + "\n".join(f"· {x}" for x in locked))
+            targets = [k for k in targets if not self.store.is_locked(k)]
+        have = [catalog.get(k).label for k in targets if self.store.variants(k)]
+        if have:
+            r = QMessageBox.question(self, "단계 복사", "이미 단계가 있는 서류는 복사한 단계로 바뀝니다:\n"
+                                     + "\n".join(f"· {x}" for x in have) + "\n\n계속할까요?")
+            if r != QMessageBox.StandardButton.Yes:
+                return
+        for k in targets:
+            self.store.copy(doc.key, k)
+        self.refresh_docs()
+        if targets:
+            self._log(f"'{doc.label}' 단계를 {len(targets)}개 서류에 복사했습니다. 서류마다 메뉴가 다르면 [단계 편집]에서 "
+                      "고쳐 주세요.")
+
+    def toggle_lock(self) -> None:
+        doc = self.current_doc()
+        if doc is None:
+            QMessageBox.information(self, "마감", "서류 목록에서 서류를 한 번 눌러 선택해 주세요.")
+            return
+        self.store.load()
+        if not self.store.variants(doc.key):
+            QMessageBox.information(self, "마감", f"'{doc.label}'은(는) 기록된 단계가 없습니다.")
+            return
+        on = not self.store.is_locked(doc.key)
+        self.store.set_locked(doc.key, on)
+        self.refresh_docs()
+        self._log(f"'{doc.label}' 단계를 " + ("마감했습니다. 바꾸려면 [마감 풀기]." if on else "마감 풀었습니다. 이제 고칠 수 있습니다."))
+
     def delete_record(self) -> None:
         doc = self.current_doc()
         if doc is None:
@@ -858,6 +927,8 @@ class AutoFetchPage(BasePage):
         vs = self.store.variants(doc.key)
         if not vs:
             QMessageBox.information(self, "기록 삭제", f"'{doc.label}'은(는) 기록된 단계가 없습니다.")
+            return
+        if self._blocked_by_lock(doc, "기록 삭제"):
             return
         r = QMessageBox.question(self, "기록 삭제", f"'{doc.label}'의 기록된 단계({'·'.join(vs)})를 모두 지울까요?")
         if r != QMessageBox.StandardButton.Yes:
@@ -902,7 +973,21 @@ class AutoFetchPage(BasePage):
         elif kind == "rec_done":
             rec = self.recording
             if d.get("keep") and rec and d.get("steps"):
-                self.store.put(rec["doc"].key, d["steps"], rec.get("variant", "공통"))
+                variant = rec.get("variant", "공통")
+                self.store.load()
+                old = self.store.get(rec["doc"].key, variant)
+                if old:
+                    r = QMessageBox.question(
+                        self, "단계 기록",
+                        f"'{rec['doc'].label}'에 이미 저장된 {variant} 단계({len(old)}단계)가 있습니다.\n\n"
+                        f"방금 기록한 단계({len(d['steps'])}단계)로 새로 저장할까요?\n"
+                        "[아니요]를 누르면 기존 단계를 그대로 두고 방금 기록은 버립니다.")
+                    if r != QMessageBox.StandardButton.Yes:
+                        self._log("기존 단계를 그대로 두었습니다.")
+                        self._end_record_ui()
+                        self.refresh_docs()
+                        return
+                self.store.put(rec["doc"].key, d["steps"], variant)
                 used = sorted(recipes.needed_vars(d["steps"]))
                 fixed = recipes.fixed_inputs(d["steps"])
                 self._log(f"'{rec['doc'].label}' 단계를 저장했습니다 ({len(d['steps'])}단계). "
@@ -1084,5 +1169,9 @@ class AutoFetchPage(BasePage):
         self.rec_b.setEnabled(not self.busy and not rec)
         self.del_rec_b.setEnabled(not self.busy and not rec)
         self.edit_rec_b.setEnabled(not self.busy and not rec)
+        self.copy_rec_b.setEnabled(not self.busy and not rec)
+        self.lock_rec_b.setEnabled(not self.busy and not rec)
+        doc = self.current_doc() if hasattr(self, "doc_tree") else None
+        self.lock_rec_b.setText("마감 풀기" if doc is not None and self.store.is_locked(doc.key) else "마감")
         self.open_b.setEnabled(not self.busy)
         self.open_b.setText("브라우저 다시 열기" if self.browser_open else "브라우저 열기·로그인")

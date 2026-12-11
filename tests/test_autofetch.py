@@ -135,6 +135,16 @@ class RecipeTest(unittest.TestCase):
         self.assertEqual(st2.for_client("ht_bizreg", "공익법인")[0]["url"], "corp")
         self.assertEqual(st2.for_client("ht_bizreg", "개인")[0]["url"], "u")
         self.assertEqual(st2.variants("ht_bizreg"), ["공통", "법인"])
+        # 다른 서류로 복사 (공통 · 법인 모두), 마감 · 마감 풀기
+        self.assertEqual(st2.copy("ht_bizreg", "ht_taxpaid"), 2)
+        self.assertEqual(st2.variants("ht_taxpaid"), ["공통", "법인"])
+        self.assertEqual(st2.get("ht_taxpaid", "법인")[0]["url"], "corp")
+        self.assertFalse(st2.is_locked("ht_bizreg"))
+        st2.set_locked("ht_bizreg", True)
+        self.assertTrue(recipes.RecipeStore(path).is_locked("ht_bizreg"))
+        self.assertFalse(st2.is_locked("ht_taxpaid"))
+        st2.set_locked("ht_bizreg", False)
+        self.assertFalse(recipes.RecipeStore(path).is_locked("ht_bizreg"))
         st2.remove("ht_bizreg", "법인")
         self.assertEqual(recipes.RecipeStore(path).variants("ht_bizreg"), ["공통"])
         for s in [{"do": d} for d in ("goto", "click", "fill", "select", "press", "wait", "pause", "save_pdf",

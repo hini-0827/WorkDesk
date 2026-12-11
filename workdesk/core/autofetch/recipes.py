@@ -258,6 +258,35 @@ class RecipeStore:
         self.recipes.pop(recipe_key(doc_key, variant), None)
         self.save()
 
+    # ---- 마감: 최종으로 정한 단계는 잠가서 실수로 바뀌지 않게 (풀어야 기록 · 편집 · 삭제 · 덮어쓰기) ----
+    def is_locked(self, doc_key: str) -> bool:
+        return any((self.recipes.get(recipe_key(doc_key, v)) or {}).get("locked") for v in VARIANTS)
+
+    def set_locked(self, doc_key: str, on: bool) -> None:
+        self.load()
+        for v in VARIANTS:
+            r = self.recipes.get(recipe_key(doc_key, v))
+            if r:
+                if on:
+                    r["locked"] = True
+                else:
+                    r.pop("locked", None)
+        self.save()
+
+    def copy(self, src_key: str, dst_key: str) -> int:
+        """한 서류의 단계(공통 · 법인 · 개인 모두)를 다른 서류로 복사. 복사한 개수."""
+        self.load()
+        n = 0
+        for v in VARIANTS:
+            r = self.recipes.get(recipe_key(src_key, v))
+            if r and r.get("steps"):
+                self.recipes[recipe_key(dst_key, v)] = {
+                    "steps": [dict(s) for s in r["steps"]],
+                    "updated": datetime.now().strftime("%Y-%m-%d %H:%M"), "copied_from": src_key}
+                n += 1
+        self.save()
+        return n
+
 
 def describe(step: dict) -> str:
     """단계 한 줄을 사람이 읽을 수 있게."""

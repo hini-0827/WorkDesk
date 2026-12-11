@@ -1353,6 +1353,35 @@ class UiSmokeTest(unittest.TestCase):
         ed.table.item(0, C_DL).setCheckState(Qt.CheckState.Checked)     # 누르기가 아니면 무시
         self.assertNotIn("download", ed.steps[0])
         ed.reject()
+
+        # 단계 복사 · 마감 · 마감 풀기 · 덮어쓰기 묻기
+        from workdesk.ui.autofetch.editor import CopyDialog
+        cd = CopyDialog(_cat.get("ht_bizreg"), af.store, af)
+        cd._check_group(_cat.get("ht_bizreg"))
+        self.assertIn("ht_taxpaid", cd.selected())
+        self.assertNotIn("ht_bizreg", cd.selected())
+        cd.reject()
+        af.store.copy("ht_bizreg", "ht_taxpaid")
+        af.refresh_docs()
+        tp_it = next(i for i in af_items if i.data(0, Qt.ItemDataRole.UserRole) == "ht_taxpaid")
+        self.assertEqual(tp_it.text(2), "기록됨")
+        af.doc_tree.setCurrentItem(af_it)
+        af.toggle_lock()
+        self.assertTrue(af.store.is_locked("ht_bizreg"))
+        self.assertEqual(af_it.text(2), "마감")
+        self.assertEqual(af.lock_rec_b.text(), "마감 풀기")
+        self.assertTrue(af._blocked_by_lock(_cat.get("ht_bizreg"), "단계 편집"))
+        n_before = len(af.store.get("ht_bizreg"))
+        af.delete_record()                                              # 마감이면 지우지 않음
+        self.assertEqual(len(af.store.get("ht_bizreg")), n_before)
+        af.toggle_lock()
+        self.assertFalse(af.store.is_locked("ht_bizreg"))
+        self.assertEqual(af.lock_rec_b.text(), "마감")
+        # 기존 단계가 있을 때 새 기록 저장은 물어봄 ([아니요] → 기존 그대로)
+        af.recording = {"doc": _cat.get("ht_bizreg"), "client": None, "variant": "공통"}
+        af._on_event("rec_done", {"keep": True, "steps": [{"do": "goto", "url": "새것"}]})
+        self.assertEqual(len(af.store.get("ht_bizreg")), n_before)
+        self.assertIsNone(af.recording)
         af.apply_fonts()                                               # 화면 설정 글꼴을 따름
         self.assertEqual(af.client_table.font().family(), self.app.font().family())
         self.assertEqual(self.app.font("QAbstractItemView").family(), self.app.font().family())  # 표·목록도 같은 글꼴
