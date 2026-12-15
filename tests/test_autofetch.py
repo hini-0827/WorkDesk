@@ -224,6 +224,16 @@ class RecipeTest(unittest.TestCase):
         self.assertFalse(st2.is_locked("ht_taxpaid"))
         st2.set_locked("ht_bizreg", False)
         self.assertFalse(recipes.RecipeStore(path).is_locked("ht_bizreg"))
+        # 단계 칸: 없는 구분 표시
+        self.assertEqual(st2.status_text("ht_ret_vat"), "기록 필요")
+        st2.put("ht_ret_vat", [{"do": "goto", "url": "u"}], "법인")
+        self.assertEqual((st2.missing_variants("ht_ret_vat"), st2.status_text("ht_ret_vat")), (["개인"], "기록됨 · 개인 기록 필요"))
+        st2.put("ht_ret_vat", [{"do": "goto", "url": "u"}], "개인")
+        self.assertEqual(st2.status_text("ht_ret_vat"), "기록됨")
+        st2.remove("ht_ret_vat", "법인")
+        st2.set_locked("ht_ret_vat", True)
+        self.assertEqual(st2.status_text("ht_ret_vat"), "마감 · 법인 기록 필요")
+        self.assertEqual(st2.status_text("ht_bizreg"), "기록됨")                     # 공통이 있으면 다 됨
         st2.remove("ht_bizreg", "법인")
         self.assertEqual(recipes.RecipeStore(path).variants("ht_bizreg"), ["공통"])
         for s in [{"do": d} for d in ("goto", "click", "fill", "select", "press", "wait", "pause", "save_pdf",

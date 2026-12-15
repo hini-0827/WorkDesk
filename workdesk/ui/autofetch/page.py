@@ -656,11 +656,15 @@ class AutoFetchPage(BasePage):
         self.store.load()
         self.doc_tree.blockSignals(True)
         for it in self._doc_items():
-            vs = self.store.variants(it.data(0, DOC_ROLE))
-            locked = bool(vs) and self.store.is_locked(it.data(0, DOC_ROLE))
-            it.setText(2, ("마감" if locked else "기록됨") if vs else "기록 필요")
-            it.setToolTip(2, ("기록된 단계: " + " · ".join(vs)) if vs else "[단계 기록]으로 먼저 알려 주세요")
-            it.setForeground(2, QColor(theme.TEXT_SUB if vs else theme.WARN))
+            key = it.data(0, DOC_ROLE)
+            vs = self.store.variants(key)
+            miss = self.store.missing_variants(key)
+            it.setText(2, self.store.status_text(key))
+            tip = ("기록된 단계: " + " · ".join(vs)) if vs else "[단계 기록]으로 먼저 알려 주세요"
+            if vs and miss:
+                tip += f"\n{miss[0]} 거래처는 쓸 단계가 없어 건너뜁니다. {miss[0]} 거래처로 [단계 기록]하거나 공통 단계를 만들어 주세요."
+            it.setToolTip(2, tip)
+            it.setForeground(2, QColor(theme.WARN if miss else theme.TEXT_SUB))
         self.doc_tree.blockSignals(False)
         if hasattr(self, "lock_rec_b"):
             self._sync_buttons()

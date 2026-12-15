@@ -268,6 +268,21 @@ class RecipeStore:
     def variants(self, doc_key: str) -> list[str]:
         return [v for v in VARIANTS if self.get(doc_key, v)]
 
+    def missing_variants(self, doc_key: str) -> list[str]:
+        """아직 쓸 단계가 없는 거래처 구분 (법인 · 개인). 공통 단계가 있으면 없음."""
+        vs = self.variants(doc_key)
+        if "공통" in vs:
+            return []
+        return [v for v in ("법인", "개인") if v not in vs]
+
+    def status_text(self, doc_key: str) -> str:
+        """서류 목록 '단계' 칸: 기록됨 · 마감 · 개인 기록 필요 · 법인 기록 필요 · 기록 필요."""
+        miss = self.missing_variants(doc_key)
+        if len(miss) == 2:
+            return "기록 필요"
+        head = "마감" if self.is_locked(doc_key) else "기록됨"
+        return f"{head} · {miss[0]} 기록 필요" if miss else head
+
     def put(self, doc_key: str, steps: list[dict], variant: str = "공통") -> None:
         self.load()                       # 다른 컴퓨터에서 바꾼 내용 위에 덮어쓰지 않게
         self.recipes[recipe_key(doc_key, variant)] = {
