@@ -57,8 +57,52 @@ def ensure_driver(base: Path, log: Callable[[str], None] = lambda _t: None,
         node, cli = _paths(d)
         if not (node.exists() and cli.exists()):
             raise RuntimeError("브라우저 조정 구성요소를 준비하지 못했습니다. 인터넷 연결을 확인해 주세요.")
-    import playwright._impl._transport as transport
-    transport.compute_driver_executable = lambda: (str(node), str(cli))
+    use_driver(d)
+
+
+def use_driver(d: Path) -> None:
+    """Playwright가 내려받은 드라이버를 쓰게 한다.
+
+    Playwright 버전마다 드라이버 위치를 정하는 함수가 들어 있는 모듈 이름이 달라질 수 있어(예: _transport),
+    이미 불러온 playwright 모듈 모두에서 그 함수를 바꾼다. 그런 함수가 없으면 playwright 폴더 안에
+    'driver' 연결(디렉터리 정션)을 만들어 원래 자리에서 찾게 한다."""
+    node, cli = _paths(d)
+    os.environ["PLAYWRIGHT_NODEJS_PATH"] = str(node)
+    try:
+        import playwright.sync_api  # noqa: F401 - 관련 모듈을 모두 불러 둠
+    except Exception:  # noqa: BLE001
+        pass
+    patched = 0
+    for name, mod in list(sys.modules.items()):
+        if mod is not None and name.startswith("playwright") and hasattr(mod, "compute_driver_executable"):
+            try:
+                setattr(mod, "compute_driver_executable", lambda: (str(node), str(cli)))
+                patched += 1
+            except Exception:  # noqa: BLE001
+                pass
+    if patched == 0:
+        _link_into_package(d)
+
+
+def _link_into_package(d: Path) -> None:
+    import atexit
+    import playwright
+    target = Path(playwright.__file__).parent / "driver"
+    if (target / "package" / "cli.js").exists():
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if sys.platform.startswith("win"):
+        import _winapi
+        _winapi.CreateJunction(str(d), str(target))
+    else:
+        os.symlink(d, target, target_is_directory=True)
+
+    def _unlink() -> None:                        # 임시 폴더를 지울 때 드라이버까지 지워지지 않게 연결만 먼저 끊음
+        try:
+            os.rmdir(target) if sys.platform.startswith("win") else os.unlink(target)
+        except OSError:
+            pass
+    atexit.register(_unlink)
 
 
 def _default_urls() -> list[str]:

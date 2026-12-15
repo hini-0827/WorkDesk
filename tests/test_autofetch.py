@@ -83,7 +83,7 @@ class DriverTest(unittest.TestCase):
         from unittest import mock
         from workdesk.core.autofetch import driver as D
         try:
-            import playwright._impl._transport as T
+            import playwright._impl._transport as T     # 이 점검 환경의 playwright 버전 기준
         except ImportError:
             self.skipTest("playwright 없음")
         tmp = Path(tempfile.mkdtemp())
