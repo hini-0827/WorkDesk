@@ -891,7 +891,7 @@ class AutoFetchPage(BasePage):
         vals = recipes.job_values(self._client_values(c, True), self.doc_period(doc))
         self._engine().record_start(catalog.site_url(doc.site), vals, doc.period)
         self.rec_lb.setText(
-            f"<b>기록 중: {doc.label}</b> · 거래처 <b>{c.name}</b>"
+            f"<b>기록 중: {doc.label} — {variant} 단계</b> · 거래처 <b>{c.name}</b>"
             + (f" · 기간 {self.doc_period(doc).label(doc.period)}" if doc.period != "none" else "")
             + "<br>로그인은 기록 전에 끝내 주세요 (로그인 과정은 기록하지 않습니다). 열린 브라우저 창에서 평소처럼 메뉴를 눌러 발급까지 진행하세요. 증명서·신고서 화면이 뜨면 "
               "[지금 화면 PDF로 저장]을 누르고(사이트의 내려받기 단추를 눌러도 저장 단계가 됩니다), 끝나면 [기록 저장].")
@@ -1110,7 +1110,10 @@ class AutoFetchPage(BasePage):
                 fixed = recipes.fixed_inputs(d["steps"])
                 self._log(f"'{rec['doc'].label}' 단계를 저장했습니다 ({len(d['steps'])}단계). "
                           "이제 거래처를 체크하고 [시작]하면 반복합니다.")
-                msg = ("고칠 곳이 있으면 [단계 편집]에서 순서 · 값을 바꾸거나 지울 수 있습니다.\n\n"
+                left = self.store.missing_variants(rec["doc"].key)
+                msg = (f"'{rec['doc'].label}' {variant} 단계로 저장했습니다."
+                       + (f" ({left[0]} 단계는 아직 없습니다.)" if left else "") + "\n\n"
+                       "고칠 곳이 있으면 [단계 편집]에서 순서 · 값을 바꾸거나 지울 수 있습니다.\n\n"
                        "거래처마다 자동으로 바꿔 넣는 값:\n  " + (", ".join(used) if used else "없음"))
                 if fixed:
                     msg += ("\n\n모든 거래처에 똑같이 들어가는 값:\n  " + ", ".join(fixed[:12])
