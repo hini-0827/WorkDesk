@@ -129,6 +129,10 @@ class MainWindow(QMainWindow):
 
         from .appearance import preload_font_families
         preload_font_families()                  # 화면 설정을 빨리 열 수 있게 글꼴 목록을 미리 읽어 둠
+        from .taxcal import AutoTaxCal
+        self.auto_taxcal = AutoTaxCal(ctx, self)    # 새해 세무일정을 캘린더에 자동으로 (켜고 잠시 뒤)
+        QTimer.singleShot(5000, self.auto_taxcal.run)
+        ctx.schedule_changed.connect(self._refresh_current_page)
         self.statusBar().setSizeGripEnabled(False)
         ctx.notify.connect(lambda m: self.statusBar().showMessage(m, 3000))
         # Ctrl+숫자: 탭 바에 보이는 순서대로
@@ -403,6 +407,13 @@ class MainWindow(QMainWindow):
             cur = self.pages[i].current_subpage() if self._current == i else ""
             for name, b in buttons.items():
                 b.setChecked(name == cur)
+
+    def _refresh_current_page(self) -> None:
+        """일정이 밖에서(세무일정 자동 불러오기 등) 바뀌면 지금 보는 탭을 새로 그림."""
+        cur = self.stack.currentWidget()
+        fn = getattr(cur, "on_activated", None)
+        if callable(fn):
+            fn()
 
     def switch_to(self, index: int) -> None:
         cur = self._current

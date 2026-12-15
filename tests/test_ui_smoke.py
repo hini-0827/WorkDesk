@@ -1421,6 +1421,28 @@ class UiSmokeTest(unittest.TestCase):
         af.shutdown()
         self.app.processEvents()
 
+        # 세무일정 불러오기 (점검 중에는 인터넷 대신 법정 기한 규칙으로)
+        from workdesk.ui.taxcal import TaxCalDialog
+        from workdesk.core import taxcal as _TC
+        tcd = TaxCalDialog(ctx, win)
+        tcd.year.setValue(2027)
+        for nm, cb in tcd.checks.items():
+            cb.setChecked(nm == "부가가치세")
+        tcd.run()
+        import time as _time
+        end = _time.monotonic() + 10
+        while "넣었습니다" not in tcd.status.text() and _time.monotonic() < end:
+            self.app.processEvents()
+            _time.sleep(0.02)
+        self.assertIn("4건", tcd.status.text())                                     # 부가세 4번
+        self.assertIn(2027, _TC.imported_years(db))
+        vat = [e for e in db.list_events("2027-01-01", "2027-12-31") if e.memo == _TC.MEMO_TAG]
+        self.assertEqual(sorted(e.date for e in vat), ["2027-01-25", "2027-04-26", "2027-07-26", "2027-10-25"])
+        self.assertTrue(all(e.kind == "deadline" for e in vat))
+        tcd.accept()
+        self.assertEqual(db.get_setting(_TC.SETTING_CATS), "부가가치세")
+        self.assertEqual(_TC.remove_year(db, 2027), 4)
+
         # 업데이트 알림 창
         from workdesk.core.updater import ReleaseInfo
         from workdesk.ui.update import UpdateDialog

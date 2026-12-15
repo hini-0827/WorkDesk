@@ -4,8 +4,10 @@ HOME 탭과 같은 데이터(일정·할 일)를 쓰므로 어느 탭에서 등�
 """
 from __future__ import annotations
 
-from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
+from .. import icons, theme
 from ..home.page import HomePage
 from ..widgets import AppContext, BasePage, label
 
@@ -20,7 +22,17 @@ class SchedulePage(HomePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(16)
 
-        root.addWidget(label("일정 관리", "pageTitle"))
+        head = QHBoxLayout()
+        head.addWidget(label("일정 관리", "pageTitle"))
+        head.addStretch(1)
+        tax_b = QPushButton(" 세무일정 불러오기")
+        tax_b.setIcon(icons.icon("calendar", theme.TEXT_SUB))
+        tax_b.setToolTip("국세청 세무일정(원천세 · 부가세 · 법인세 · 종소세 · 지급명세서 등)을 캘린더에 신고기한으로 넣습니다.")
+        tax_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        tax_b.clicked.connect(self.open_taxcal)
+        head.addWidget(tax_b)
+        self.tax_b = tax_b
+        root.addLayout(head)
         root.addWidget(label("월별·주간 캘린더에서 날짜를 고르고 일정과 할 일을 등록하세요. "
                              "날짜를 더블클릭하면 그 날의 일정과 할 일을 크게 볼 수 있습니다.", "sub"))
 
@@ -42,3 +54,8 @@ class SchedulePage(HomePage):
 
     def _refresh_header(self) -> None:
         """일정 관리 탭은 고정 제목만 쓴다."""
+
+    def open_taxcal(self) -> None:
+        from ..taxcal import TaxCalDialog
+        TaxCalDialog(self.ctx, self).exec()
+        self.refresh()
