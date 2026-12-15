@@ -521,6 +521,32 @@ class EngineBrowserTest(unittest.TestCase):
                     self.assertEqual(d["status"], "완료")
                 if k == "done":
                     break
+            # 홈택스처럼 목록에 발급번호 · 접수일시 · IP만 보이는 경우: 연 서류에 다른 사업자번호가 있으면 저장하지 않고
+            # 목록의 다음 줄로 다시 시도
+            for nm, bz in (("ra", "111-11-11111"), ("rb", "222-22-22222")):
+                (site / f"{nm}.html").write_text(f"<html><body><h1>사업자등록증명</h1><p>사업자등록번호 {bz}</p>"
+                                                 "</body></html>", encoding="utf-8")
+
+            def row2(n, target):
+                return (f"<tr id='gen_cvaInf_{n}'><td>8113-002-{n}</td><td>2026-12-15 15:0{n}</td><td>1.2.3.4</td>"
+                        f"<td><span id='gen_cvaInf_{n}_btn_prt' onclick=\"window.open('{target}.html')\">출력</span>"
+                        "</td></tr>")
+            (site / "list2.html").write_text("<html><body><table>" + row2(0, "ra") + row2(1, "rb")
+                                             + "</table></body></html>", encoding="utf-8")
+            vsteps2 = [{"do": "goto", "url": (site / "list2.html").as_uri()},
+                       {"do": "click", "sel": "#gen_cvaInf_0_btn_prt", "text": "출력"}, {"do": "save_pdf"}]
+            eng.run([Job(12, "다라상회", "사업자등록증명", vsteps2, other, folder=str(out / "w"), save_date="d")], out)
+            got = None
+            while True:
+                k, d = events.get(timeout=90)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    got = d
+                if k == "done":
+                    break
+            self.assertEqual((got["status"], len(got["files"])), ("완료", 1))
+
             # 목록에 이 거래처가 없으면 엉뚱한 줄을 누르지 않고 멈춰서 물어봄
             nobody = recipes.job_values(recipes.client_values("없는상회", "김", "3333333333"), catalog.Period(2024))
             eng.run([Job(11, "없는상회", "사업자등록증명", lsteps[:2], nobody)], out)

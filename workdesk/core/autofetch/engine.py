@@ -257,6 +257,10 @@ class StepError(Exception):
     """이 단계를 할 수 없음 → 사람에게 묻는다."""
 
 
+class WrongClient(StepError):
+    """열린 서류가 다른 업체의 것 (같은 계정으로 다른 사람이 그 사이에 발급한 경우 등)."""
+
+
 class _SkipJob(Exception):
     pass
 
@@ -767,6 +771,9 @@ class Engine:
     def _run_job(self, job: Job, folder: Path) -> None:
         self._pdf_responses.clear()
         self._print_frame = None
+        overrides: dict[int, str] = {}      # 목록 줄 단추의 위치를 다음 줄로 바꿔 다시 시도할 때
+        row_ctx: Optional[tuple[int, str, int]] = None    # (단계 번호, 위치, 줄 번호) — 마지막으로 누른 목록 줄
+        tries = 0
         i = 0
         while i < len(job.steps):
             if self._stop.is_set():
@@ -774,11 +781,41 @@ class Engine:
             # 화면에 '지금 하는 일' 표시 (변수 그대로 보여 주민번호 등은 화면에 나오지 않음)
             self._emit("step", id=job.id, index=i, total=len(job.steps), text=recipes.describe(job.steps[i]))
             step = recipes.resolve_step(job.steps[i], job.values)   # 값이 없으면 MissingValue (이 건 실패)
+            if i in overrides:
+                step["sel"] = overrides[i]
             try:
                 if step.get("do") == "pause":
                     raise StepError(step.get("text") or "브라우저에서 직접 처리한 뒤 [계속]을 눌러 주세요.")
                 self._do(step, job, folder)
+                sel = step.get("sel") or ""
+                m = list(ROW_INDEX_RE.finditer(sel)) if step.get("do") == "click" and sel.startswith("#") else []
+                if m:
+                    row_ctx = (i, sel, int(m[-1].group(2)))
                 i += 1
+            except WrongClient as e:
+                # 발급 내역 목록의 그 줄이 다른 업체 서류였음 → 목록의 다음 줄로 다시 (최대 15줄)
+                if row_ctx is not None and tries < 15:
+                    ri, rsel, rn = row_ctx
+                    last = list(ROW_INDEX_RE.finditer(rsel))[-1]
+                    nsel = rsel[:last.start(2)] + str(rn + 1) + rsel[last.end(2):]
+                    self._close_popups()
+                    if self._exists(nsel):
+                        tries += 1
+                        overrides[ri] = nsel
+                        self._log(f"{e} → 발급 내역 목록의 {rn + 2}번째 줄로 다시 시도합니다.")
+                        i = ri
+                        continue
+                d = self._ask(job, i, f"{e} 목록에서 {job.client_name}의 서류를 찾지 못했습니다.")
+                if d == "retry":
+                    tries = 0
+                    overrides.clear()
+                    continue
+                if d == "next":
+                    i += 1
+                    continue
+                if d == "skip":
+                    raise _SkipJob() from e
+                raise _StopAll() from e
             except StepError as e:
                 if self._ctx is None:
                     raise RuntimeError("브라우저 창이 닫혔습니다.") from e
@@ -1027,6 +1064,35 @@ class Engine:
             return hidden, False
         raise StepError(f"화면에서 '{text or sel}'을(를) 찾지 못했습니다.")
 
+    def _exists(self, sel: str) -> bool:
+        for page in self._pages_newest_first():
+            for frame in _frames(page):
+                try:
+                    if frame.locator(sel).count():
+                        return True
+                except Exception:  # noqa: BLE001
+                    continue
+        return False
+
+    def _verify_client(self, page, job: Job) -> None:
+        """저장하려는 서류 화면에 이 거래처 정보(사업자번호 · 주민번호 · 상호)가 있는지 확인.
+        다른 사업자번호만 보이면 WrongClient. 서류 글자를 읽을 수 없으면 그냥 통과."""
+        keys = _client_keys(job.values)
+        if not keys:
+            return
+        texts = []
+        for frame in _frames(page):
+            try:
+                texts.append(frame.evaluate("() => (document.body && document.body.innerText) || ''") or "")
+            except Exception:  # noqa: BLE001
+                continue
+        text = "\n".join(texts)
+        if not text.strip() or _row_has_client(text, keys):
+            return
+        others = [b for b in BIZ_LIKE_RE.findall(text) if "*" not in b]
+        if others:
+            raise WrongClient(f"열린 서류가 다른 업체({others[0]})의 것입니다.")
+
     def _find_client_row(self, step: dict, job: Job):
         """발급 내역 목록처럼 줄 번호가 들어간 단추(예: …_gen_cvaInf_0_btn_출력)를 누를 때, 기록할 때의 줄 번호를
         그대로 누르지 않고 '이 거래처'(사업자번호 · 주민번호 · 상호)가 적힌 줄을 찾아 그 줄의 단추를 누른다.
@@ -1148,6 +1214,9 @@ class Engine:
         stem = self._stem(job, part)
         folder = self._target_dir(job, folder)
         self._pump(max(self.settle_ms, 700))           # 보고서가 다 그려지고 PDF가 다 받아질 때까지
+        cands = self._pages_newest_first()
+        if cands:                                      # 다른 업체 서류면 저장하지 않음
+            self._verify_client(self._print_page if self._print_page in cands else cands[0], job)
         data = self._take_site_pdf()
         if data is None:
             data = self._print_frame_pdf()
