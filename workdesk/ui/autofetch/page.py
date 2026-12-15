@@ -89,7 +89,7 @@ class PeriodPicker(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(3)
         self.year = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
-        self.year2 = self.month = self.term = self.half1 = self.half2 = self.fiscal = None
+        self.year2 = self.month = self.month2 = self.term = self.half1 = self.half2 = self.fiscal = None
         if kind == "fs":
             self.fiscal = self._combo([f"{m}월 결산" for m in range(1, 13)], fm)
             lay.addWidget(self.fiscal)
@@ -108,6 +108,14 @@ class PeriodPicker(QWidget):
             lay.addWidget(self._dash())
             lay.addWidget(self.year2)
             lay.addWidget(self.half2)
+        elif kind == "month_range":
+            self.month = self._spin(1, 12, "월", fm.horizontalAdvance("00월") + 26)
+            self.year2 = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
+            self.month2 = self._spin(1, 12, "월", fm.horizontalAdvance("00월") + 26)
+            lay.addWidget(self.month)
+            lay.addWidget(self._dash())
+            lay.addWidget(self.year2)
+            lay.addWidget(self.month2)
         elif kind in ("year_range", "fs"):
             self.year2 = self._spin(2000, 2100, "년", fm.horizontalAdvance("0000년") + 26)
             lay.addWidget(self._dash())
@@ -149,6 +157,8 @@ class PeriodPicker(QWidget):
             self.half2.setCurrentIndex(0 if per.half2 == 1 else 1)
         if self.fiscal is not None:
             self.fiscal.setCurrentIndex(max(1, min(12, per.fiscal)) - 1)
+        if self.month2 is not None:
+            self.month2.setValue(per.end_month)
 
     def period(self) -> catalog.Period:
         return catalog.Period(
@@ -158,7 +168,8 @@ class PeriodPicker(QWidget):
             year2=self.year2.value() if self.year2 is not None else 0,
             half1=self.half1.currentIndex() + 1 if self.half1 is not None else 1,
             half2=self.half2.currentIndex() + 1 if self.half2 is not None else 2,
-            fiscal=self.fiscal.currentIndex() + 1 if self.fiscal is not None else 12)
+            fiscal=self.fiscal.currentIndex() + 1 if self.fiscal is not None else 12,
+            month2=self.month2.value() if self.month2 is not None else 0)
 
 
 class AutoFetchPage(BasePage):

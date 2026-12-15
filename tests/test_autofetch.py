@@ -47,6 +47,17 @@ class CatalogTest(unittest.TestCase):
         self.assertEqual(catalog.get("ht_vat_base").period, "vat_range")
         self.assertEqual(catalog.get("ht_income_cert").period, "year_range")
         self.assertEqual(catalog.get("ht_fin_stmt").period, "fs")
+        # 납부내역증명: 조회기간 0000년 00월 ~ 0000년 00월
+        pm = catalog.Period(2025, 1, year2=2026, month2=2)
+        self.assertEqual(catalog.get("ht_paid_hist").period, "month_range")
+        self.assertEqual(pm.label("month_range"), "202501-202602")
+        pv = pm.values()
+        self.assertEqual((pv["시작일"], pv["종료일"], pv["시작일-"], pv["종료일-"]),
+                         ("20250101", "20260228", "2025-01-01", "2026-02-28"))
+        t = recipes.templatize([{"do": "fill", "sel": "#f", "value": "2025-01-01"},
+                                {"do": "fill", "sel": "#t", "value": "20260228"}],
+                               recipes.job_values({}, pm), "month_range")
+        self.assertEqual([s["value"] for s in t], ["{시작일-}", "{종료일}"])
 
 
 class FilesTest(unittest.TestCase):

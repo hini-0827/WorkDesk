@@ -15,7 +15,8 @@ VAT_TERMS = ["1기 예정", "1기 확정", "2기 예정", "2기 확정"]
 
 # 기간 종류: none(기간 없음) · year(귀속연도) · vat(연도 + 부가세 기수) · month(연도 + 월)
 #   vat_range(0000년 0기 ~ 0000년 0기) · year_range(0000년 ~ 0000년) · fs(결산월 + 0000년 ~ 0000년)
-PERIOD_KINDS = ("none", "year", "vat", "month", "vat_range", "year_range", "fs")
+#   month_range(0000년 00월 ~ 0000년 00월, 납부내역증명 조회기간)
+PERIOD_KINDS = ("none", "year", "vat", "month", "vat_range", "year_range", "fs", "month_range")
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ DOCS: list[Doc] = [
     Doc("ht_exempt_income", "hometax", "민원증명", "면세사업자 수입금액증명", "year"),
     Doc("ht_income_cert", "hometax", "민원증명", "소득금액증명", "year_range"),
     Doc("ht_fin_stmt", "hometax", "민원증명", "표준재무제표증명", "fs"),
+    Doc("ht_paid_hist", "hometax", "민원증명", "납부내역증명(납세사실증명)", "month_range"),
     # ---- 홈택스: 신고서 ----
     Doc("ht_ret_vat", "hometax", "신고서", "부가가치세 신고서", "vat", tax="부가가치세"),
     Doc("ht_ret_wht", "hometax", "신고서", "원천세 신고서", "month", tax="원천세"),
@@ -103,6 +105,11 @@ def docs_in(site: str, group: str) -> list[Doc]:
     return [d for d in DOCS if d.site == site and d.group == group]
 
 
+def _last_day(y: int, m: int) -> int:
+    import calendar
+    return calendar.monthrange(y, max(1, min(12, m)))[1]
+
+
 @dataclass
 class Period:
     year: int
@@ -112,10 +119,15 @@ class Period:
     half1: int = 1               # 부가세 기간: 시작 기 (1 · 2)
     half2: int = 2               # 부가세 기간: 끝 기
     fiscal: int = 12             # 결산월
+    month2: int = 0              # 기간 끝 월 (0이면 12월) — 납부내역증명 조회기간
 
     @property
     def end_year(self) -> int:
         return self.year2 or self.year
+
+    @property
+    def end_month(self) -> int:
+        return self.month2 or 12
 
     def label(self, kind: str) -> str:
         """파일 이름에 붙는 기간 표시 (기간 없음이면 "")."""
@@ -126,6 +138,8 @@ class Period:
         if kind == "fs":
             yrs = f"{self.year}" if self.end_year == self.year else f"{self.year}-{self.end_year}"
             return f"{self.fiscal}월결산_{yrs}"
+        if kind == "month_range":
+            return f"{self.year}{self.month:02d}-{self.end_year}{self.end_month:02d}"
         if kind == "year":
             return f"{self.year}"
         if kind == "vat":
@@ -166,4 +180,13 @@ class Period:
             "끝기명": f"{self.half2}기",
             "결산월": f"{self.fiscal:02d}",
             "결산월1": str(self.fiscal),
+            # 조회기간 (0000년 00월 ~ 0000년 00월): 시작일은 그 달 1일, 종료일은 그 달 말일
+            "시작연월": f"{self.year}{self.month:02d}",
+            "끝연월": f"{self.end_year}{self.end_month:02d}",
+            "시작월": f"{self.month:02d}",
+            "끝월": f"{self.end_month:02d}",
+            "시작일": f"{self.year}{self.month:02d}01",
+            "종료일": f"{self.end_year}{self.end_month:02d}{_last_day(self.end_year, self.end_month):02d}",
+            "시작일-": f"{self.year}-{self.month:02d}-01",
+            "종료일-": f"{self.end_year}-{self.end_month:02d}-{_last_day(self.end_year, self.end_month):02d}",
         }
