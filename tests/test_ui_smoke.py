@@ -1371,7 +1371,19 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(len(ed.result_steps()), 3)
         ed.table.item(0, C_DL).setCheckState(Qt.CheckState.Checked)     # 누르기가 아니면 무시
         self.assertNotIn("download", ed.steps[0])
+        self.assertFalse(ed.keep_src.isEnabled())
+        ed.variant_box.setCurrentText("법인")                             # 공통 → 법인으로 옮기기
+        self.assertTrue(ed.keep_src.isEnabled())
+        self.assertEqual(ed.target_variant(), "법인")
         ed.reject()
+        base_steps = af.store.get("ht_bizreg")
+        self.assertTrue(af.save_edited(_cat.get("ht_bizreg"), "공통", "법인", base_steps, keep_src=True))
+        self.assertEqual(af.store.variants("ht_bizreg"), ["공통", "법인"])        # 복사
+        af.store.remove("ht_bizreg", "법인")
+        self.assertTrue(af.save_edited(_cat.get("ht_bizreg"), "공통", "개인", base_steps, keep_src=False))
+        self.assertEqual(af.store.variants("ht_bizreg"), ["개인"])                # 옮기기
+        af.save_edited(_cat.get("ht_bizreg"), "개인", "공통", base_steps, keep_src=False)
+        self.assertEqual(af.store.variants("ht_bizreg"), ["공통"])
 
         # 단계 복사 · 마감 · 마감 풀기 · 덮어쓰기 묻기
         from workdesk.ui.autofetch.editor import CopyDialog

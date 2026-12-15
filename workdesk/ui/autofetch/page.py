@@ -931,13 +931,30 @@ class AutoFetchPage(BasePage):
         from .editor import StepEditor
         ed = StepEditor(doc, variant, self.store.get(doc.key, variant) or [], self)
         if ed.exec():
-            steps = ed.result_steps()
-            if not steps:
+            self.save_edited(doc, variant, ed.target_variant(), ed.result_steps(), ed.keep_src.isChecked())
+
+    def save_edited(self, doc: catalog.Doc, variant: str, target: str, steps: list[dict], keep_src: bool) -> bool:
+        """편집한 단계 저장. 구분을 바꿨으면 그 구분으로 옮기기(keep_src면 복사)."""
+        self.store.load()
+        if target != variant and steps:
+            if self.store.get(doc.key, target):
+                r = QMessageBox.question(self, "단계 편집", f"'{doc.label}'에 이미 {target} 단계가 있습니다.\n"
+                                                        f"편집한 단계로 바꿀까요?")
+                if r != QMessageBox.StandardButton.Yes:
+                    return False
+            self.store.put(doc.key, steps, target)
+            if not keep_src:
                 self.store.remove(doc.key, variant)
-            else:
-                self.store.put(doc.key, steps, variant)
             self.refresh_docs()
-            self._log(f"'{doc.label}' 단계를 고쳤습니다 ({len(steps)}단계).")
+            self._log(f"'{doc.label}' {variant} 단계를 {target} 단계로 " + ("복사했습니다." if keep_src else "옮겼습니다."))
+            return True
+        if not steps:
+            self.store.remove(doc.key, variant)
+        else:
+            self.store.put(doc.key, steps, variant)
+        self.refresh_docs()
+        self._log(f"'{doc.label}' 단계를 고쳤습니다 ({len(steps)}단계).")
+        return True
 
     def copy_record(self) -> None:
         doc = self.current_doc()

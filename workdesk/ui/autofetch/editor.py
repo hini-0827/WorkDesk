@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QHBoxLayout, QHeaderView, QListWidget,
                                QListWidgetItem, QMenu, QMessageBox, QPushButton, QTableWidget, QTableWidgetItem,
                                QVBoxLayout)
 
@@ -95,6 +95,19 @@ class StepEditor(QDialog):
         bar.addWidget(self.var_box)
         bar.addWidget(var_b)
         bar.addStretch(1)
+        # 저장할 구분: 공통으로 기록한 단계를 법인 · 개인 단계로 옮기거나 복사
+        bar.addWidget(label("저장 구분", "muted"))
+        self.variant_box = QComboBox()
+        self.variant_box.addItems(list(recipes.VARIANTS))
+        self.variant_box.setCurrentText(variant)
+        self.variant_box.setToolTip("다른 구분을 고르면 그 구분(법인 · 개인 · 공통)의 단계로 저장합니다.")
+        self.keep_src = QCheckBox("원래 단계도 남기기")
+        self.keep_src.setToolTip(f"체크하면 '{variant}' 단계는 그대로 두고 복사합니다. 끄면 옮깁니다.")
+        self.keep_src.setEnabled(False)
+        self.variant_box.currentTextChanged.connect(lambda v: self.keep_src.setEnabled(v != variant))
+        bar.addWidget(self.variant_box)
+        bar.addWidget(self.keep_src)
+        self.orig_variant = variant
         save_b = QPushButton("저장")
         save_b.setProperty("primary", True)
         save_b.clicked.connect(self.accept)
@@ -205,6 +218,9 @@ class StepEditor(QDialog):
             QMessageBox.information(self, "단계 편집", "변수는 '입력' · '선택' 단계의 값에 넣을 수 있습니다.")
             return
         self.table.item(r, C_VALUE).setText(self.var_box.currentText())
+
+    def target_variant(self) -> str:
+        return self.variant_box.currentText()
 
     def result_steps(self) -> list[dict]:
         return [dict(s) for s in self.steps]
