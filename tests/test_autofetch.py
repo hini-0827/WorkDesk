@@ -76,6 +76,38 @@ class FilesTest(unittest.TestCase):
         self.assertEqual(b.name, "가나_증명 (2).pdf")
 
 
+class DriverTest(unittest.TestCase):
+    def test_download_once(self):
+        """실행 파일에 드라이버가 없으면 처음 한 번 내려받아 풀고, Playwright가 그 위치를 쓰게 함."""
+        import zipfile
+        from unittest import mock
+        from workdesk.core.autofetch import driver as D
+        try:
+            import playwright._impl._transport as T
+        except ImportError:
+            self.skipTest("playwright 없음")
+        tmp = Path(tempfile.mkdtemp())
+        zp = tmp / D.ASSET
+        node = "node.exe" if sys.platform.startswith("win") else "node"
+        with zipfile.ZipFile(zp, "w") as z:
+            z.writestr(node, b"x")
+            z.writestr("package/cli.js", b"//")
+        orig = T.compute_driver_executable
+        logs = []
+        try:
+            with mock.patch.object(D, "_bundled", return_value=False):
+                D.ensure_driver(tmp / "base", logs.append, urls=["file:///없는주소.zip", zp.as_uri()])
+                n, c = T.compute_driver_executable()
+                self.assertTrue(Path(n).exists() and Path(c).exists())
+                self.assertIn("pw_driver", n)
+                self.assertTrue(any("내려받는" in t for t in logs))
+                logs.clear()
+                D.ensure_driver(tmp / "base", logs.append, urls=["file:///없는주소.zip"])   # 두 번째는 안 받음
+                self.assertEqual(logs, [])
+        finally:
+            T.compute_driver_executable = orig
+
+
 class RecipeTest(unittest.TestCase):
     def setUp(self):
         self.cv = recipes.client_values("(주)가나", "홍길동", "123-45-67890", "8001011234567", "1101111234567", "A01")

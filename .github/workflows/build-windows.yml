@@ -35,11 +35,21 @@ jobs:
           WORKDESK_NO_UPDATE_CHECK: "1"
         run: python -m unittest discover -s tests -v
 
+      # 브라우저 조정 드라이버(node.exe 등 약 100MB)는 실행 파일에 넣지 않고 따로 묶는다.
+      # 넣으면 OFFICE.exe가 켤 때마다 그것까지 풀어서 실행이 매우 느려짐 → 자동 발급을 처음 쓸 때 내려받음
+      - name: 브라우저 조정 드라이버 따로 묶기
+        shell: pwsh
+        run: |
+          $drv = python -c "import playwright, os; print(os.path.join(os.path.dirname(playwright.__file__), 'driver'))"
+          Compress-Archive -Path "$drv\*" -DestinationPath "playwright-driver-win.zip" -Force
+          "{0:N1} MB" -f ((Get-Item "playwright-driver-win.zip").Length / 1MB)
+          Remove-Item -Recurse -Force $drv
+
       - name: OFFICE.exe 빌드
         run: >
           pyinstaller --noconfirm --clean --onefile --windowed
           --name OFFICE
-          --collect-all playwright
+          --collect-submodules playwright
           main.py
 
       - name: 실행 파일 확인
@@ -71,5 +81,5 @@ jobs:
             "릴리스 $tag 가 이미 있습니다. 새 릴리스를 만들지 않습니다."
             exit 0
           }
-          gh release create $tag dist/OFFICE.exe dist/WorkDesk.exe --target $env:GITHUB_SHA --title "OFFICE $tag" --notes-file RELEASE_NOTES.md
+          gh release create $tag dist/OFFICE.exe dist/WorkDesk.exe playwright-driver-win.zip --target $env:GITHUB_SHA --title "OFFICE $tag" --notes-file RELEASE_NOTES.md
           "릴리스 $tag 를 만들었습니다."

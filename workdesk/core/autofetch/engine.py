@@ -255,6 +255,7 @@ class Engine:
         self.step_timeout_ms = step_timeout_ms
         self.settle_ms = settle_ms
         self.download_timeout_ms = download_timeout_ms
+        self.driver_base: Optional[Path] = None   # 내려받은 드라이버를 둘 곳 (없으면 프로필 폴더 옆)
         self._q: "queue.Queue[tuple]" = queue.Queue()
         self._answers: "queue.Queue[str]" = queue.Queue()
         self._stop = threading.Event()
@@ -404,6 +405,8 @@ class Engine:
                 from playwright.sync_api import sync_playwright
             except ImportError as e:
                 raise RuntimeError("브라우저 자동화 구성요소(playwright)가 없습니다. 새 버전으로 업데이트해 주세요.") from e
+            from .driver import ensure_driver          # 실행 파일에 넣지 않은 드라이버는 처음 한 번 내려받음
+            ensure_driver(self.driver_base or self.profile_dir.parent, self._log)
             self._pw = sync_playwright().start()
 
     def _setup_ctx(self) -> None:
