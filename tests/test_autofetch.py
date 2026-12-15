@@ -103,7 +103,9 @@ class DriverTest(unittest.TestCase):
         with zipfile.ZipFile(zp, "w") as z:
             z.writestr(node, b"x")
             z.writestr("package/cli.js", b"//")
-        orig = T.compute_driver_executable
+        saved = {n: m.compute_driver_executable for n, m in list(sys.modules.items())
+                 if m is not None and n.startswith("playwright") and hasattr(m, "compute_driver_executable")}
+        saved_env = os.environ.get("PLAYWRIGHT_NODEJS_PATH")
         logs = []
         try:
             with mock.patch.object(D, "_bundled", return_value=False):
@@ -115,8 +117,13 @@ class DriverTest(unittest.TestCase):
                 logs.clear()
                 D.ensure_driver(tmp / "base", logs.append, urls=["file:///없는주소.zip"])   # 두 번째는 안 받음
                 self.assertEqual(logs, [])
-        finally:
-            T.compute_driver_executable = orig
+        finally:                                    # 다른 점검에 영향 없게 되돌림
+            for n, f in saved.items():
+                sys.modules[n].compute_driver_executable = f
+            if saved_env is None:
+                os.environ.pop("PLAYWRIGHT_NODEJS_PATH", None)
+            else:
+                os.environ["PLAYWRIGHT_NODEJS_PATH"] = saved_env
 
 
 class RecipeTest(unittest.TestCase):
@@ -492,6 +499,35 @@ class EngineBrowserTest(unittest.TestCase):
                 if k == "done":
                     break
             self.assertEqual(st, {8: "완료", 9: "완료"})
+
+            # 발급 내역 목록: 그 사이 다른 사람이 발급해 맨 위(0번째)에 다른 업체 내역이 생겨도 이 거래처 줄을 누름
+            def row(n, name, biz):
+                return (f"<tr id='gen_cva_{n}'><td>사업자등록증명</td><td>{name}</td><td>{biz}</td>"
+                        f"<td><span id='gen_cva_{n}_btn_prt' onclick=\"document.getElementById('got_{n}')"
+                        f".style.display='inline'\">출력</span></td></tr>")
+            (site / "list.html").write_text(
+                "<html><body><table>" + row(0, "남의상사", "111-11-11111") + row(1, "다라상회", "222-22-22222")
+                + "</table><span id='got_0' style='display:none'>영</span><span id='got_1' style='display:none'>일</span>"
+                "</body></html>", encoding="utf-8")
+            lsteps = [{"do": "goto", "url": (site / "list.html").as_uri()},
+                      {"do": "click", "sel": "#gen_cva_0_btn_prt", "text": "출력"},       # 기록 땐 맨 위 줄이었음
+                      {"do": "click", "sel": "#got_1", "text": "일"}]
+            eng.run([Job(10, "다라상회", "사업자등록증명", lsteps, other)], out)
+            while True:
+                k, d = events.get(timeout=60)
+                if k == "help":
+                    raise AssertionError(d)
+                if k == "item" and d["status"] != "진행 중":
+                    self.assertEqual(d["status"], "완료")
+                if k == "done":
+                    break
+            # 목록에 이 거래처가 없으면 엉뚱한 줄을 누르지 않고 멈춰서 물어봄
+            nobody = recipes.job_values(recipes.client_values("없는상회", "김", "3333333333"), catalog.Period(2024))
+            eng.run([Job(11, "없는상회", "사업자등록증명", lsteps[:2], nobody)], out)
+            h = wait_for("help", timeout=60)
+            self.assertIn("없는상회", h["text"])
+            eng.answer("skip")
+            wait_for("done")
 
             # 못 찾는 단계 → 도움 요청 → 이 건 건너뛰기
             bad = [{"do": "goto", "url": main}, {"do": "click", "sel": "#없음", "text": "없는 버튼"}]

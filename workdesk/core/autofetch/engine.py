@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import queue
+import re
 import shutil
 import socket
 import subprocess
@@ -108,6 +109,51 @@ RECORDER_JS = r"""
 # Edge/Chrome이 '지원되지 않는 명령 줄 플래그' 안내를 띄우지 않는 것만 쓴다
 # (--no-sandbox 는 chromium_sandbox=True 로 빼고, AutomationControlled 같은 실험용 플래그는 쓰지 않음)
 OK_TEXTS = ("확인", "닫기", "OK")
+
+# 목록 줄 번호가 들어간 id (예: mf_txppWframe_gen_cvaInf_0_btn_cvaPrnt, grdList_cell_3_5)
+ROW_INDEX_RE = re.compile(r"(_)(\d{1,3})(_|$)")
+BIZ_LIKE_RE = re.compile(r"\d{3}-\d{2}-[\d*]{5}")      # 사업자번호 (뒤 5자리가 * 로 가려진 것 포함)
+# 그 단추가 들어 있는 줄의 글자: 표의 줄(tr), 또는 id가 '…_{n}'로 끝나는 줄 묶음
+ROW_TEXT_JS = r"""
+(el, n) => {
+  let e = el;
+  for (let i = 0; i < 12 && e && e !== document.body; i++) {
+    if (e.tagName === 'TR' || (e.id && new RegExp('_' + n + '$').test(e.id))) return (e.innerText || '');
+    e = e.parentElement;
+  }
+  return (el.parentElement && el.parentElement.parentElement && el.parentElement.parentElement.innerText) || '';
+}
+"""
+
+
+def _client_keys(values: dict) -> list[str]:
+    keys = []
+    for k in ("사업자번호", "주민번호", "법인번호"):
+        v = values.get(k) or ""
+        if len(v) >= 10:
+            keys.append("#" + v)                       # 숫자만 비교
+    b = values.get("사업자번호") or ""
+    if len(b) == 10:
+        keys.append(f"-{b[:3]}-{b[3:5]}-")             # 뒤 5자리가 가려진 사업자번호
+    name = "".join((values.get("상호") or "").split())
+    for junk in ("(주)", "㈜", "주식회사", "(유)", "유한회사"):
+        name = name.replace(junk, "")
+    if len(name) >= 2:
+        keys.append("@" + name)
+    return keys
+
+
+def _row_has_client(text: str, keys: list[str]) -> bool:
+    digits = re.sub(r"\D", "", text)
+    flat = "".join(text.split())
+    for k in keys:
+        if k.startswith("#") and k[1:] in digits:
+            return True
+        if k.startswith("@") and k[1:] in flat:
+            return True
+        if k.startswith("-") and k[1:] in flat:
+            return True
+    return False
 
 # 화면 맨 위에 떠 있는 '알림' 창의 [확인] (같은 창에 취소 · 아니오가 있으면 묻는 창이므로 제외)
 ALERT_OK_JS = r"""
@@ -868,7 +914,8 @@ class Engine:
                     self._click(el, visible)
                     self._settle("click")
                     return
-                el, visible = self._find(step)
+                found = self._find_client_row(step, job)   # 목록의 n번째 줄이면 이 거래처 줄로 바꿔 찾음
+                el, visible = found if found else self._find(step)
                 if step.get("download"):
                     n = len(self._downloads)
                     self._click(el, visible)
@@ -979,6 +1026,62 @@ class Engine:
         if hidden is not None:
             return hidden, False
         raise StepError(f"화면에서 '{text or sel}'을(를) 찾지 못했습니다.")
+
+    def _find_client_row(self, step: dict, job: Job):
+        """발급 내역 목록처럼 줄 번호가 들어간 단추(예: …_gen_cvaInf_0_btn_출력)를 누를 때, 기록할 때의 줄 번호를
+        그대로 누르지 않고 '이 거래처'(사업자번호 · 주민번호 · 상호)가 적힌 줄을 찾아 그 줄의 단추를 누른다.
+        같은 세무대리인 계정으로 다른 사람이 그 사이에 발급해 목록 맨 위에 다른 업체 내역이 생겨도 잘못 저장하지 않게.
+
+        목록 줄에 업체를 알아볼 정보가 전혀 없으면 None (기록한 그대로 누름)."""
+        sel = step.get("sel") or ""
+        m = list(ROW_INDEX_RE.finditer(sel))
+        if not m or not sel.startswith("#"):
+            return None
+        last = m[-1]
+        keys = _client_keys(job.values)
+        if not keys:
+            return None
+        deadline = time.monotonic() + min(self.step_timeout_ms / 1000, 12)
+        while True:
+            rows = []                              # (줄 번호, 요소, 줄 글자)
+            for page in self._pages_newest_first():
+                for frame in _frames(page):
+                    misses = 0
+                    for n in range(0, 60):
+                        cand = sel[:last.start(2)] + str(n) + sel[last.end(2):]
+                        try:
+                            loc = frame.locator(cand)
+                            if loc.count() == 0:
+                                misses += 1
+                                if misses >= 3:
+                                    break
+                                continue
+                            misses = 0
+                            el = loc.first
+                            text = el.evaluate(ROW_TEXT_JS, n)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        rows.append((n, el, text or ""))
+                    if rows:
+                        break
+                if rows:
+                    break
+            if rows:
+                for n, el, text in rows:
+                    if _row_has_client(text, keys):
+                        if n != int(last.group(2)):
+                            self._log(f"발급 내역 목록에서 {job.client_name} 줄({n + 1}번째)을 골랐습니다.")
+                        try:
+                            return el, el.is_visible()
+                        except Exception:  # noqa: BLE001
+                            return el, True
+                if not any(BIZ_LIKE_RE.search(t) for _n, _e, t in rows):
+                    return None                    # 줄에 업체 정보가 없으면 예전처럼
+            if time.monotonic() > deadline:
+                break
+            self._pump(500)
+        raise StepError(f"목록에서 {job.client_name}의 내역을 찾지 못했습니다. 다른 업체 내역만 보입니다. "
+                        "목록이 새로 고쳐지지 않았다면 브라우저에서 조회한 뒤 [다시 시도]를 눌러 주세요.")
 
     def _dismiss_alerts(self) -> bool:
         """화면을 가리는 알림 창(단추가 [확인] 하나뿐)의 [확인]을 누른다. 눌렀으면 True."""
