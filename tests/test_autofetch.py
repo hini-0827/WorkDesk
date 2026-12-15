@@ -234,6 +234,13 @@ class RecipeTest(unittest.TestCase):
         st2.set_locked("ht_ret_vat", True)
         self.assertEqual(st2.status_text("ht_ret_vat"), "마감 · 법인 기록 필요")
         self.assertEqual(st2.status_text("ht_bizreg"), "기록됨")                     # 공통이 있으면 다 됨
+        # 한쪽이 기록 · 마감돼 있어도 나머지 구분은 따로 기록할 수 있게 (마감은 구분별)
+        self.assertTrue(st2.is_variant_locked("ht_ret_vat", "개인"))
+        self.assertFalse(st2.is_variant_locked("ht_ret_vat", "법인"))
+        self.assertEqual(st2.default_record_variant("ht_ret_vat", "법인"), "법인")
+        self.assertEqual(st2.default_record_variant("ht_ret_vat", "개인"), "법인")    # 비어 있는 쪽
+        self.assertEqual(st2.default_record_variant("ht_data_corp", "개인"), "공통")   # 처음이면 공통
+        self.assertEqual(st2.default_record_variant("ht_bizreg", "개인"), "개인")
         st2.remove("ht_bizreg", "법인")
         self.assertEqual(recipes.RecipeStore(path).variants("ht_bizreg"), ["공통"])
         for s in [{"do": d} for d in ("goto", "click", "fill", "select", "press", "wait", "pause", "save_pdf",

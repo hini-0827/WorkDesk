@@ -864,8 +864,6 @@ class AutoFetchPage(BasePage):
             QMessageBox.information(self, "단계 기록", "서류 목록에서 기록할 서류를 한 번 눌러 선택해 주세요.")
             return
         self.store.load()
-        if self._blocked_by_lock(doc, "단계 기록"):
-            return
         cl = self.checked_clients()
         if len(cl) != 1:
             row = self.client_table.currentRow()
@@ -875,7 +873,19 @@ class AutoFetchPage(BasePage):
             QMessageBox.information(self, "단계 기록", "기록에 쓸 거래처를 하나만 체크해 주세요.")
             return
         c = cl[0]
-        variant = recipes.variant_for(c.client_type) if self.store.get(doc.key) else "공통"
+        variant = self.choose_variant(doc, "단계 기록", "어느 단계로 기록할까요?",
+                                      self.store.default_record_variant(doc.key, c.client_type))
+        if variant is None:
+            return
+        if self.store.is_variant_locked(doc.key, variant):
+            QMessageBox.information(self, "단계 기록", f"'{doc.label}'의 {variant} 단계는 마감되어 있습니다.\n"
+                                                    "다시 기록하려면 먼저 [마감 풀기]를 눌러 주세요.")
+            return
+        if variant != "공통" and recipes.variant_for(c.client_type) != variant:
+            r = QMessageBox.question(self, "단계 기록", f"{variant} 단계를 기록하는데 체크한 거래처 '{c.name}'은(는) "
+                                     f"{c.client_type}입니다.\n{variant} 거래처로 기록하는 것이 좋습니다. 그래도 이 거래처로 기록할까요?")
+            if r != QMessageBox.StandardButton.Yes:
+                return
         self.rec_variant.setCurrentIndex(recipes.VARIANTS.index(variant))
         self.recording = {"doc": doc, "client": c}
         vals = recipes.job_values(self._client_values(c, True), self.doc_period(doc))
@@ -889,6 +899,25 @@ class AutoFetchPage(BasePage):
         self.lower.setCurrentWidget(self.steps_list)
         self.rec_box.show()
         self._sync_buttons()
+
+    def choose_variant(self, doc: catalog.Doc, title: str, question: str, default: str,
+                       only: Optional[list[str]] = None) -> Optional[str]:
+        """공통 · 법인 · 개인 중 고르기 (지금 상태를 함께 보여 줌). 취소하면 None."""
+        from PySide6.QtWidgets import QInputDialog
+        names = list(only or recipes.VARIANTS)
+        state = []
+        for v in names:
+            if self.store.get(doc.key, v):
+                state.append(f"{v}  — 기록됨" + (" · 마감" if self.store.is_variant_locked(doc.key, v) else ""))
+            else:
+                state.append(f"{v}  — 없음")
+        idx = names.index(default) if default in names else 0
+        hint = ("\n\n공통: 법인 · 개인 모두 이 단계를 씀 (따로 기록한 구분이 있으면 그쪽이 먼저)\n"
+                "법인 · 개인: 그 구분 거래처만 씀" if not only else "")
+        item, ok = QInputDialog.getItem(self, title, question + hint, state, idx, False)
+        if not ok:
+            return None
+        return names[state.index(item)]
 
     def _rec_add_pdf(self) -> None:
         if self.engine is not None and self.recording:
@@ -923,15 +952,15 @@ class AutoFetchPage(BasePage):
         if not vs:
             QMessageBox.information(self, "단계 편집", f"'{doc.label}'은(는) 기록된 단계가 없습니다. 먼저 [단계 기록]을 해 주세요.")
             return
-        if self._blocked_by_lock(doc, "단계 편집"):
-            return
         variant = vs[0]
         if len(vs) > 1:
-            from PySide6.QtWidgets import QInputDialog
-            v, ok = QInputDialog.getItem(self, "단계 편집", "어느 단계를 고칠까요?", vs, 0, False)
-            if not ok:
+            variant = self.choose_variant(doc, "단계 편집", "어느 단계를 고칠까요?", vs[0], only=vs)
+            if variant is None:
                 return
-            variant = v
+        if self.store.is_variant_locked(doc.key, variant):
+            QMessageBox.information(self, "단계 편집", f"'{doc.label}'의 {variant} 단계는 마감되어 있습니다.\n"
+                                                    "고치려면 먼저 [마감 풀기]를 눌러 주세요.")
+            return
         from .editor import StepEditor
         ed = StepEditor(doc, variant, self.store.get(doc.key, variant) or [], self)
         if ed.exec():
@@ -941,6 +970,9 @@ class AutoFetchPage(BasePage):
         """편집한 단계 저장. 구분을 바꿨으면 그 구분으로 옮기기(keep_src면 복사)."""
         self.store.load()
         if target != variant and steps:
+            if self.store.is_variant_locked(doc.key, target):
+                QMessageBox.information(self, "단계 편집", f"{target} 단계는 마감되어 있어 바꿀 수 없습니다. [마감 풀기] 후 다시 해 주세요.")
+                return False
             if self.store.get(doc.key, target):
                 r = QMessageBox.question(self, "단계 편집", f"'{doc.label}'에 이미 {target} 단계가 있습니다.\n"
                                                         f"편집한 단계로 바꿀까요?")

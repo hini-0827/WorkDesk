@@ -298,6 +298,19 @@ class RecipeStore:
     def is_locked(self, doc_key: str) -> bool:
         return any((self.recipes.get(recipe_key(doc_key, v)) or {}).get("locked") for v in VARIANTS)
 
+    def is_variant_locked(self, doc_key: str, variant: str) -> bool:
+        return bool((self.recipes.get(recipe_key(doc_key, variant)) or {}).get("locked"))
+
+    def default_record_variant(self, doc_key: str, client_type: str) -> str:
+        """단계 기록 때 처음 골라 둘 구분: 처음이면 공통, 아니면 비어 있는 쪽(이 거래처 구분 우선)."""
+        if not self.variants(doc_key):
+            return "공통"
+        cv = variant_for(client_type)
+        miss = self.missing_variants(doc_key)
+        if cv in miss:
+            return cv
+        return miss[0] if miss else cv
+
     def set_locked(self, doc_key: str, on: bool) -> None:
         self.load()
         for v in VARIANTS:
