@@ -503,13 +503,34 @@ class Engine:
 
         Playwright가 직접 띄우면 '자동화 모드'(확장 프로그램 끄기 · 자동화 표시 등)로 열려, 홈택스 로그인에 필요한
         보안 프로그램 · 확장이 동작하지 않아 로그인이 안 되는 경우가 있다. 그래서 브라우저는 평범하게 띄운다.
+
+        같은 전용 프로필의 Edge가 이미 떠 있으면(창을 닫아도 뒤에서 계속 도는 경우, OFFICE가 비정상 종료된 경우 등)
+        새로 띄운 Edge는 그쪽에 넘기고 바로 끝나 버린다. 그 Edge에 연결할 수 있으면 연결하고, 없으면 그 Edge를 닫고
+        다시 띄운다 (자동 발급 전용 창만 닫음, 평소 쓰는 Edge는 그대로).
         """
         exe, name = find_browser(self.channels)
         if not exe:
             raise RuntimeError("이 컴퓨터에서 Microsoft Edge 또는 Chrome을 찾지 못했습니다.")
+        for attempt in range(2):
+            url = self._try_spawn(exe, name, urls)
+            if url:
+                return url
+            # 바로 끝남 → 이미 떠 있는 전용 Edge 쪽으로 넘어간 것
+            time.sleep(1.5)
+            found = self._devtools_url()
+            if found:
+                return found
+            if attempt == 0:
+                self._log("이미 떠 있는 '자동 발급' 창을 닫고 다시 엽니다…")
+                self._kill_profile_browsers()
+                time.sleep(1.5)
+        raise RuntimeError(f"{name}을(를) 열지 못했습니다. 작업 관리자에서 Microsoft Edge를 모두 끝낸 뒤 다시 시도해 주세요.")
+
+    def _try_spawn(self, exe: str, name: str, urls: list[str]) -> Optional[str]:
         port = _free_port()
         args = [exe, f"--remote-debugging-port={port}", f"--user-data-dir={self.profile_dir}",
-                "--no-first-run", "--no-default-browser-check", "--start-maximized", "--hide-crash-restore-bubble"]
+                "--no-first-run", "--no-default-browser-check", "--start-maximized", "--hide-crash-restore-bubble",
+                "--disable-background-mode"]       # 창을 닫으면 뒤에 남지 않게
         if not sys.platform.startswith("win") and hasattr(os, "geteuid") and os.geteuid() == 0:
             args.append("--no-sandbox")            # 리눅스 관리자 계정 점검용 (Windows에서는 쓰지 않음)
         args += list(urls) or ["about:blank"]       # 처음 열 주소를 바로 넘겨 빈 창이 따로 생기지 않게
@@ -523,8 +544,7 @@ class Engine:
         last: Optional[Exception] = None
         while time.monotonic() < deadline:
             if self._proc.poll() is not None:
-                raise RuntimeError(f"{name}이(가) 바로 닫혔습니다. 이미 열려 있는 '자동 발급' 창이 있으면 닫고 다시 시도해 "
-                                   "주세요.")
+                return None
             try:
                 with urllib.request.urlopen(url + "/json/version", timeout=1) as r:
                     r.read()
@@ -533,6 +553,28 @@ class Engine:
                 last = e
                 time.sleep(0.3)
         raise RuntimeError(f"{name}에 연결하지 못했습니다. ({last})")
+
+    def _kill_profile_browsers(self) -> None:
+        """자동 발급 전용 프로필로 떠 있는 Edge/Chrome만 끝낸다 (명령줄에 그 프로필 폴더가 있는 것)."""
+        mark = str(self.profile_dir)
+        try:
+            if sys.platform.startswith("win"):
+                q = mark.replace("'", "''")
+                ps = ("Get-CimInstance Win32_Process | Where-Object { ($_.Name -eq 'msedge.exe' -or "
+                      "$_.Name -eq 'chrome.exe') -and $_.CommandLine -like '*" + q + "*' } | "
+                      "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
+                subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20,
+                               creationflags=0x08000000)
+            else:
+                subprocess.run(["pkill", "-f", mark], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                               timeout=10)
+        except Exception:  # noqa: BLE001
+            pass
+        try:                                         # 끝난 Edge가 남긴 주소 파일 정리
+            (self.profile_dir / "DevToolsActivePort").unlink()
+        except OSError:
+            pass
 
     def _connect_plain(self) -> None:
         url = self._devtools_url() or self._spawn_plain([])
