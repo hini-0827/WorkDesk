@@ -752,11 +752,11 @@ class AutoFetchPage(BasePage):
         self._log("브라우저를 여는 중…")
 
     # ---------------- 실행 ----------------
-    def build_jobs(self) -> tuple[list[Job], list[tuple[str, str]]]:
+    def build_jobs(self, start_id: int = 0) -> tuple[list[Job], list[tuple[str, str]]]:
         """체크한 서류 × 거래처 → 작업 목록, (기록이 없어 못 하는 거래처, 서류) 목록."""
         jobs: list[Job] = []
         missing: list[tuple[str, str]] = []
-        n = 0
+        n = start_id
         for d in self.checked_docs():
             per = self.doc_period(d)
             for c in self.checked_clients():
@@ -769,11 +769,59 @@ class AutoFetchPage(BasePage):
                 n += 1
                 jobs.append(Job(n, c.name, d.label, steps, vals, per.label(d.period),
                                 folder=str(self.doc_folder(d)), save_date=date.today().isoformat(),
-                                site_name=catalog.site_name(d.site), login_url=catalog.site_url(d.site)))
+                                site_name=catalog.site_name(d.site), login_url=catalog.site_url(d.site),
+                                client_id=int(c.id or 0)))
         return jobs, missing
 
+    @staticmethod
+    def _job_key(j: Job) -> tuple:
+        return (j.client_id or j.client_name, j.doc_label)
+
+    def add_to_run(self) -> None:
+        """발급하는 중에 [시작]: 지금 하던 건을 끝낸 뒤 이어서 발급하도록 뒤에 추가 (이미 들어간 거래처·서류는 빼고)."""
+        if not self.checked or not self.checked_docs():
+            QMessageBox.information(self, "자동 발급", "추가할 거래처와 서류를 체크해 주세요.")
+            return
+        jobs, missing = self.build_jobs(start_id=max(self.jobs, default=0))
+        have = {self._job_key(j) for j in self.jobs.values()}
+        new, dup = [], 0
+        for j in jobs:
+            k = self._job_key(j)
+            if k in have:
+                dup += 1
+                continue
+            have.add(k)
+            new.append(j)
+        if not new:
+            QMessageBox.information(self, "자동 발급", "체크한 거래처·서류는 이미 발급 목록에 있습니다."
+                                    + (f"\n(단계가 기록되지 않은 서류 {len(missing)}건 제외)" if missing else ""))
+            return
+        if self.engine is None or not self.engine.add_jobs(new):
+            QMessageBox.information(self, "자동 발급", "방금 발급이 끝났습니다. [시작]을 다시 눌러 주세요.")
+            return
+        t = self.result_table
+        for j in new:
+            self.jobs[j.id] = j
+            r = t.rowCount()
+            t.insertRow(r)
+            for k, v in enumerate([j.client_name, j.doc_label + (f" ({j.period_label})" if j.period_label else ""),
+                                   "대기", "", "", ""]):
+                t.setItem(r, k, _center(v) if k <= R_TIME else QTableWidgetItem(v))
+            self.job_rows[j.id] = r
+        msg = f"{len(new)}건을 발급 목록 뒤에 추가했습니다."
+        if dup:
+            msg += f" (이미 목록에 있는 {dup}건은 뺐습니다)"
+        if missing:
+            msg += f" (단계 기록이 없는 {len(missing)}건 제외)"
+        self._log(msg)
+        self.ctx.notify.emit(msg)
+        self._update_summary()
+
     def start_run(self) -> None:
-        if self.busy or self.recording:
+        if self.recording:
+            return
+        if self.busy:
+            self.add_to_run()
             return
         if not self.checked:
             QMessageBox.information(self, "자동 발급", "거래처를 체크해 주세요.")
@@ -1309,7 +1357,7 @@ class AutoFetchPage(BasePage):
 
     def _sync_buttons(self) -> None:
         rec = self.recording is not None
-        self.start_b.setEnabled(not self.busy and not rec)
+        self.start_b.setEnabled(not rec)          # 발급 중에 누르면 체크한 건을 뒤에 추가
         self.stop_b.setEnabled(self.busy)
         self.rec_b.setEnabled(not self.busy and not rec)
         self.del_rec_b.setEnabled(not self.busy and not rec)

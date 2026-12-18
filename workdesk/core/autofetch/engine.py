@@ -282,6 +282,7 @@ class Job:
     save_date: str = ""          # 파일 이름 끝의 저장날짜 (비어 있으면 오늘)
     site_name: str = ""          # 로그인 확인에 쓰는 사이트 이름·주소 (비어 있으면 확인 안 함)
     login_url: str = ""
+    client_id: int = 0           # 같은 거래처·서류를 다시 추가하지 않도록 구분
 
 
 LOGIN_STATE_JS = r"""
@@ -327,6 +328,8 @@ class Engine:
         self._rec_values: dict[str, str] = {}
         self._rec_kind = "none"
         self.busy = False
+        self._run_lock = threading.Lock()
+        self._run_queue: Optional[list[Job]] = None    # 실행 중인 작업 목록 (실행 중에 뒤에 더 붙일 수 있음)
 
     # ================= 공개 (어느 스레드에서나) =================
     def start(self) -> None:
@@ -341,6 +344,14 @@ class Engine:
         self._stop.clear()
         _drain(self._answers)
         self._send("run", jobs, Path(folder))
+
+    def add_jobs(self, jobs: list[Job]) -> bool:
+        """실행 중이면 지금 작업들 뒤에 이어 붙인다 (지금 발급하던 건을 끝낸 뒤 차례로). 실행 중이 아니면 False."""
+        with self._run_lock:
+            if self._run_queue is None or self._stop.is_set():
+                return False
+            self._run_queue.extend(jobs)
+            return True
 
     def answer(self, decision: str) -> None:
         """도움 요청에 대한 답: retry · next · skip · stop"""
@@ -773,7 +784,15 @@ class Engine:
         folder.mkdir(parents=True, exist_ok=True)
         stopped = False
         checked_sites: set[str] = set()
-        for job in jobs:
+        with self._run_lock:
+            self._run_queue = list(jobs)
+        idx = 0
+        while True:
+            with self._run_lock:
+                if idx >= len(self._run_queue) or self._stop.is_set():
+                    break
+                job = self._run_queue[idx]
+            idx += 1
             if self._stop.is_set():
                 stopped = True
                 break
@@ -807,6 +826,8 @@ class Engine:
             finally:
                 if self._ctx is not None:
                     self._close_popups()
+        with self._run_lock:
+            self._run_queue = None
         self.busy = False
         self._disconnect()                          # 끝나면 연결만 끊음 (창은 그대로)
         self._emit("done", stopped=stopped or self._stop.is_set())
