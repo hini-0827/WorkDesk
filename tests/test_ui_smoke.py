@@ -367,7 +367,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
-        # 새 거래처를 저장하면 거래처 목록으로 돌아감 → 다시 열어서 수정
+        # 저장하면 거래처 목록으로 돌아감 → 다시 열어서 수정
         self.assertIs(clients.stack.currentWidget(), clients.table)
         clients.open_client(saved.id)
         self.assertIs(clients.stack.currentWidget(), clients.form)
@@ -375,17 +375,23 @@ class UiSmokeTest(unittest.TestCase):
         f.name.setText("테스트상사(수정)")
         self.assertTrue(f.is_dirty())
         self.assertTrue(f.save())
+        self.assertIs(clients.stack.currentWidget(), clients.table)   # 수정 저장도 목록으로
+        clients.open_client(saved.id)
         # 공익법인: 구분은 법인/개인, 공익법인은 부가세 구분 옆 체크
         self.assertEqual(list(f.client_type.buttons), ["법인", "개인"])
         self.assertTrue(f.public_cb.isCheckable())
         self.assertTrue(f.public_cb.property("choice"))                       # 일반/간이/면세와 같은 버튼 모양
         f.public_cb.setChecked(True)
         self.assertTrue(f.save())
+        self.assertIs(clients.stack.currentWidget(), clients.table)   # 수정 저장도 목록으로
+        clients.open_client(saved.id)
         self.assertEqual(db.get_client(saved.id).client_type, "공익법인")
         f.load_client(saved.id)
         self.assertEqual((f.client_type.value(), f.public_cb.isChecked()), ("법인", True))
         f.public_cb.setChecked(False)
         self.assertTrue(f.save())
+        self.assertIs(clients.stack.currentWidget(), clients.table)   # 수정 저장도 목록으로
+        clients.open_client(saved.id)
         self.assertEqual(db.get_client(saved.id).client_type, "법인")
         # 주소 검색 작은 창: Windows에서는 Edge/Chrome 앱 모드 브라우저를 찾아야 함
         from workdesk.ui.popup_browser import find_app_browser
@@ -395,6 +401,8 @@ class UiSmokeTest(unittest.TestCase):
         f.apply_address({"zonecode": "06236", "address": "서울 강남구 테헤란로 1 (역삼동)"})
         f.address.setText(f.address.text() + "101호")
         self.assertTrue(f.save())
+        self.assertIs(clients.stack.currentWidget(), clients.table)   # 수정 저장도 목록으로
+        clients.open_client(saved.id)
         got_c = db.get_client(saved.id)
         self.assertEqual((got_c.zip_code, got_c.address), ("06236", "서울 강남구 테헤란로 1 (역삼동) 101호"))
         f.zip_code.setText("123")
