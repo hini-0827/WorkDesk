@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import sys
 
-from PySide6.QtGui import QFont, QFontDatabase, QFontInfo
+from PySide6.QtGui import QFont, QFontDatabase, QFontInfo, QFontMetricsF, QGuiApplication
 from PySide6.QtWidgets import QApplication, QWidget
 
 # ── 색상: 흰색 바탕 + 'Cotton Candy' 팔레트(파란색 제외) ──────────────────
@@ -134,7 +134,7 @@ def build_stylesheet(bg: str, pt: float, check_path: str, family: str = "") -> s
     """
     arrow_path = (check_path.rsplit("/", 1)[0] + "/chev_down.png") if "/" in check_path else ""
     BG = bg  # noqa: N806
-    px = base_px(pt)
+    px = ui_px(pt, family) if family else base_px(pt)
     css = _build_css(BG, px, check_path, arrow_path, family)
     if family:
         css = re.sub(r"font-weight: (\d+)", lambda m: f"font-weight: {real_weight(int(m.group(1)), family)}", css)
@@ -143,7 +143,7 @@ def build_stylesheet(bg: str, pt: float, check_path: str, family: str = "") -> s
 
 def _build_css(BG: str, px: int, check_path: str, arrow_path: str, family: str) -> str:  # noqa: N803
     return f"""
-* {{ color: {TEXT};{(" font-family: " + _css_family(family) + ";") if family else ""} }}
+* {{ color: {TEXT};{(" font-family: " + ", ".join(_css_family(x) for x in font_families(family)) + ";") if family else ""} }}
 QWidget#AppRoot, QWidget#PageRoot {{ background: {BG}; }}
 QToolTip {{ background: {TEXT}; color: white; border: none; padding: 6px 8px; border-radius: 6px; }}
 
@@ -309,7 +309,7 @@ def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     BG = a["bg"]
     CURRENT_FAMILY = a["font_family"]
     check_path = icons.register_resources()
-    font = make_font(a["font_family"], base_px(a["font_size"]))
+    font = make_font(a["font_family"], ui_px(a["font_size"], a["font_family"]))
     if app.font() != font:
         app.setFont(font)
     for cls in CLASS_FONT_WIDGETS:
@@ -329,9 +329,71 @@ def base_px(pt: float) -> int:
     return int(round(float(pt) * 4 / 3))
 
 
+# ---------- 글꼴별 최적화 ----------
+# 같은 13px이라도 글꼴마다 한글이 차지하는 높이가 달라(나눔·프리텐다드·Noto 등) 글자가 너무 크거나 작아 보인다.
+# 기준 글꼴(맑은 고딕)의 한글 높이에 맞춰 글꼴마다 크기 배율을 자동으로 정한다.
+REF_FONTS = ("Malgun Gothic", "맑은 고딕")
+_SCALE: dict[str, float] = {}
+_HANGUL_SAMPLE = "가각나한글월"
+
+
+def _hangul_height(family: str) -> float:
+    f = QFont(family)
+    f.setPixelSize(100)
+    fm = QFontMetricsF(f)
+    if not all(fm.inFont(c) for c in "가한"):
+        return 0.0
+    return fm.tightBoundingRect(_HANGUL_SAMPLE).height()
+
+
+def _ref_family() -> str:
+    fams = {x.casefold() for x in QFontDatabase.families()}
+    for r in REF_FONTS:
+        if r.casefold() in fams:
+            return r
+    return ""
+
+
+def font_scale(family: str) -> float:
+    """기준 글꼴과 한글 크기가 비슷해 보이도록 곱할 배율 (0.85~1.2, 0.05 단위)."""
+    if not family or QGuiApplication.instance() is None:
+        return 1.0
+    key = family.casefold()
+    if key in _SCALE:
+        return _SCALE[key]
+    scale = 1.0
+    try:
+        ref = _ref_family()
+        if ref and key not in {r.casefold() for r in REF_FONTS}:
+            mine, base = _hangul_height(family), _hangul_height(ref)
+            if mine > 0 and base > 0:
+                scale = min(1.2, max(0.85, round(base / mine * 20) / 20))
+    except Exception:  # noqa: BLE001
+        scale = 1.0
+    _SCALE[key] = scale
+    return scale
+
+
+def ui_px(pt: float, family: str = "") -> int:
+    """화면 설정 크기(pt) → 그 글꼴에 맞춘 정수 픽셀."""
+    return max(8, int(round(base_px(pt) * font_scale(family or CURRENT_FAMILY))))
+
+
+def font_families(family: str) -> list[str]:
+    """한글이 없는 글꼴(Segoe UI 등)을 골라도 한글은 늘 같은 글꼴(맑은 고딕)로 보이도록 대체 글꼴을 붙인다."""
+    out = [family] if family else []
+    ref = _ref_family() if QGuiApplication.instance() is not None else ""
+    if ref and ref.casefold() != (family or "").casefold():
+        out.append(ref)
+    return out
+
+
 def make_font(family: str, pixel_size: int, bold: bool = False) -> QFont:
     """선명하게 보이도록 정수 픽셀 크기와 글꼴 힌팅을 적용한 글꼴."""
     f = QFont(family)
+    fams = font_families(family)
+    if len(fams) > 1:
+        f.setFamilies(fams)
     f.setPixelSize(max(8, int(pixel_size)))
     f.setBold(bold)
     f.setHintingPreference(hinting_for(family))
@@ -346,8 +408,12 @@ FULL_HINTING_FONTS = {"malgun gothic", "맑은 고딕", "gulim", "굴림", "dotu
 
 
 def hinting_for(family: str):
-    if sys.platform.startswith("win") and family.strip().casefold() in FULL_HINTING_FONTS:
-        return QFont.HintingPreference.PreferFullHinting
+    # 힌팅 정보가 충실한 Windows 기본 글꼴만 완전 힌팅, 나머지(나눔·프리텐다드·Noto 등)는 세로 방향만 맞춰
+    # 가로획은 선명하게 하되 글자 모양(획 굵기·간격)은 원래대로 유지한다.
+    if sys.platform.startswith("win"):
+        if family.strip().casefold() in FULL_HINTING_FONTS:
+            return QFont.HintingPreference.PreferFullHinting
+        return QFont.HintingPreference.PreferVerticalHinting
     return QFont.HintingPreference.PreferDefaultHinting
 
 

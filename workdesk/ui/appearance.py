@@ -335,7 +335,7 @@ class AppearanceDialog(QDialog):
         self._preview_timer.start()
 
     def _apply_preview(self) -> None:
-        self.sample.setFont(theme.make_font(self._family, theme.base_px(self.size_box.value())))
+        self.sample.setFont(theme.make_font(self._family, theme.ui_px(self.size_box.value(), self._family)))
         theme.apply_theme(QApplication.instance(), self.current())
 
     def flush_preview(self) -> None:

@@ -1427,6 +1427,11 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(self.app.font("QAbstractItemView").family(), self.app.font().family())  # 표·목록도 같은 글꼴
         self.assertEqual(self.app.font("QTreeWidget").family(), self.app.font().family())
         self.assertIn('font-family: "가나 글꼴"', theme.build_stylesheet("#FFFFFF", 10, "x", "가나 글꼴"))
+        # 글꼴별 크기 배율은 안전한 범위, 기준 글꼴(맑은 고딕)은 그대로
+        from PySide6.QtGui import QFontDatabase
+        for fam in QFontDatabase.families()[:30]:
+            self.assertTrue(0.85 <= theme.font_scale(fam) <= 1.2, fam)
+        self.assertEqual(theme.ui_px(10, "Malgun Gothic"), theme.base_px(10))
         af.shutdown()
         self.app.processEvents()
 
