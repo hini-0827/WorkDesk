@@ -547,15 +547,19 @@ def _layout_compact(t: QTableWidget, name_c: int, name_w: int, uniform_text: lis
                 w = max(w, cf.horizontalAdvance(it.text()) + 16)
         text_w[c] = w
     chk_min = max([36] + [hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 12 for c in checks])
-    fixed = other_w + sum(text_w.values())
     name_min = 110
-    rest = view_w - fixed - name_min
-    u = max(chk_min, rest // len(checks)) if checks else 0
-    u = min(u, UNIFORM_MAX)
+    # 같은 폭 칸들의 폭 u: 글자 칸은 max(내용 폭, u) (짧은 칸은 체크 칸과 같은 폭), 다 들어가는 가장 큰 u
+    u = chk_min
+    for cand in range(max(UNIFORM_MAX, chk_min), chk_min - 1, -1):
+        need = other_w + sum(max(w, cand) for w in text_w.values()) + cand * len(checks) + name_min
+        if need <= view_w:
+            u = cand
+            break
     for c, w in text_w.items():
-        t.setColumnWidth(c, w)
+        t.setColumnWidth(c, max(w, u))
     for c in checks:
         t.setColumnWidth(c, u)
+    fixed = other_w + sum(max(w, u) for w in text_w.values())
     left = view_w - fixed - u * len(checks)
     t.setColumnWidth(name_c, max(name_min, min(name_w, left)) if left < name_w else left)
 
