@@ -113,6 +113,12 @@ class ClientForm(QWidget):
         self.public_cb.setProperty("choice", True)
         self.public_cb.setToolTip("공익법인이면 누르세요 (구분이 ‘법인’일 때 선택 가능)")
         self.public_cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        # 개인: 공동사업자 여부 (공익법인 버튼과 같은 모양, 구분이 ‘개인’일 때만 보임)
+        self.joint_cb = BoldSafeButton("공동사업자")
+        self.joint_cb.setCheckable(True)
+        self.joint_cb.setProperty("choice", True)
+        self.joint_cb.setToolTip("공동사업자이면 누르세요 (구분이 ‘개인’일 때 선택 가능)")
+        self.joint_cb.setCursor(Qt.CursorShape.PointingHandCursor)
         self.address = QLineEdit()
         self.address.setPlaceholderText("‘주소 검색’으로 찾은 뒤 동·호수 등 나머지 주소를 입력")
         self.zip_code = QLineEdit()
@@ -145,6 +151,7 @@ class ClientForm(QWidget):
         vl.setSpacing(6)
         vl.addWidget(self.vat_type)
         vl.addWidget(self.public_cb)
+        vl.addWidget(self.joint_cb)
         vl.addStretch(1)
         self.status = ChoiceButtons(C.STATUSES)
         self.status.changed.connect(self._update_fee_field)
@@ -269,6 +276,7 @@ class ClientForm(QWidget):
             w.setText("")
         self.client_type.set_value("")
         self.public_cb.setChecked(False)
+        self.joint_cb.setChecked(False)
         self.vat_type.set_value(C.DEFAULT_VAT)
         self.status.set_value(C.DEFAULT_STATUS)
         self.fiscal_month.setCurrentIndex(0)
@@ -295,6 +303,7 @@ class ClientForm(QWidget):
         self.name.setText(c.name)
         self.client_type.set_value("법인" if c.client_type == "공익법인" else c.client_type)
         self.public_cb.setChecked(c.client_type == "공익법인")
+        self.joint_cb.setChecked(bool(c.joint) and c.client_type == "개인")
         self.address.setText(c.address)
         self.zip_code.setText(c.zip_code)
         self.rep_name.setText(c.rep_name)
@@ -465,6 +474,12 @@ class ClientForm(QWidget):
         self.public_cb.setEnabled(self.client_type.value() == "법인")
         if self.client_type.value() != "법인" and self.public_cb.isChecked():
             self.public_cb.setChecked(False)
+        t = self.client_type.value()
+        self.joint_cb.setEnabled(t == "개인")
+        if t != "개인" and self.joint_cb.isChecked():
+            self.joint_cb.setChecked(False)
+        self.public_cb.setVisible(t != "개인")       # 법인이면 공익법인, 개인이면 공동사업자만 보임
+        self.joint_cb.setVisible(t != "법인")
         self.corp_reg_no.setEnabled(is_corp)
         self.fiscal_month.setEnabled(is_corp)
         self.corp_hint.setVisible(not is_corp)
@@ -486,6 +501,7 @@ class ClientForm(QWidget):
             bookkeeping_fee=self._fee_value(),
             wht_type=self.wht_type.value(), income_types=self.income_types.values(),
             memo=self.memo.toPlainText(),
+            joint=self.client_type.value() == "개인" and self.joint_cb.isChecked(),
         )
 
     def _state(self):
@@ -494,7 +510,7 @@ class ClientForm(QWidget):
                 digits(c.zip_code),
                 c.rep_name.strip(), c.vat_type, c.status, c.rrn, digits(c.corp_reg_no), c.fiscal_month,
                 str(c.bookkeeping_fee),
-                c.wht_type, tuple(c.income_types), c.memo)
+                c.wht_type, tuple(c.income_types), c.memo, c.joint)
 
     def is_dirty(self) -> bool:
         return self._snapshot is not None and self._state() != self._snapshot

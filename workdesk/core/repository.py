@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS clients (
     wht_type      TEXT NOT NULL,
     income_types  TEXT NOT NULL DEFAULT '[]',
     memo          TEXT NOT NULL DEFAULT '',
+    joint         INTEGER NOT NULL DEFAULT 0,
     created_at    TEXT NOT NULL,
     updated_at    TEXT NOT NULL
 );
@@ -181,7 +182,7 @@ CREATE TABLE IF NOT EXISTS filing_checks (
 
 _CLIENT_COLS = ("id, code, biz_no, name, client_type, address, zip_code, rep_name, vat_type, status, "
                 "rrn_enc IS NOT NULL AND rrn_enc != '' AS has_rrn, corp_reg_no, fiscal_month, bookkeeping_fee, "
-                "wht_type, income_types, memo, created_at, updated_at")
+                "wht_type, income_types, memo, joint, created_at, updated_at")
 
 
 class DuplicateError(Exception):
@@ -217,6 +218,8 @@ class Database:
             self.conn.execute("ALTER TABLE clients ADD COLUMN bookkeeping_fee INTEGER")
         if "zip_code" not in cols:
             self.conn.execute("ALTER TABLE clients ADD COLUMN zip_code TEXT NOT NULL DEFAULT ''")
+        if "joint" not in cols:                        # 공동사업자 여부 (개인)
+            self.conn.execute("ALTER TABLE clients ADD COLUMN joint INTEGER NOT NULL DEFAULT 0")
         ecols = {r["name"] for r in self.conn.execute("PRAGMA table_info(events)")}
         for col, ddl in (("end_date", "TEXT NOT NULL DEFAULT ''"), ("kind", "TEXT NOT NULL DEFAULT 'event'"),
                          ("repeat", "TEXT NOT NULL DEFAULT ''"), ("repeat_until", "TEXT NOT NULL DEFAULT ''")):
@@ -321,7 +324,7 @@ class Database:
             vat_type=r["vat_type"], status=r["status"], rrn=None, has_rrn=bool(r["has_rrn"]),
             corp_reg_no=r["corp_reg_no"], fiscal_month=r["fiscal_month"],
             bookkeeping_fee=r["bookkeeping_fee"], wht_type=r["wht_type"],
-            income_types=json.loads(r["income_types"] or "[]"), memo=r["memo"],
+            income_types=json.loads(r["income_types"] or "[]"), memo=r["memo"], joint=bool(r["joint"]),
             created_at=r["created_at"], updated_at=r["updated_at"],
         )
 
@@ -374,12 +377,12 @@ class Database:
         now = _now()
         cur = self.conn.execute(
             "INSERT INTO clients(code, biz_no, name, client_type, address, zip_code, rep_name, vat_type, status,"
-            " rrn_enc, corp_reg_no, fiscal_month, bookkeeping_fee, wht_type, income_types, memo,"
+            " rrn_enc, corp_reg_no, fiscal_month, bookkeeping_fee, wht_type, income_types, memo, joint,"
             " created_at, updated_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (c.code, c.biz_no, c.name, c.client_type, c.address, c.zip_code, c.rep_name, c.vat_type, c.status,
              self._encrypt_rrn(c.rrn or ""), c.corp_reg_no, c.fiscal_month, c.bookkeeping_fee, c.wht_type,
-             json.dumps(c.income_types, ensure_ascii=False), c.memo, now, now))
+             json.dumps(c.income_types, ensure_ascii=False), c.memo, int(bool(c.joint)), now, now))
         return int(cur.lastrowid)
 
     def add_client(self, c: Client) -> int:
@@ -394,10 +397,10 @@ class Database:
         if c.id is None:
             raise ValueError("id가 없는 거래처는 수정할 수 없습니다.")
         sets = ("code=?, biz_no=?, name=?, client_type=?, address=?, zip_code=?, rep_name=?, vat_type=?, status=?,"
-                " corp_reg_no=?, fiscal_month=?, bookkeeping_fee=?, wht_type=?, income_types=?, memo=?, updated_at=?")
+                " corp_reg_no=?, fiscal_month=?, bookkeeping_fee=?, wht_type=?, income_types=?, memo=?, joint=?, updated_at=?")
         params: list = [c.code, c.biz_no, c.name, c.client_type, c.address, c.zip_code, c.rep_name, c.vat_type,
                         c.status, c.corp_reg_no, c.fiscal_month, c.bookkeeping_fee, c.wht_type,
-                        json.dumps(c.income_types, ensure_ascii=False), c.memo, _now()]
+                        json.dumps(c.income_types, ensure_ascii=False), c.memo, int(bool(c.joint)), _now()]
         if c.rrn is not None:  # None 이면 기존 주민번호 유지
             sets += ", rrn_enc=?"
             params.append(self._encrypt_rrn(c.rrn))

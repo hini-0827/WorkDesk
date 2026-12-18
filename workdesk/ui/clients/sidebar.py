@@ -177,8 +177,8 @@ class ClientSidebar(QFrame):
         self._collapsed: set[str] = {C.TRANSFER_GROUP}    # 이관 묶음은 처음엔 접어 둠
         self._items: dict[int, QTreeWidgetItem] = {}
         self._updating = False
-        self.tree.itemClicked.connect(self._on_click)
-        self.tree.currentItemChanged.connect(self._on_current_changed)
+        self.tree.itemClicked.connect(self._on_click)              # 묶음 제목: 한 번 눌러 접기/펼치기
+        self.tree.itemActivated.connect(self._on_activated)        # 거래처: 두 번 누르거나 Enter 로 열기
         self.tree.itemExpanded.connect(lambda it: self._set_expanded_flag(it, True))
         self.tree.itemCollapsed.connect(lambda it: self._set_expanded_flag(it, False))
 
@@ -270,6 +270,9 @@ class ClientSidebar(QFrame):
     def _on_click(self, it: QTreeWidgetItem, _col: int) -> None:
         if it.parent() is None:
             it.setExpanded(not it.isExpanded())
+
+    def _on_activated(self, it: QTreeWidgetItem, _col: int) -> None:
+        if it.parent() is None:
             return
         cid = it.data(0, ID_ROLE)
         if cid is not None and not self._updating:

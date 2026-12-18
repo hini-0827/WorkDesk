@@ -28,6 +28,7 @@ class Client:
     wht_type: str = C.DEFAULT_WHT
     income_types: list = field(default_factory=list)
     memo: str = ""
+    joint: bool = False         # 공동사업자 (구분이 '개인'일 때)
     created_at: str = ""
     updated_at: str = ""
 

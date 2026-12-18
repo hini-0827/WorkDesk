@@ -77,7 +77,7 @@ class ClientTable(Card):
         self.checked: set[int] = set()
         self._filling = False
         self.table.itemChanged.connect(self._on_item_changed)
-        self.table.cellClicked.connect(self._clicked)
+        self.table.cellDoubleClicked.connect(self._clicked)   # 두 번 눌러야 수정 화면 (한 번은 줄 선택만)
         self.body.addWidget(self.table, 1)
 
     def eventFilter(self, obj, e):

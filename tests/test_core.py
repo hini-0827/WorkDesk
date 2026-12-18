@@ -147,6 +147,14 @@ class RepositoryTests(unittest.TestCase):
         self.db.update_client(c)
         self.assertEqual(self.db.get_client(cid).bookkeeping_fee, 250000)
 
+    def test_joint_persisted(self):
+        cid = self.db.add_client(client(joint=True))
+        self.assertTrue(self.db.get_client(cid).joint)
+        c = self.db.get_client(cid)
+        c.joint = False
+        self.db.update_client(c)
+        self.assertFalse(self.db.get_client(cid).joint)
+
     def test_upgrade_old_data_file(self):
         """기장료 열이 없던 이전 버전 데이터 파일도 그대로 열리고 기존 데이터가 유지된다."""
         old = os.path.join(self.tmp.name, "old.db")
