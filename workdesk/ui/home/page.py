@@ -540,6 +540,8 @@ class HomePage(BasePage):
         flt = getattr(self, "cal_filter", "all")
         for o in (self.ctx.db.event_occurrences(s, e) if flt != "task" else []):
             ev = o.event
+            if flt == "task_deadline" and ev.kind != recurrence.KIND_DEADLINE:
+                continue                          # 할 일 탭: 일정 중 신고기한만
             tip = self._event_tooltip(o)
             d = max(o.start, s)
             while d <= min(o.end, e):
@@ -547,7 +549,7 @@ class HomePage(BasePage):
                 time = ev.time if d == o.start else ""
                 items.setdefault(d, []).append(CalItem(ev.kind or "event", ev.id, text, time, tooltip=tip))
                 d += timedelta(days=1)
-        for t in (sorted(self._tasks, key=lambda t: t.done) if flt != "event" else []):
+        for t in (sorted(self._tasks, key=lambda t: t.done) if flt not in ("event",) else []):
             d = parse_iso(t.due_date)
             if d and s <= d <= e:
                 cname = self.ctx.client_name(t.client_id)

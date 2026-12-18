@@ -22,7 +22,7 @@ class TasksPage(HomePage):
     def __init__(self, ctx: AppContext, parent=None):
         BasePage.__init__(self, ctx, parent)
         self.scope = "date"
-        self.cal_filter = "task"          # 주간 캘린더에는 할 일만
+        self.cal_filter = "task_deadline"  # 주간 캘린더에는 할 일 + 신고기한 (아래 목록은 할 일만)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(32, 26, 32, 22)
@@ -62,7 +62,7 @@ class TasksPage(HomePage):
         wh.addWidget(self.period_lb)
         wh.addWidget(wnext)
         wh.addStretch(1)
-        wh.addWidget(label("날짜를 누르면 아래 목록이 그 날로 바뀌고, 할 일을 누르면 수정합니다.", "muted"))
+        wh.addWidget(label("날짜를 누르면 아래 목록이 그 날로 바뀌고, 할 일·신고기한을 두 번 누르면 수정합니다.", "muted"))
         week.body.addLayout(wh)
         self.cal = CalendarView()
         self.cal.mode = "week"
