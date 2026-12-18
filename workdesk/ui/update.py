@@ -152,10 +152,15 @@ class UpdateDialog(QDialog):
             f" background: {theme.HOVER}; color: {theme.TEXT}; {theme.weight_css(600)} text-align: center; }}"
             f"QProgressBar#UpdateProgress::chunk {{ border-radius: 6px; background: {theme.PRIMARY_FILL_HOVER}; }}")
         self._progress.setBar(bar)
-        self._progress.setCancelButtonText("취소")
+        # 기본 취소 단추는 테마 여백 때문에 글자가 잘려 보여, 글자에 맞춘 크기의 단추를 직접 넣는다
+        cancel_b = QPushButton("취소")
+        fm = cancel_b.fontMetrics()
+        cancel_b.setMinimumSize(max(88, fm.horizontalAdvance("취소") + 48), max(36, fm.height() + 18))
+        cancel_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._progress.setCancelButton(cancel_b)
         self._progress.setRange(0, 100)
         self._progress.setMinimumWidth(460)
-        self._progress.resize(480, 170)
+        self._progress.resize(480, 190)
         self._progress.setMinimumDuration(0)
         self._progress.setAutoClose(False)
         self._progress.setAutoReset(False)
