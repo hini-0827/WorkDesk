@@ -8,6 +8,7 @@ from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QHBoxLayout, QLineEdit, QMenu, QMessageBox, QStackedWidget, QToolButton,
                                QVBoxLayout, QWidget)
 
+from ...core import constants as C
 from ...core import query
 from .. import icons, theme
 from ..widgets import AppContext, BasePage
@@ -62,6 +63,16 @@ class ClientsPage(BasePage):
         self.filter_popup = FilterPopup(self)
         self.filter_popup.changed.connect(self.apply_view)
         bar.addWidget(self.filter_btn)
+
+        # 이관한 거래처는 목록에서 빼고, 이 단추를 켜면 이관 거래처만 따로 본다
+        self.transfer_btn = QToolButton()
+        self.transfer_btn.setText(" 이관 거래처")
+        self.transfer_btn.setCheckable(True)
+        self.transfer_btn.setMinimumHeight(38)
+        self.transfer_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.transfer_btn.setToolTip("켜면 이관한 거래처만 목록에 보입니다 (끄면 이관 거래처를 뺀 목록)")
+        self.transfer_btn.toggled.connect(lambda _on: self.apply_view())
+        bar.addWidget(self.transfer_btn)
 
         self.add_btn = QToolButton()
         self.add_btn.setText(" 거래처 추가")
@@ -131,7 +142,13 @@ class ClientsPage(BasePage):
         theme.set_prop(self.filter_btn, "active", bool(n))
         shown = query.apply(self._all, self.search.text(), f)
         self.sidebar.set_clients(shown, len(self._all), self._open_id if self._is_detail() else None)
-        self.table.set_clients(query.flat_sidebar_order(shown), len(self._all))
+        transfer_mode = self.transfer_btn.isChecked()
+        rows = [c for c in query.flat_sidebar_order(shown)
+                if (c.status == C.TRANSFER_STATUS) == transfer_mode]
+        n_tr = sum(1 for c in self._all if c.status == C.TRANSFER_STATUS)
+        self.transfer_btn.setText(f" 이관 거래처 {n_tr}" if n_tr else " 이관 거래처")
+        theme.set_prop(self.transfer_btn, "active", transfer_mode)
+        self.table.set_clients(rows, len(self._all))
 
     def _is_detail(self) -> bool:
         return self.stack.currentWidget() is self.form
