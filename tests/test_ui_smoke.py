@@ -1408,6 +1408,15 @@ class UiSmokeTest(unittest.TestCase):
         af.toggle_lock()
         self.assertFalse(af.store.is_locked("ht_bizreg"))
         self.assertEqual(af.lock_rec_b.text(), "마감")
+        # 기록을 끝낼 때 브라우저 연결 끊김 알림이 먼저 와도 기록이 취소되지 않고 법인 단계로 저장됨
+        af.recording = {"doc": _cat.get("ht_ret_vat"), "client": None, "variant": "법인"}
+        af.rec_box.show()
+        af._on_event("state", {"browser": False, "busy": False, "recording": False})
+        self.assertIsNotNone(af.recording)
+        af._on_event("rec_done", {"keep": True, "steps": [{"do": "goto", "url": "u"}, {"do": "save_pdf"}]})
+        self.assertIn("법인", af.store.variants("ht_ret_vat"))
+        self.assertIsNone(af.recording)
+        af.store.remove("ht_ret_vat", "법인")
         # 기존 단계가 있을 때 새 기록 저장은 물어봄 ([아니요] → 기존 그대로)
         af.recording = {"doc": _cat.get("ht_bizreg"), "client": None, "variant": "공통"}
         af._on_event("rec_done", {"keep": True, "steps": [{"do": "goto", "url": "새것"}]})

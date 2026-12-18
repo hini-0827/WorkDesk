@@ -660,6 +660,8 @@ class Engine:
     def _on_ctx_closed(self) -> None:
         if self._detaching:
             return
+        if self._recording:
+            self._log("기록 중에 브라우저 연결이 끊겼습니다. 지금까지 기록한 단계는 [기록 저장]으로 저장할 수 있습니다.")
         if self._ctx is None and not self._recording and getattr(self, "_closed_noted", False):
             return
         self._closed_noted = True
@@ -1488,12 +1490,14 @@ class Engine:
             self._emit("rec_step", steps=list(self._rec))
 
     def _cmd_rec_stop(self, keep: bool) -> None:
-        was = self._recording
+        # 기록 도중 브라우저 연결이 끊겼어도(창이 닫힘 등) 그때까지 기록한 단계는 저장할 수 있게
+        has = bool(self._recording or len(self._rec) > 1)
         self._recording = False
-        steps = recipes.templatize(self._rec, self._rec_values, self._rec_kind) if (keep and was) else []
+        steps = recipes.templatize(self._rec, self._rec_values, self._rec_kind) if (keep and has) else []
         self._rec = []
+        # 저장 알림을 먼저 보내고 나서 연결을 끊는다 (연결 끊김 알림이 먼저 가면 화면이 기록을 취소한 것으로 처리했음)
+        self._emit("rec_done", steps=steps, keep=keep and has)
         self._disconnect()
-        self._emit("rec_done", steps=steps, keep=keep and was)
         self._state()
 
     def _on_record(self, source, payload) -> None:

@@ -248,10 +248,25 @@ class RecipeStore:
                 pass
 
     def save(self) -> None:
+        """동기화 폴더의 파일은 동기화 프로그램이 잠깐 잡고 있을 수 있어 몇 번 다시 시도한다."""
+        import time
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(self.data, ensure_ascii=False, indent=1)
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=1), encoding="utf-8")
-        tmp.replace(self.path)
+        last: Optional[OSError] = None
+        for _i in range(8):
+            try:
+                tmp.write_text(text, encoding="utf-8")
+                tmp.replace(self.path)
+                return
+            except OSError as e:
+                last = e
+                time.sleep(0.25)
+        try:                                     # 바꿔치기가 계속 막히면 직접 덮어쓰기
+            self.path.write_text(text, encoding="utf-8")
+            return
+        except OSError:
+            raise last
 
     @property
     def recipes(self) -> dict:

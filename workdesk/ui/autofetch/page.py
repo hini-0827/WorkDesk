@@ -1068,8 +1068,7 @@ class AutoFetchPage(BasePage):
             self.browser_open = bool(d.get("browser"))
             if not d.get("busy") and self.busy:
                 self.busy = False
-            if not d.get("recording") and self.recording and not self.rec_box.isHidden() and not d.get("browser"):
-                self._end_record_ui()
+            # 기록 중에 브라우저 연결이 끊겨도 기록 화면은 그대로 둔다 ([기록 저장] · [취소]로 끝냄)
             self._sync_buttons()
         elif kind == "item":
             self._on_item(d)
@@ -1090,6 +1089,9 @@ class AutoFetchPage(BasePage):
             self.steps_list.scrollToBottom()
         elif kind == "rec_done":
             rec = self.recording
+            if d.get("keep") and rec and not d.get("steps"):
+                QMessageBox.warning(self, "단계 기록", "기록된 단계가 없어 저장하지 않았습니다.\n"
+                                                    "브라우저에서 메뉴를 눌러 진행한 뒤 [기록 저장]을 눌러 주세요.")
             if d.get("keep") and rec and d.get("steps"):
                 variant = rec.get("variant", "공통")
                 self.store.load()
@@ -1105,7 +1107,21 @@ class AutoFetchPage(BasePage):
                         self._end_record_ui()
                         self.refresh_docs()
                         return
-                self.store.put(rec["doc"].key, d["steps"], variant)
+                try:
+                    self.store.put(rec["doc"].key, d["steps"], variant)
+                except OSError as e:
+                    backup = config_dir() / f"자동발급_저장못한단계_{rec['doc'].key}_{variant}.json"
+                    try:
+                        import json as _json
+                        backup.write_text(_json.dumps(d["steps"], ensure_ascii=False, indent=1), encoding="utf-8")
+                    except OSError:
+                        pass
+                    QMessageBox.warning(self, "단계 기록", f"단계 파일에 저장하지 못했습니다.\n{self.store.path}\n\n{e}\n\n"
+                                        "동기화 프로그램이 파일을 쓰는 중일 수 있습니다. 잠시 뒤 다시 기록해 주세요.\n"
+                                        f"(방금 기록은 {backup} 에 따로 남겨 두었습니다)")
+                    self._end_record_ui()
+                    self.refresh_docs()
+                    return
                 used = sorted(recipes.needed_vars(d["steps"]))
                 fixed = recipes.fixed_inputs(d["steps"])
                 self._log(f"'{rec['doc'].label}' 단계를 저장했습니다 ({len(d['steps'])}단계). "
