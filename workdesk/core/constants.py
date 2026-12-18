@@ -3,6 +3,8 @@
 CLIENT_TYPES = ["법인", "개인", "공익법인"]
 # 사이드바 분류: 공익법인은 따로 나누지 않고 '법인'에 포함한다 (구분 값 자체는 유지)
 SIDEBAR_GROUPS = [("법인", ("법인", "공익법인")), ("개인", ("개인",))]
+TRANSFER_STATUS = "이관"
+TRANSFER_GROUP = "이관"            # 이관한 거래처는 법인/개인 목록에서 빼고 맨 아래 따로 모아 본다
 CORP_TYPES = ("법인", "공익법인")   # 법인등록번호·결산월 입력 대상
 BOOKKEEPING_STATUS = "기장"          # 기장료 입력 대상 상태
 MAX_BOOKKEEPING_FEE = 100_000_000

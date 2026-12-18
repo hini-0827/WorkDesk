@@ -74,8 +74,11 @@ def sidebar_order(clients: list[Client]) -> dict[str, list[list[Client]]]:
     바로 이어지는 거래처의 대표자가 같으면 한 묶음(목록에서 묶음 표시)으로 돌려준다.
     """
     result: dict[str, list[list[Client]]] = {}
-    for group, types in C.SIDEBAR_GROUPS:
-        same_type = sorted((c for c in clients if c.client_type in types), key=code_key)
+    groups = [(g, [c for c in clients if c.client_type in types and c.status != C.TRANSFER_STATUS])
+              for g, types in C.SIDEBAR_GROUPS]
+    groups.append((C.TRANSFER_GROUP, [c for c in clients if c.status == C.TRANSFER_STATUS]))
+    for group, members in groups:
+        same_type = sorted(members, key=code_key)
         clusters: list[list[Client]] = []
         for c in same_type:
             if clusters and _norm(clusters[-1][-1].rep_name) == _norm(c.rep_name) and _norm(c.rep_name):
@@ -89,7 +92,7 @@ def sidebar_order(clients: list[Client]) -> dict[str, list[list[Client]]]:
 def flat_sidebar_order(clients: list[Client]) -> list[Client]:
     out: list[Client] = []
     ordered = sidebar_order(clients)
-    for group, _types in C.SIDEBAR_GROUPS:
+    for group in ordered:
         for cluster in ordered[group]:
             out.extend(cluster)
     return out

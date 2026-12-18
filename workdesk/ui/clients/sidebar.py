@@ -26,7 +26,6 @@ WHT_UNSET_HOVER = "#F0CFCC"
 WHT_UNSET_MARK = "#BA8C8A"
 STATUS_TAG_COLORS = {
     "폐업": ("#8A8482", "#E7E4E2"),
-    "이관": ("#8A5A58", "#F0CFCC"),
 }
 
 
@@ -102,8 +101,6 @@ class ClientDelegate(QStyledItemDelegate):
 
         status = info.get("status", "")
         tags = []
-        if info.get("public"):
-            tags.append(("공익",) + PUBLIC_TAG_COLORS)   # 공익법인은 법인 그룹 안에서 표시로 구분
         if status in STATUS_TAG_COLORS:
             tags.append((status,) + STATUS_TAG_COLORS[status])
         tag_w = 0
@@ -177,7 +174,7 @@ class ClientSidebar(QFrame):
         self.tree.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         lay.addWidget(self.tree, 1)
 
-        self._collapsed: set[str] = set()
+        self._collapsed: set[str] = {C.TRANSFER_GROUP}    # 이관 묶음은 처음엔 접어 둠
         self._items: dict[int, QTreeWidgetItem] = {}
         self._updating = False
         self.tree.itemClicked.connect(self._on_click)
@@ -201,9 +198,10 @@ class ClientSidebar(QFrame):
         self.tree.clear()
         self._items.clear()
         ordered = query.sidebar_order(clients)
-        for t, _types in C.SIDEBAR_GROUPS:
-            clusters = ordered[t]
+        for t, clusters in ordered.items():
             n = sum(len(cl) for cl in clusters)
+            if t == C.TRANSFER_GROUP and n == 0:
+                continue
             head = QTreeWidgetItem([t])
             head.setData(0, INFO_ROLE, (t, n))
             head.setFlags(Qt.ItemFlag.ItemIsEnabled)

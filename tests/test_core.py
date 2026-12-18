@@ -248,8 +248,16 @@ class QueryTests(unittest.TestCase):
         self.assertEqual([[c.code for c in cl] for cl in order2["개인"]], [["2", "3"], ["10"], ["A2"], ["A10"]])
         self.assertEqual([c.name for c in query.flat_sidebar_order(self.cs)][:1], ["가람(주)"])
         # 공익법인은 따로 분류하지 않고 법인 그룹에 들어간다
-        self.assertEqual(set(order), {"법인", "개인"})
+        self.assertEqual(set(order), {"법인", "개인", "이관"})
         self.assertEqual([[c.name for c in cl] for cl in order["법인"]], [["가람(주)"], ["바다재단"]])
+        # 이관한 거래처는 법인/개인에서 빠지고 '이관' 묶음으로
+        cs3 = [client(id=1, code="1", name="갑", rep_name="a", client_type="법인", status="이관",
+                      biz_no=make_biz("000000101")),
+               client(id=2, code="2", name="을", rep_name="b", client_type="법인", biz_no=make_biz("000000102"))]
+        o3 = query.sidebar_order(cs3)
+        self.assertEqual([[c.name for c in cl] for cl in o3["법인"]], [["을"]])
+        self.assertEqual([[c.name for c in cl] for cl in o3["이관"]], [["갑"]])
+        self.assertEqual([c.name for c in query.flat_sidebar_order(cs3)], ["을", "갑"])
 
     def test_search(self):
         f = query.ClientFilter()
