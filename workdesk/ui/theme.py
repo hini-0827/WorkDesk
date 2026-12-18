@@ -154,15 +154,15 @@ QLabel#Logo {{ font-size: {px + 11}px; font-weight: 800; color: {TEXT}; }}
    누르기 전·후 글자가 달라 보이던 문제. 굵기도 글꼴에 실제로 있는 굵게(700)로 같게. */
 QPushButton#NavButton {{
     text-align: left; padding: 8px 12px; border: 1px solid {SURFACE}; border-radius: 8px;
-    background: {SURFACE}; color: {TEXT}; font-size: {px + 1}px; font-weight: 700;
+    background: {SURFACE}; color: {TEXT}; font-size: {px}px; font-weight: 700;
 }}
 QPushButton#NavButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#NavButton:checked {{
     background: {PRIMARY_LIGHT}; border: 1px solid {PRIMARY_FILL}; color: {ON_PRIMARY}; font-weight: 700;
 }}
 QPushButton#NavSubButton {{
-    text-align: left; padding: 5px 12px 5px 39px; border: none; border-radius: 6px;
-    background: {SURFACE}; color: {TEXT_SUB}; font-size: {px}px; font-weight: 700;
+    text-align: left; padding: 7px 12px 7px 39px; border: none; border-radius: 6px;
+    background: {SURFACE}; color: {TEXT}; font-size: {px + 1}px; font-weight: 400;
 }}
 QPushButton#NavSubButton:hover {{ background: {HOVER}; color: {TEXT}; }}
 QToolButton#NavFold {{ border: none; border-radius: 5px; background: transparent; padding: 0px; }}
