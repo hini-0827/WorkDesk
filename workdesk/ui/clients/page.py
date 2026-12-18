@@ -179,11 +179,14 @@ class ClientsPage(BasePage):
         self.stack.setCurrentWidget(self.table)
 
     def _on_saved(self, client_id: int) -> None:
+        was_new = self._open_id is None and self._is_detail()
         self._open_id = client_id
         self.reload()                      # 사이드바 회사명·대표자·사업자번호·정렬 자동 갱신
         self.sidebar.select_client(client_id)
         self.ctx.clients_changed.emit()
         self.ctx.notify.emit("저장했습니다.")
+        if was_new:                        # 새 거래처를 저장하면 거래처 목록으로 돌아감
+            self.show_list()
 
     # ================= 체크한 거래처 삭제 =================
     def _on_checked_changed(self, n: int) -> None:

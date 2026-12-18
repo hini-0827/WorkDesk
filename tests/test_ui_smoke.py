@@ -367,6 +367,10 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림
+        # 새 거래처를 저장하면 거래처 목록으로 돌아감 → 다시 열어서 수정
+        self.assertIs(clients.stack.currentWidget(), clients.table)
+        clients.open_client(saved.id)
+        self.assertIs(clients.stack.currentWidget(), clients.form)
 
         f.name.setText("테스트상사(수정)")
         self.assertTrue(f.is_dirty())
