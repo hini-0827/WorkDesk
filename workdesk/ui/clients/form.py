@@ -328,11 +328,21 @@ class ClientForm(QWidget):
         self._addr_timer.start()
         from ..popup_browser import open_popup
         self._addr_proc = open_popup(self._addr_server.url, 520, 640, self)   # 작은 별도 창
+        # 6초 안에 검색 화면이 열리지 않으면(창이 안 뜸) 기본 브라우저로 다시 연다
+        srv = self._addr_server
+        QTimer.singleShot(6000, lambda s=srv: self._addr_fallback(s))
         # 주의: Edge는 창을 띄운 뒤 처음 실행한 프로그램이 바로 끝날 수 있어, 그것으로 '창 닫힘'을 판단하지 않는다.
         # 결과를 받거나(최대 10분), 다시 검색하거나, 다른 화면으로 갈 때까지 기다린다.
         self.addr_btn.setText(" 검색 중…")
         self.addr_btn.setToolTip("브라우저에서 주소를 고르면 자동으로 입력됩니다. 다시 누르면 검색 창을 새로 엽니다.")
         self.ctx.notify.emit("브라우저에서 주소를 검색해 고르면 우편번호와 주소가 자동으로 입력됩니다.")
+
+    def _addr_fallback(self, srv) -> None:
+        if srv is not self._addr_server or srv is None or srv.opened:
+            return
+        from PySide6.QtGui import QDesktopServices
+        from PySide6.QtCore import QUrl
+        QDesktopServices.openUrl(QUrl(srv.url))
 
     def _poll_address(self) -> None:
         if self._addr_server is None:

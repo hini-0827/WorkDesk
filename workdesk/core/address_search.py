@@ -72,6 +72,7 @@ class AddressSearchServer:
 
     def __init__(self):
         self.token = secrets.token_urlsafe(16)
+        self.opened = False                     # 검색 화면이 브라우저에 열렸는지
         self.results: "queue.Queue[dict]" = queue.Queue()
         outer = self
 
@@ -89,6 +90,7 @@ class AddressSearchServer:
 
             def do_GET(self):
                 if self.path in ("/", f"/?token={outer.token}"):
+                    outer.opened = True
                     page = PAGE.format(script=POSTCODE_SCRIPT, token=outer.token).encode("utf-8")
                     self._send(200, page, "text/html; charset=utf-8")
                 else:

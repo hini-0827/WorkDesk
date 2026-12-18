@@ -63,9 +63,11 @@ def open_popup(url: str, width: int = 520, height: int = 640, parent=None) -> Op
         y = g.y() + max((g.height() - height) // 2, 0)
     profile = profile_dir()
     profile.mkdir(parents=True, exist_ok=True)
+    # 예전 검색 창이 화면 없이 남아 있으면 새 창 요청이 거기로 넘어가 창이 안 뜨므로, 먼저 확실히 닫는다
+    _kill_profile_browsers(wait=True)
     args = [f"--app={url}", f"--window-size={width},{height}", f"--window-position={x},{y}",
             f"--user-data-dir={profile}", "--no-first-run", "--no-default-browser-check",
-            "--disable-features=Translate", "--new-window"]
+            "--disable-features=Translate", "--disable-background-mode", "--new-window"]
     proc = QProcess(parent)
     proc.setProgram(browser)
     proc.setArguments(args)
@@ -88,11 +90,23 @@ def close_popup(proc: Optional[QProcess]) -> None:
         if proc.waitForFinished(1200):
             return
         proc.kill()
+    _kill_profile_browsers(wait=False)
+
+
+def _kill_profile_browsers(wait: bool) -> None:
+    """이 검색 창 전용 프로필로 실행 중인 브라우저만 닫는다 (사용자의 다른 Edge/Chrome 창은 그대로)."""
     if not sys.platform.startswith("win"):
         return
     marker = str(profile_dir()).replace("'", "''")
     script = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" | "
               f"Where-Object {{ $_.CommandLine -like '*{marker}*' }} | "
               "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }")
-    QProcess.startDetached("powershell.exe", ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
-                                             "-Command", script])
+    args = ["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", script]
+    if not wait:
+        QProcess.startDetached("powershell.exe", args)
+        return
+    # 기다리지 않고 닫으면, 늦게 실행된 '닫기'가 방금 새로 연 검색 창까지 닫아 버렸음
+    p = QProcess()
+    p.start("powershell.exe", args)
+    if p.waitForStarted(3000):
+        p.waitForFinished(6000)
