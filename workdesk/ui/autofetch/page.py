@@ -1216,7 +1216,7 @@ class AutoFetchPage(BasePage):
 
     def _on_tick(self) -> None:
         jid = self._running_id
-        if not self.busy or jid is None:
+        if jid is None:
             if not self.busy:
                 self._tick.stop()
             return

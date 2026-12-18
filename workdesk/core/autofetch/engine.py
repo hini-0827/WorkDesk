@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import os
 import queue
 import re
@@ -283,6 +284,60 @@ class Job:
     site_name: str = ""          # 로그인 확인에 쓰는 사이트 이름·주소 (비어 있으면 확인 안 함)
     login_url: str = ""
     client_id: int = 0           # 같은 거래처·서류를 다시 추가하지 않도록 구분
+
+
+SAVE_PDF_LIMIT = 75          # PDF 저장 한 번에 이 시간(초)이 넘으면 멈춘 것으로 보고 풀어 준다
+
+
+class _Watchdog:
+    """PDF 저장 중 브라우저 화면이 멈추면(인쇄 창·무한 로딩 등) 자동화 명령이 끝나지 않아 발급 전체가 멈췄다.
+    다른 스레드에서 시간을 재다가 너무 오래 걸리면, 저장 중에 새로 열린 창(보고서·인쇄 화면)을 원격 조정
+    주소로 닫아 멈춘 명령이 오류로 끝나게 한다 (→ 이 건은 '실패'로 남고 다음 건으로 넘어감)."""
+
+    def __init__(self, engine: "Engine", limit: float):
+        self.engine, self.limit = engine, limit
+        self._done = threading.Event()
+        self._base: set[str] = set()
+
+    def _targets(self) -> list[dict]:
+        url = self.engine._devtools_url() if self.engine._port else None
+        if not url:
+            return []
+        try:
+            with urllib.request.urlopen(url + "/json/list", timeout=3) as r:
+                return [t for t in json.loads(r.read().decode("utf-8")) if t.get("type") == "page"]
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _close(self, t: dict) -> None:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{self.engine._port}/json/close/{t['id']}", timeout=3) as r:
+                r.read()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _watch(self) -> None:
+        if self._done.wait(self.limit):
+            return
+        self.engine._log(f"PDF 저장이 {int(self.limit)}초 넘게 끝나지 않아 저장 중에 열린 창을 닫습니다.")
+        new = [t for t in self._targets() if t.get("id") not in self._base]
+        for t in new:
+            self._close(t)
+        if self._done.wait(30):
+            return
+        pages = self._targets()                       # 그래도 멈춰 있으면 가장 최근 창을 닫는다 (창이 둘 이상일 때)
+        if len(pages) > 1:
+            self.engine._log("PDF 저장이 계속 멈춰 있어 가장 최근 창을 닫습니다.")
+            self._close(pages[0])
+
+    def __enter__(self):
+        self._base = {t.get("id") for t in self._targets()}
+        threading.Thread(target=self._watch, name="autofetch-watchdog", daemon=True).start()
+        return self
+
+    def __exit__(self, *_exc):
+        self._done.set()
+        return False
 
 
 LOGIN_STATE_JS = r"""
@@ -778,9 +833,14 @@ class Engine:
 
     # ---------------- 명령: 실행 ----------------
     def _cmd_run(self, jobs: list[Job], folder: Path) -> None:
-        self._ensure_browser()
+        # 브라우저 준비 중에 '작업 안 함' 상태를 보내면 화면이 발급이 끝난 것으로 보고 소요 시간 표시를 멈췄음
         self.busy = True
         self._state()
+        try:
+            self._ensure_browser()
+        except Exception:
+            self.busy = False
+            raise
         folder.mkdir(parents=True, exist_ok=True)
         stopped = False
         checked_sites: set[str] = set()
@@ -1044,7 +1104,8 @@ class Engine:
                 self._pump(int(step.get("ms", 1000)))
                 return
             elif do == "save_pdf":
-                self._save_pdf(job, folder, step.get("name", ""))
+                with _Watchdog(self, SAVE_PDF_LIMIT):     # 저장이 멈춰 버리면 끝나지 않던 문제 → 일정 시간 뒤 풀어 줌
+                    self._save_pdf(job, folder, step.get("name", ""))
                 return
             elif do == "close_popups":
                 self._close_popups()
