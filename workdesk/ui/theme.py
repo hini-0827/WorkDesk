@@ -382,8 +382,14 @@ def ui_px(pt: float, family: str = "") -> int:
 def font_families(family: str) -> list[str]:
     """한글이 없는 글꼴(Segoe UI 등)을 골라도 한글은 늘 같은 글꼴(맑은 고딕)로 보이도록 대체 글꼴을 붙인다."""
     out = [family] if family else []
-    ref = _ref_family() if QGuiApplication.instance() is not None else ""
-    if ref and ref.casefold() != (family or "").casefold():
+    if not family or QGuiApplication.instance() is None:
+        return out
+    try:
+        has_hangul = _hangul_height(family) > 0
+    except Exception:  # noqa: BLE001
+        has_hangul = True
+    ref = "" if has_hangul else _ref_family()      # 한글이 있는 글꼴은 그 글꼴 하나만 쓴다
+    if ref and ref.casefold() != family.casefold():
         out.append(ref)
     return out
 
@@ -410,10 +416,10 @@ FULL_HINTING_FONTS = {"malgun gothic", "맑은 고딕", "gulim", "굴림", "dotu
 def hinting_for(family: str):
     # 힌팅 정보가 충실한 Windows 기본 글꼴만 완전 힌팅, 나머지(나눔·프리텐다드·Noto 등)는 세로 방향만 맞춰
     # 가로획은 선명하게 하되 글자 모양(획 굵기·간격)은 원래대로 유지한다.
-    if sys.platform.startswith("win"):
-        if family.strip().casefold() in FULL_HINTING_FONTS:
-            return QFont.HintingPreference.PreferFullHinting
-        return QFont.HintingPreference.PreferVerticalHinting
+    # 그 외 글꼴에 '세로 힌팅'을 쓰면 Windows에서 프리텐다드 같은 가변(Variable) 글꼴의 글자가 깨져 보여
+    # 글꼴 기본값을 쓴다 (v1.30.4 문제)
+    if sys.platform.startswith("win") and family.strip().casefold() in FULL_HINTING_FONTS:
+        return QFont.HintingPreference.PreferFullHinting
     return QFont.HintingPreference.PreferDefaultHinting
 
 
