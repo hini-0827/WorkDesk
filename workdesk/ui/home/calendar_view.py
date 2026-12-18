@@ -263,12 +263,14 @@ class CalendarView(QWidget):
         self.selected = d
         self.update()
         self.date_selected.emit(d)
+
+    def mouseDoubleClickEvent(self, e):
+        # 일정·할 일은 한 번 누르면 날짜만 고르고, 두 번 눌러야 수정 창이 열린다 (잘못 눌러 열리지 않게)
+        pos = e.position().toPoint()
         it = self._item_at(pos)
         if it is not None and it.kind in ("event", "deadline", "task"):
             self.item_activated.emit(it.kind, it.item_id)
-
-    def mouseDoubleClickEvent(self, e):
-        pos = e.position().toPoint()
+            return
         d = self._date_at(pos)
         if d is not None:
             self.day_open_requested.emit(d)
