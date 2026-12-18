@@ -25,7 +25,6 @@ WHT_UNSET_BG = "#F9EBE9"
 WHT_UNSET_HOVER = "#F0CFCC"
 WHT_UNSET_MARK = "#BA8C8A"
 STATUS_TAG_COLORS = {
-    "신고대리": ("#8A5A58", "#F9EBE9"),
     "폐업": ("#8A8482", "#E7E4E2"),
     "이관": ("#8A5A58", "#F0CFCC"),
 }
