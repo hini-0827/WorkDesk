@@ -521,6 +521,10 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
     other = [c for c in range(t.columnCount()) if c != name_c and c not in uniform and not t.isColumnHidden(c)]
     other_w = sum(t.columnWidth(c) for c in other)
     avail = t.viewport().width() - name_w - other_w
+    if uniform and avail < u_min * len(uniform):
+        # 창이 좁을 때: 가로 스크롤이 생기지 않게 칸을 줄인다 (전체 화면이 아니어도 한 화면에 다 보이게)
+        _layout_compact(t, name_c, name_w, uniform_text, list(checks), other_w, hf, cf)
+        return
     u = u_min
     if uniform and avail > u_min * len(uniform):
         u = max(u_min, min(avail // len(uniform), max(UNIFORM_MAX, u_min)))
@@ -528,6 +532,32 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
         t.setColumnWidth(c, u)
     left = avail - u * len(uniform)
     t.setColumnWidth(name_c, name_w + max(0, left))
+
+
+def _layout_compact(t: QTableWidget, name_c: int, name_w: int, uniform_text: list, checks: list,
+                    other_w: int, hf: QFontMetrics, cf: QFontMetrics) -> None:
+    """좁은 창: 대표자 등 글자 칸은 각자 내용 폭, 체크 칸은 머리글이 보이는 만큼만, 그래도 모자라면 상호명을 줄임."""
+    view_w = t.viewport().width()
+    text_w = {}
+    for c in uniform_text:
+        w = hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 16
+        for r in range(t.rowCount()):
+            it = t.item(r, c)
+            if it is not None and it.text():
+                w = max(w, cf.horizontalAdvance(it.text()) + 16)
+        text_w[c] = w
+    chk_min = max([36] + [hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 12 for c in checks])
+    fixed = other_w + sum(text_w.values())
+    name_min = 110
+    rest = view_w - fixed - name_min
+    u = max(chk_min, rest // len(checks)) if checks else 0
+    u = min(u, UNIFORM_MAX)
+    for c, w in text_w.items():
+        t.setColumnWidth(c, w)
+    for c in checks:
+        t.setColumnWidth(c, u)
+    left = view_w - fixed - u * len(checks)
+    t.setColumnWidth(name_c, max(name_min, min(name_w, left)) if left < name_w else left)
 
 
 def sep_item() -> QTableWidgetItem:
