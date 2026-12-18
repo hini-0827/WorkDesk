@@ -109,6 +109,18 @@ class ClickRow(QFrame):
         super().mouseReleaseEvent(e)
 
 
+class DoubleClickRow(ClickRow):
+    """두 번 눌러야 clicked (일정 줄: 한 번 눌러 열리지 않게)."""
+
+    def mouseReleaseEvent(self, e):
+        QFrame.mouseReleaseEvent(self, e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            self.clicked.emit()
+        QFrame.mouseDoubleClickEvent(self, e)
+
+
 class TaskRow(QFrame):
     def __init__(self, task: Task, client_name: str, show_due: bool,
                  on_toggle: Callable[[int, bool], None], on_edit: Callable[[Task], None],
@@ -736,7 +748,7 @@ class HomePage(BasePage):
 
     def _day_row(self, kind: str, when: str, title: str, sub: str, on_click: Optional[Callable]) -> QFrame:
         fg, bg = theme.KIND_COLORS[kind]
-        row = ClickRow() if on_click else QFrame()
+        row = DoubleClickRow() if on_click else QFrame()   # 일정은 두 번 눌러 수정
         if on_click:
             row.clicked.connect(on_click)
         else:
