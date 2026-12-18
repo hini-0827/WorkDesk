@@ -746,11 +746,14 @@ class HomePage(BasePage):
         h.setSpacing(10)
         w = QLabel(when)
         bf = theme.sized(QApplication.font(), 0, bold=True)
-        w.setFixedWidth(max(QFontMetrics(bf).horizontalAdvance(x) for x in ("신고기한", "00:00", "종일", when)) + 18)
+        w.setFont(bf)
+        fm = QFontMetrics(bf)
+        # 제목이 두 줄이 되어도 표시가 늘어나지 않게 크기를 고정 (모든 줄의 표시 크기가 같게)
+        w.setFixedSize(max(fm.horizontalAdvance(x) for x in ("신고기한", "00:00", "종일", when)) + 18, fm.height() + 8)
         w.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        w.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 6px; padding: 2px 4px;"
+        w.setStyleSheet(f"background: {bg}; color: {fg}; border-radius: 6px; padding: 0px 4px;"
                         f" font-weight: 700;")
-        h.addWidget(w)
+        h.addWidget(w, 0, Qt.AlignmentFlag.AlignTop)
         # 제목과 부가 정보(기간·반복·거래처)를 위아래 두 줄로: 좁은 칸에서도 가로로 넘치지 않게 줄바꿈
         texts = QVBoxLayout()
         texts.setContentsMargins(0, 0, 0, 0)
