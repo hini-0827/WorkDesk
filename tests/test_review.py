@@ -139,10 +139,8 @@ def write_xlsx(path, head, rows, title=()):
 class ReviewTest(unittest.TestCase):
     def setUp(self):
         self._t = tempfile.TemporaryDirectory()
+        self.addCleanup(self._t.cleanup)          # 데이터 파일을 닫은 뒤에 지움 (Windows는 열린 파일을 못 지움)
         self.dir = Path(self._t.name)
-
-    def tearDown(self):
-        self._t.cleanup()
 
     def period(self, six=False):
         return vat.Period(2026, "2기 확정", six)
