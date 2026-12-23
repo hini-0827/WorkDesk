@@ -135,7 +135,7 @@ class UiSmokeTest(unittest.TestCase):
         win.resize(1440, 900)                 # 시험용 가상 화면은 800×800 이라 넓은 창으로 맞춤
         win.update_density()
         self.app.processEvents()
-        home, schedule, tasks, clients, recv, memo_page, filing_page, autofetch_page = win.pages
+        home, schedule, tasks, clients, recv, memo_page, filing_page, review_page, autofetch_page = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
 
         # 홈: 주/월 전환, 이동, 범위 전환
@@ -411,7 +411,7 @@ class UiSmokeTest(unittest.TestCase):
         self.assertIn(saved.id, clients.sidebar._items)
         from workdesk.ui.clients.sidebar import INFO_ROLE
         self.assertFalse(clients.sidebar._items[saved.id].data(0, INFO_ROLE)["wht_unset"])   # 반기 → 색칠 안 함
-        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리", "메모", "신고 관리", "자동 발급"])
+        self.assertEqual([b.text().strip() for b in win.nav_buttons], ["HOME", "일정 관리", "할 일", "거래처", "미수 관리", "메모", "신고 관리", "신고 검토", "자동 발급"])
         self.assertEqual(clients.table.table.rowCount(), 1)
         self.assertFalse(f.is_dirty())
         self.assertEqual(f.rrn.text(), "900101-1******")   # 저장 후 가림

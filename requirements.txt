@@ -3,3 +3,4 @@ openpyxl>=3.1
 cryptography>=42
 certifi>=2024.2
 playwright>=1.45,<2
+xlrd>=2.0,<3
