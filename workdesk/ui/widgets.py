@@ -86,7 +86,8 @@ def hint(text: str = "", role: str = "muted") -> QLabel:
     lb = label(text, role)
     lb.setProperty("hint", True)
     lb.setWordWrap(True)
-    lb.setVisible(theme.DENSITY < 2)
+    if theme.DENSITY >= 2:           # 화면에 붙기 전에 보이게(setVisible(True)) 하면 따로 창으로 떴다 사라지므로 숨길 때만
+        lb.hide()
     return lb
 
 

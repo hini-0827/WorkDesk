@@ -64,6 +64,39 @@ class UiSmokeTest(unittest.TestCase):
         self.assertFalse(SI.notify_running(name, 200))
         self.assertTrue(SI.server_name().startswith("WorkDesk-"))
 
+    def test_no_flashing_windows(self):
+        """시작할 때와 창 크기를 바꿀 때 메인 창 말고 다른 창이 번쩍이지 않음."""
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QWidget
+        from workdesk.core.repository import Database
+        from workdesk.core.storage import LockFile
+        from workdesk.ui.shell import MainWindow
+        from workdesk.ui.widgets import AppContext
+        shown = []
+
+        class Spy(QObject):
+            def eventFilter(self, o, e):
+                if e.type() == QEvent.Type.Show and isinstance(o, QWidget) and o.isWindow():
+                    shown.append(o)
+                return False
+        db = Database(os.path.join(tempfile.mkdtemp(), "n.db"))
+        db.set_password("test-password")
+        spy = Spy()
+        self.app.installEventFilter(spy)
+        try:
+            win = MainWindow(AppContext(db), LockFile(db))
+            win.show()
+            for size in ((1440, 900), (960, 580), (1440, 900)):
+                win.resize(*size)
+                win.update_density()
+                for i in range(len(win.pages)):
+                    win.switch_to(i)
+                    self.app.processEvents()
+        finally:
+            self.app.removeEventFilter(spy)
+        self.assertEqual([type(w).__name__ for w in shown if w is not win], [])
+        win.close()
+
     def test_download_dialog(self):
         """내려받는 창: 취소 단추가 글자에 맞는 보통 크기이고, 누르면 취소가 전달됨."""
         from workdesk.ui import theme
