@@ -16,7 +16,7 @@ from typing import Optional
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QFontMetrics
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
-                               QHBoxLayout, QHeaderView, QLineEdit, QListWidget, QMessageBox, QProgressBar,
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QMessageBox, QProgressBar, QSizePolicy,
                                QPushButton,
                                QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -25,8 +25,8 @@ from ...core import constants as C
 from ...core.autofetch import catalog, files, recipes
 from ...core.autofetch.engine import Engine, Job
 from ...core.storage import config_dir, load_config, save_config
-from .. import icons, theme
-from ..widgets import AppContext, BasePage, Card, Segment, label
+from .. import density, icons, theme
+from ..widgets import AppContext, BasePage, Card, Segment, hint, label
 
 DOC_ROLE = Qt.ItemDataRole.UserRole
 CLIENT_COLS = ["", "코드", "상호", "대표자", "사업자번호", "구분", "상태"]
@@ -80,6 +80,7 @@ class PeriodPicker(QWidget):
         super().__init__(parent)
         self.kind = kind
         fm = QFontMetrics(QApplication.font())
+        self._sized: list = []                          # (칸, 가장 긴 글자들, 여백): 글자 크기가 바뀌면 다시 맞춤
         self._h = fm.height() + 6                       # 옆 서류 이름 글자 높이에 맞춤
         self.setStyleSheet("QSpinBox, QComboBox { padding: 0px 2px; margin: 0px; min-height: 0px; "
                            "border-radius: 4px; }"
@@ -129,6 +130,7 @@ class PeriodPicker(QWidget):
         w.setSuffix(suffix)
         w.setFixedHeight(self._h)
         w.setFixedWidth(width)
+        self._sized.append((w, ["0000년" if suffix == "년" else "00월"], 26))
         return w
 
     def _combo(self, items: list[str], fm: QFontMetrics) -> QComboBox:
@@ -136,7 +138,21 @@ class PeriodPicker(QWidget):
         w.addItems(items)
         w.setFixedHeight(self._h)
         w.setFixedWidth(max(fm.horizontalAdvance(t) for t in items) + 30)
+        self._sized.append((w, list(items), 30))
         return w
+
+    def refit(self) -> None:
+        """화면 설정이나 창 크기로 글자 크기가 바뀐 뒤 칸 크기를 다시."""
+        fm = QFontMetrics(QApplication.font())
+        self._h = fm.height() + density.pick(6, 5, 3)
+        for w, items, pad in self._sized:
+            w.setFixedSize(max(fm.horizontalAdvance(t) for t in items) + pad - density.pick(0, 2, 8), self._h)
+        for lb in self.findChildren(QLabel):
+            lb.setFixedHeight(self._h)
+        lay = self.layout()
+        ws = [lay.itemAt(i).widget() for i in range(lay.count()) if lay.itemAt(i).widget() is not None]
+        need = sum(w.sizeHint().width() if isinstance(w, QLabel) else w.minimumWidth() for w in ws)
+        self.setFixedSize(need + max(lay.spacing(), 0) * len(ws) + 2, self._h)
 
     def _dash(self):
         lb = label("~", "muted")
@@ -201,11 +217,12 @@ class AutoFetchPage(BasePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(14)
         root.addWidget(label("자동 발급", "pageTitle"))
-        root.addWidget(label("거래처와 서류를 체크하고 [시작]을 누르면 홈택스·위택스·4대보험 EDI에서 차례로 발급해 "
+        root.addWidget(hint("거래처와 서류를 체크하고 [시작]을 누르면 홈택스·위택스·4대보험 EDI에서 차례로 발급해 "
                              "날짜별 폴더에 저장합니다. 서류마다 처음 한 번은 [단계 기록]으로 순서를 알려 주세요.", "sub"))
 
         top = QHBoxLayout()
         top.setSpacing(14)
+        self.top_lay = top
         top.addWidget(self._build_clients_card(), 4)
         top.addWidget(self._build_docs_card(cfg), 5)
         root.addLayout(top, 3)
@@ -233,7 +250,7 @@ class AutoFetchPage(BasePage):
         """화면 설정에서 고른 글꼴·크기를 표·목록·서류 트리에도 (다른 탭과 같게)."""
         base = QApplication.font()
         bold = theme.sized(base, 0, bold=True)
-        row_h = max(34, QFontMetrics(base).height() + 16)
+        row_h = density.row_height(QFontMetrics(base).height(), 16, 34)
         for t in (self.client_table, self.result_table):
             t.setFont(base)
             t.horizontalHeader().setFont(bold)
@@ -250,6 +267,35 @@ class AutoFetchPage(BasePage):
                 for k in range(g.childCount()):
                     g.child(k).setFont(0, base)
                     g.child(k).setFont(2, base)
+
+        for it in self._doc_items():
+            w = self.pickers.get(it.data(0, DOC_ROLE))
+            if w is not None:
+                w.refit()
+                it.setSizeHint(1, w.minimumSize())
+        hh = self.doc_tree.header()                 # 기간 칸이 옆 '단계' 칸을 덮지 않게 가장 넓은 기간 칸에 맞춤
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.doc_tree.setColumnWidth(1, max((w.minimumWidth() for w in self.pickers.values()), default=80) + 8)
+        density.refit(self.client_table)
+
+    def apply_density(self) -> None:
+        self.layout().setStretch(2, density.pick(3, 3, 5))        # 작은 창: 결과 표보다 거래처 · 서류 목록을 크게
+        self.doc_tree.setIndentation(density.pick(20, 14, 6))
+        self.apply_fonts()
+        self._fit_narrow()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._fit_narrow()
+
+    def _fit_narrow(self) -> None:
+        """아주 좁은 창: 서류 목록(기간 · 단계)이 다 보이게 자리를 더 주고, 거래처 표의 사업자번호 칸은 숨긴다."""
+        narrow = theme.DENSITY == 2 and self.width() < 1100
+        self.top_lay.setStretch(0, 4)
+        self.top_lay.setStretch(1, 8 if narrow else 6)
+        if self.client_table.isColumnHidden(4) != narrow:
+            self.client_table.setColumnHidden(4, narrow)
+            density.fit_table(self.client_table)
 
     # ================= 화면 구성 =================
     def _build_clients_card(self) -> Card:
@@ -282,9 +328,8 @@ class AutoFetchPage(BasePage):
         t.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         t.setShowGrid(False)
         hh = t.horizontalHeader()
-        for c in range(len(CLIENT_COLS)):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        density.setup_fit(t, 2, fixed={0: 34})
         t.itemChanged.connect(self._on_client_item_changed)
         t.cellDoubleClicked.connect(self._toggle_client_row)
         self.client_table = t
@@ -379,8 +424,8 @@ class AutoFetchPage(BasePage):
         per.addWidget(apply_b)
         per.addStretch(1)
         card.body.addLayout(per)
-        card.body.addWidget(label("서류마다 옆 '기간' 칸에서 따로 고를 수 있습니다. 연도는 귀속연도, 월은 원천세 · "
-                                  "지방소득세 · 4대보험 등 월 단위 서류에 씁니다.", "muted"))
+        card.body.addWidget(hint("서류마다 옆 '기간' 칸에서 따로 고를 수 있습니다. 연도는 귀속연도, 월은 원천세 · "
+                                  "지방소득세 · 4대보험 등 월 단위 서류에 씁니다."))
 
         # ---- 저장 위치 ----
         sv = QHBoxLayout()
@@ -528,6 +573,8 @@ class AutoFetchPage(BasePage):
 
         # ---- 결과 표 / 기록한 단계 ----
         self.lower = QStackedWidget()
+        self.lower.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Ignored)
+        self.lower.setMinimumHeight(84)
         t = QTableWidget(0, len(RESULT_COLS))
         t.setHorizontalHeaderLabels(RESULT_COLS)
         t.verticalHeader().hide()
@@ -591,6 +638,7 @@ class AutoFetchPage(BasePage):
             for k, v in enumerate(vals, start=1):
                 t.setItem(r, k, _center(v or ""))
         t.blockSignals(False)
+        density.refit(t)
         self.client_count.setText(f"{len(vis)}곳")
         self._update_checked_label()
 

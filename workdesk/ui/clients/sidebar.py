@@ -12,7 +12,7 @@ from ...core import constants as C
 from ...core import query
 from ...core.models import Client
 from ...core.validators import format_biz_no
-from .. import theme
+from .. import density, theme
 from ..widgets import label
 
 ID_ROLE = Qt.ItemDataRole.UserRole
@@ -140,6 +140,11 @@ class ClientDelegate(QStyledItemDelegate):
 
 class ClientSidebar(QFrame):
     client_selected = Signal(int)
+
+    def apply_density(self) -> None:
+        self.setFixedWidth(density.pick(292, 250, 224))
+        self.legend.setWordWrap(theme.DENSITY > 0)
+        self.tree.scheduleDelayedItemsLayout()
 
     def __init__(self, parent=None):
         super().__init__(parent)

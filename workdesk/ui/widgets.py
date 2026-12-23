@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QButtonGroup, QComboBox, QCompleter, QFrame, QHBo
                                QVBoxLayout, QWidget)
 
 from ..core.repository import Database
-from . import theme
+from . import density, theme
 
 
 # ---------------- 앱 공용 컨텍스트 ----------------
@@ -54,6 +54,9 @@ class BasePage(QWidget):
     def on_activated(self) -> None:
         """탭이 화면에 표시될 때."""
 
+    def apply_density(self) -> None:
+        """창 크기 단계가 바뀐 뒤: 고정 크기 등 화면마다 따로 맞출 것."""
+
     def can_leave(self) -> bool:
         """다른 탭으로 이동하거나 종료해도 되는지(저장 안 한 변경 확인)."""
         return True
@@ -78,6 +81,15 @@ def label(text: str = "", role: str = "", parent=None) -> QLabel:
     return lb
 
 
+def hint(text: str = "", role: str = "muted") -> QLabel:
+    """사용법 안내 문구: 폭이 모자라면 줄을 바꾸고, 작은 창에서는 숨긴다."""
+    lb = label(text, role)
+    lb.setProperty("hint", True)
+    lb.setWordWrap(True)
+    lb.setVisible(theme.DENSITY < 2)
+    return lb
+
+
 class BoldSafeButton(QPushButton):
     """선택(굵은 글씨) 상태에서도 글자가 잘리지 않도록 굵은 글씨 폭으로 크기를 잡는 버튼."""
     PADDING = 34
@@ -85,7 +97,7 @@ class BoldSafeButton(QPushButton):
     def _bold_width(self) -> int:
         f = QFont(self.font())
         f.setBold(True)
-        w = QFontMetrics(f).horizontalAdvance(self.text()) + self.PADDING
+        w = QFontMetrics(f).horizontalAdvance(self.text()) + density.pick(self.PADDING, 27, 20)
         if not self.icon().isNull():
             w += self.iconSize().width() + 4
         return w

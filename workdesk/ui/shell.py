@@ -8,14 +8,14 @@ import os
 from dataclasses import dataclass
 from typing import Callable
 
-from PySide6.QtCore import QEvent, QModelIndex, QSize, Qt, QTimer
-from PySide6.QtGui import QColor, QKeySequence, QShortcut, QStandardItem, QStandardItemModel
+from PySide6.QtCore import QEvent, QModelIndex, QRect, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFontMetrics, QIcon, QKeySequence, QPainter, QShortcut, QStandardItem, QStandardItemModel
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCompleter, QFrame, QHBoxLayout, QLabel, QLineEdit,
-                               QMainWindow, QPushButton, QStackedWidget, QToolButton, QVBoxLayout, QWidget)
+                               QMainWindow, QPushButton, QStackedWidget, QStyle, QStyleOptionButton, QToolButton, QVBoxLayout, QWidget)
 
 from .. import APP_NAME, APP_VERSION
 from ..core.storage import LockFile, load_config, save_config
-from . import icons, theme
+from . import density, icons, theme
 from .clients.page import ClientsPage
 from .home.page import HomePage
 from .schedule.page import SchedulePage
@@ -25,6 +25,51 @@ from .memos.page import MemoPage
 from .receivables.page import ReceivablesPage
 from .autofetch.page import AutoFetchPage
 from .widgets import AppContext, BasePage, label
+
+
+NAV_W = 196
+RAIL_W = 70
+
+
+class _NavButton(QPushButton):
+    """탭 바 단추. 작은 창(좁은 탭 바)에서는 아이콘 아래에 작은 글자로 그린다."""
+    rail = False
+
+    def set_rail(self, on: bool) -> None:
+        self.rail = on
+        if on:
+            self.setFixedHeight(QFontMetrics(self._rail_font()).height() + 17 + 12)
+        else:
+            self.setMinimumHeight(0)
+            self.setMaximumHeight(16777215)
+        self.updateGeometry()
+        self.update()
+
+    def _rail_font(self):
+        base = QApplication.font()
+        return theme.sized(base, -1 if theme.font_px(base) <= 12 else -2, bold=True)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, 0) if self.rail else super().minimumSizeHint()
+
+    def sizeHint(self) -> QSize:
+        s = super().sizeHint()
+        return QSize(RAIL_W - 8, s.height()) if self.rail else s
+
+    def paintEvent(self, e):
+        if not self.rail:
+            super().paintEvent(e)
+            return
+        p = QPainter(self)
+        opt = QStyleOptionButton()
+        self.initStyleOption(opt)
+        icon, text = self.icon(), self.text().strip()
+        opt.icon, opt.text = QIcon(), ""
+        self.style().drawControl(QStyle.ControlElement.CE_PushButton, opt, p, self)
+        icon.paint(p, QRect((self.width() - 17) // 2, 5, 17, 17))
+        p.setFont(self._rail_font())
+        p.setPen(QColor(theme.ON_PRIMARY if self.isChecked() else theme.TEXT))
+        p.drawText(self.rect().adjusted(0, 23, 0, -3), Qt.AlignmentFlag.AlignCenter, text)
 
 
 class _FoldButton(QToolButton):
@@ -97,8 +142,12 @@ class MainWindow(QMainWindow):
         self.ctx = ctx
         self.lock = lock
         self.setWindowTitle(APP_NAME)
-        self.resize(1440, 900)
-        self.setMinimumSize(1180, 760)
+        self._density_timer = QTimer(self)
+        self._density_timer.setSingleShot(True)
+        self._density_timer.setInterval(200)
+        self._density_timer.timeout.connect(self.update_density)
+        self._layout_state: tuple = (0, 0, False)
+        self._fit_to_screen()
 
         root = QWidget()
         root.setObjectName("AppRoot")
@@ -116,6 +165,7 @@ class MainWindow(QMainWindow):
         h.setSpacing(0)
         outer.addLayout(h, 1)
         self.setCentralWidget(root)
+        self.root = root
 
         self.stack = QStackedWidget()
         self.pages: list[BasePage] = []
@@ -140,15 +190,96 @@ class MainWindow(QMainWindow):
             sc = QShortcut(QKeySequence(f"Ctrl+{pos + 1}"), self)
             sc.activated.connect(lambda pos=pos: self.switch_to(self.nav_order[pos]))
         sc = QShortcut(QKeySequence("Ctrl+K"), self)
-        sc.activated.connect(lambda: (self.global_search.setFocus(), self.global_search.selectAll()))
+        sc.activated.connect(self.open_search)
         self.switch_to(self.nav_order[0])  # 실행 시 탭 바 맨 위 화면
+        self._dialog_fitter = density.DialogFitter(self)
+        QApplication.instance().installEventFilter(self._dialog_fitter)
+        self.update_density()
+
+    # ---- 창 크기에 맞춘 화면 (density.py) ----
+    def _fit_to_screen(self) -> None:
+        """시작 크기는 1440×900, 화면이 그보다 작으면 화면 안에 들어오게."""
+        w, h, mw, mh = 1440, 900, density.MIN_W, density.MIN_H
+        g = density.available(self)
+        if g is not None and g.width() >= 640 and g.height() >= 480:
+            w, h = min(w, g.width() - 16), min(h, g.height() - 40)       # 40: 창 제목 줄
+            mw, mh = min(mw, g.width() - 16), min(mh, g.height() - 40)
+        self.setMinimumSize(mw, mh)
+        self.resize(w, h)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._density_timer.start()
+
+    def update_density(self) -> None:
+        """창 크기에 맞는 단계로 여백 · 글자 · 탭 바를 바꾼다 (단계가 그대로면 아무것도 안 함)."""
+        px = theme.appearance_px()
+        level = density.level_for(self.width(), self.height(), px)
+        small = density.px_for(self.width(), self.height(), px)
+        state = (level, small, level == 2)
+        if state == self._layout_state:
+            return
+        self._layout_state = state
+        self.setUpdatesEnabled(False)
+        try:
+            theme.set_density(QApplication.instance(), level, small)
+            self._set_rail(level == 2)
+            for p in self.pages:
+                density.scale_layouts(p)
+                density.show_hints(p)
+                p.apply_density()
+            self.pages[self._current].on_activated()
+        finally:
+            self.setUpdatesEnabled(True)
+
+    def _set_rail(self, on: bool) -> None:
+        """작은 창: 왼쪽 탭 바를 아이콘 + 작은 글자로 좁게. 검색은 돋보기를 누르면 옆에 열린다."""
+        self.rail = on
+        self.nav.setFixedWidth(RAIL_W if on else NAV_W)
+        self.nav_v.setContentsMargins(*((4, 8, 4, 6) if on else (12, 14, 12, 12)))
+        for b in self.nav_buttons + [self.settings_b, self.search_b]:
+            b.set_rail(on)
+        self.search_b.setVisible(on)
+        self.data_box.setVisible(not on)
+        self.ver_lb.setVisible(not on)
+        for i in self.sub_buttons:
+            self.set_subs_open(i, self.subs_open(i))
+        if on:
+            self.nav_v.removeWidget(self.global_search)
+            self.global_search.setParent(self.root)
+            self.global_search.hide()
+        else:
+            self.nav_v.insertWidget(0, self.global_search)
+            self.global_search.setMinimumWidth(0)
+            self.global_search.show()
+
+    def open_search(self) -> None:
+        if self.rail:
+            self.global_search.setGeometry(RAIL_W + 8, self.nav.y() + 8, 340, self.global_search.sizeHint().height())
+            self.global_search.show()
+            self.global_search.raise_()
+        self.global_search.setFocus()
+        self.global_search.selectAll()
+
+    def eventFilter(self, obj, e):
+        if obj is self.global_search and self.rail:
+            if (e.type() == QEvent.Type.FocusOut
+                    and e.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason)):
+                self.global_search.hide()
+            elif e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
+                self.global_search.hide()
+                return True
+        return super().eventFilter(obj, e)
 
     def _build_nav(self) -> QFrame:
         nav = QFrame()
         nav.setObjectName("NavRail")
         nav.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        nav.setFixedWidth(196)
+        nav.setFixedWidth(NAV_W)
+        self.nav = nav
+        self.rail = False
         v = QVBoxLayout(nav)
+        self.nav_v = v
         v.setContentsMargins(12, 14, 12, 12)
         v.setSpacing(2)
 
@@ -176,7 +307,16 @@ class MainWindow(QMainWindow):
         except (TypeError, KeyError):
             self.search_completer.activated.connect(self._on_search_activated)
         self.search_hits: list = []
+        self.global_search.installEventFilter(self)
         v.addWidget(self.global_search)
+        self.search_b = _NavButton("검색")        # 좁은 탭 바에서만 보이는 검색 단추
+        self.search_b.setObjectName("NavButton")
+        self.search_b.setIcon(icons.icon("search", theme.TEXT, 17))
+        self.search_b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.search_b.setToolTip("전체 검색 (Ctrl+K)")
+        self.search_b.clicked.connect(self.open_search)
+        self.search_b.hide()
+        v.addWidget(self.search_b)
         v.addSpacing(8)
 
         self.nav_group = QButtonGroup(self)
@@ -195,7 +335,7 @@ class MainWindow(QMainWindow):
             gl.setContentsMargins(0, 0, 0, 0)
             gl.setSpacing(1)
             self.nav_groups.append(grp)
-            b = QPushButton(f"  {spec.title}")
+            b = _NavButton(f"  {spec.title}")
             b.setObjectName("NavButton")
             b.setCheckable(True)
             b.setIcon(icons.icon(spec.icon, theme.TEXT, 17))
@@ -229,7 +369,8 @@ class MainWindow(QMainWindow):
         self.apply_nav_order(load_nav_order())
         v.addStretch(1)
 
-        settings_b = QPushButton("  화면 설정")
+        settings_b = _NavButton("  화면 설정")
+        self.settings_b = settings_b
         settings_b.setObjectName("NavButton")
         settings_b.setIcon(icons.icon("sliders", theme.TEXT, 17))
         settings_b.setIconSize(QSize(17, 17))
@@ -258,9 +399,11 @@ class MainWindow(QMainWindow):
         name.setToolTip(self.ctx.db.path)
         bl.addWidget(name)
         v.addWidget(box)
+        self.data_box = box
         ver = label(f"v{APP_VERSION}", "muted")
         ver.setContentsMargins(6, 6, 0, 0)
         v.addWidget(ver)
+        self.ver_lb = ver
         return nav
 
     # ---- 탭 순서 (이 컴퓨터의 설정 파일에 기억) ----
@@ -374,6 +517,7 @@ class MainWindow(QMainWindow):
         dlg = AppearanceDialog(self)
         dlg.exec()
         self.apply_nav_order(load_nav_order())
+        self.update_density()          # 글자 크기를 바꾸면 같은 창이라도 단계가 달라질 수 있음
         for p in self.pages:          # 표 등 글꼴을 직접 지정한 곳도 새 글꼴로 다시 그림
             p.on_activated()
             p.update()
@@ -391,8 +535,9 @@ class MainWindow(QMainWindow):
             cfg["nav_folded"] = folded
             save_config(cfg)
         for b in self.sub_buttons.get(index, {}).values():
-            b.setVisible(on)
+            b.setVisible(on and not self.rail)        # 좁은 탭 바에서는 화면 안 선택 칸으로 고름
         if index in self.fold_buttons:
+            self.fold_buttons[index].setVisible(not self.rail)
             self.fold_buttons[index].set_open(on)
 
     def open_subpage(self, index: int, name: str) -> None:

@@ -58,6 +58,52 @@ class UiSmokeTest(unittest.TestCase):
         self.assertFalse(SI.notify_running(name, 200))
         self.assertTrue(SI.server_name().startswith("WorkDesk-"))
 
+    def test_small_window(self):
+        """창을 줄여도 어느 탭이든 창 안에 들어가고 표에 가로 스크롤이 없음, 넓히면 원래대로."""
+        from PySide6.QtGui import QFontMetrics
+        from PySide6.QtWidgets import QTableWidget
+        from workdesk.core.models import Client
+        from workdesk.core.repository import Database
+        from workdesk.core.storage import LockFile
+        from workdesk.ui import density, theme
+        from workdesk.ui.shell import MainWindow
+        from workdesk.ui.widgets import AppContext
+        theme.apply_theme(self.app)
+        db = Database(os.path.join(tempfile.mkdtemp(), "s.db"))
+        db.set_password("test-password")
+        for i in range(8):
+            db.add_client(Client(code=str(i), biz_no=f"12381{i:05d}", name=f"주식회사 가나다라 {i}", rep_name="김하나",
+                                 client_type="법인", bookkeeping_fee=150000, wht_type="당월"))
+        win = MainWindow(AppContext(db), LockFile(db))
+        win.show()
+        win.resize(1600, 950)
+        win.update_density()
+        self.assertEqual(theme.DENSITY, 0)
+        px = self.app.font().pixelSize()
+        win.resize(density.MIN_W, density.MIN_H)
+        win.update_density()
+        self.assertEqual(theme.DENSITY, 2)
+        self.assertLess(self.app.font().pixelSize(), px)
+        self.assertTrue(win.rail)
+        for i, page in enumerate(win.pages):
+            win.switch_to(i)
+            for _ in range(5):
+                self.app.processEvents()
+            self.assertEqual((win.width(), win.height()), (density.MIN_W, density.MIN_H))
+            for t in page.findChildren(QTableWidget):
+                if t.isVisible() and hasattr(t, "_fit"):
+                    self.assertEqual(t.horizontalScrollBar().maximum(), 0, f"{i}번 탭 표에 가로 스크롤")
+                    for c in (c for c in range(t.columnCount()) if not t.isColumnHidden(c)):
+                        self.assertGreaterEqual(t.columnWidth(c), QFontMetrics(t.horizontalHeader().font())
+                                                .horizontalAdvance(t.horizontalHeaderItem(c).text()))
+        win.open_search()
+        self.assertTrue(win.global_search.isVisible())
+        win.resize(1600, 950)
+        win.update_density()
+        self.assertEqual((theme.DENSITY, self.app.font().pixelSize(), win.rail), (0, px, False))
+        self.assertTrue(win.global_search.isVisible())
+        win.close()
+
     def test_full_window(self):
         from workdesk.core import excel_io
         from workdesk.core import validators as V
@@ -86,6 +132,8 @@ class UiSmokeTest(unittest.TestCase):
         ctx = AppContext(db)
         win = MainWindow(ctx, LockFile(db))
         win.show()
+        win.resize(1440, 900)                 # 시험용 가상 화면은 800×800 이라 넓은 창으로 맞춤
+        win.update_density()
         self.app.processEvents()
         home, schedule, tasks, clients, recv, memo_page, filing_page, autofetch_page = win.pages
         self.assertIs(win.stack.currentWidget(), home)   # 실행 시 홈
@@ -572,7 +620,7 @@ class UiSmokeTest(unittest.TestCase):
                 for r in range(yt.rowCount()):
                     it = yt.item(r, c)
                     if it is not None and it.text():
-                        self.assertGreaterEqual(yt.columnWidth(c), bfm.horizontalAdvance(it.text()) + 8)
+                        self.assertGreaterEqual(yt.columnWidth(c), __import__("PySide6.QtGui", fromlist=["x"]).QFontMetrics(it.font()).horizontalAdvance(it.text()) + 8)
         recv.year_view_seg.set_value("세금계산서 대조")
         recv._refresh_year()
         self.assertEqual(recv.year_stack.currentIndex(), 1)

@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDateEdi
 from ...core import memos as M
 from ...core.models import Client, ClientMemo
 from ...core.validators import format_biz_no
-from .. import icons, theme
+from .. import density, icons, theme
 from ..clients.sidebar import ClientSidebar
 from ..widgets import AppContext, BasePage, from_qdate, label, parse_iso, to_qdate
 
@@ -149,17 +149,18 @@ class MemoPage(BasePage):
         self.sub = label("왼쪽에서 거래처를 고르세요.", "sub")
         titles.addWidget(self.title)
         titles.addWidget(self.sub)
-        bar.addLayout(titles)
-        bar.addStretch(1)
+        self.sub.setWordWrap(True)
+        bar.addLayout(titles, 3)
         self.search = QLineEdit()
         self.search.setObjectName("SearchBox")
         self.search.setPlaceholderText("이 거래처 메모에서 검색  (Ctrl+F)")
         self.search.setClearButtonEnabled(True)
         self.search.addAction(icons.icon("search", theme.TEXT_MUTED), QLineEdit.ActionPosition.LeadingPosition)
         self.search.setMinimumHeight(38)
-        self.search.setFixedWidth(280)
+        self.search.setMinimumWidth(130)
+        self.search.setMaximumWidth(280)
         self.search.textChanged.connect(lambda _t: self._fill())
-        bar.addWidget(self.search, 0, Qt.AlignmentFlag.AlignBottom)
+        bar.addWidget(self.search, 2, Qt.AlignmentFlag.AlignBottom)
         self.adv_btn = QToolButton()
         self.adv_btn.setText(" 상세 검색")
         self.adv_btn.setIcon(icons.icon("search-plus", theme.TEXT_SUB))
@@ -205,6 +206,11 @@ class MemoPage(BasePage):
 
         ctx.clients_changed.connect(self.reload_clients)
         self.reload_clients()
+
+    def apply_density(self) -> None:
+        self.sidebar.apply_density()
+        for w in (self.search, self.adv_btn, self.add_btn):
+            w.setMinimumHeight(density.pick(38, 34, 30))
 
     # ================= 데이터 =================
     def on_activated(self) -> None:

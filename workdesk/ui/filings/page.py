@@ -23,9 +23,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComb
 from ...core import filings as F
 from ...core import receivables as R
 from ...core import wht as W
-from .. import icons, theme
+from .. import density, icons, theme
 from ..home.page import _flat_icon_button
-from ..widgets import AppContext, BasePage, Card, Segment, label
+from ..widgets import AppContext, BasePage, Card, Segment, hint, label
 
 WD = "월화수목금토일"
 
@@ -51,7 +51,10 @@ class BoardCard(QFrame):
         self.setProperty("selected", False)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setFixedSize(156, 56)
+        self.setFixedHeight(56)
+        self.setMinimumWidth(100)
+        self.setMaximumWidth(156)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 6, 14, 6)
         lay.setSpacing(0)
@@ -413,6 +416,7 @@ def make_check_table(cols: list[str], text_cols: list[int], check_cols: list[int
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
         t.setColumnWidth(c, 130)
     t._sel_col = select_col
+    t._amount_cols = list(amount_cols or [])
     if select_col is not None:                     # 맨 앞 선택 체크 칸 (체크한 업체를 도구모음에서 한 번에 처리)
         hh.setSectionResizeMode(select_col, QHeaderView.ResizeMode.Fixed)
         t.setColumnWidth(select_col, SEL_W)
@@ -426,7 +430,7 @@ def apply_table_font(t: QTableWidget) -> None:
     base = QApplication.font()
     t.setFont(base)
     t.horizontalHeader().setFont(theme.sized(base, 0, bold=True))
-    t.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
+    t.verticalHeader().setDefaultSectionSize(density.row_height(QFontMetrics(base).height()))
     # 체크 칸: 가장 긴 머리글에 맞춘 같은 폭 (글꼴 크기를 바꿔도 맞게)
     hf = QFontMetrics(t.horizontalHeader().font())
     cols = getattr(t, "_check_cols", [])
@@ -462,6 +466,7 @@ def fit_columns(t: QTableWidget) -> None:
     if not hasattr(t, "_watcher"):
         t._watcher = _ResizeWatcher(t)
         t.viewport().installEventFilter(t._watcher)
+    t._fit_texts = t._fit_px = None            # 내용이 바뀌었으니 글자 폭을 다시 잼
     layout_columns(t)
 
 
@@ -490,11 +495,17 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
     uniform_text = [c for c in text_cols[1:] if c not in info]
     uniform = uniform_text + list(checks)
     hh = t.horizontalHeader()
-    hf = QFontMetrics(hh.font())
-    cf = QFontMetrics(t.font())
-    bold = QFontMetrics(theme.sized(t.font(), 0, bold=True))
+    base = QApplication.font()                 # (좁은 창에서 줄여 둔 표 글꼴이 아니라 화면 설정 글꼴 기준)
+    cf = QFontMetrics(base)
+    hf = bold = QFontMetrics(theme.sized(base, 0, bold=True))
     for c in range(t.columnCount()):
         hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+        if isinstance(t.itemDelegateForColumn(c), SeparatorDelegate):
+            t.setColumnWidth(c, SEP_W)
+        elif c == getattr(t, "_sel_col", None):
+            t.setColumnWidth(c, SEL_W)
+        elif c in getattr(t, "_amount_cols", []):
+            t.setColumnWidth(c, 130)
     for c in info:
         w = hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 26
         for r in range(t.rowCount()):
@@ -523,8 +534,15 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
     avail = t.viewport().width() - name_w - other_w
     if uniform and avail < u_min * len(uniform):
         # 창이 좁을 때: 가로 스크롤이 생기지 않게 칸을 줄인다 (전체 화면이 아니어도 한 화면에 다 보이게)
-        _layout_compact(t, name_c, name_w, uniform_text, list(checks), other_w, hf, cf)
+        # (여백 → 글자 크기 순으로 줄여 상호명과 모든 칸이 보이게)
+        fixed = {c: SEP_W for c in range(t.columnCount()) if isinstance(t.itemDelegateForColumn(c), SeparatorDelegate)}
+        if getattr(t, "_sel_col", None) is not None:
+            fixed[t._sel_col] = SEL_W
+        density.setup_fit(t, name_c, fixed=fixed, uniform=tuple(uniform), watch=False,
+                          spread=tuple([name_c] + [c for c in text_cols[1:]] + list(checks)))
+        density.fit_table(t)
         return
+    density.restore(t)
     u = u_min
     if uniform and avail > u_min * len(uniform):
         u = max(u_min, min(avail // len(uniform), max(UNIFORM_MAX, u_min)))
@@ -532,36 +550,6 @@ def _layout_columns(t: QTableWidget, text_cols: list, checks: list) -> None:
         t.setColumnWidth(c, u)
     left = avail - u * len(uniform)
     t.setColumnWidth(name_c, name_w + max(0, left))
-
-
-def _layout_compact(t: QTableWidget, name_c: int, name_w: int, uniform_text: list, checks: list,
-                    other_w: int, hf: QFontMetrics, cf: QFontMetrics) -> None:
-    """좁은 창: 대표자 등 글자 칸은 각자 내용 폭, 체크 칸은 머리글이 보이는 만큼만, 그래도 모자라면 상호명을 줄임."""
-    view_w = t.viewport().width()
-    text_w = {}
-    for c in uniform_text:
-        w = hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 16
-        for r in range(t.rowCount()):
-            it = t.item(r, c)
-            if it is not None and it.text():
-                w = max(w, cf.horizontalAdvance(it.text()) + 16)
-        text_w[c] = w
-    chk_min = max([36] + [hf.horizontalAdvance(t.horizontalHeaderItem(c).text()) + 12 for c in checks])
-    name_min = 110
-    # 같은 폭 칸들의 폭 u: 글자 칸은 max(내용 폭, u) (짧은 칸은 체크 칸과 같은 폭), 다 들어가는 가장 큰 u
-    u = chk_min
-    for cand in range(max(UNIFORM_MAX, chk_min), chk_min - 1, -1):
-        need = other_w + sum(max(w, cand) for w in text_w.values()) + cand * len(checks) + name_min
-        if need <= view_w:
-            u = cand
-            break
-    for c, w in text_w.items():
-        t.setColumnWidth(c, max(w, u))
-    for c in checks:
-        t.setColumnWidth(c, u)
-    fixed = other_w + sum(max(w, u) for w in text_w.values())
-    left = view_w - fixed - u * len(checks)
-    t.setColumnWidth(name_c, max(name_min, min(name_w, left)) if left < name_w else left)
 
 
 def sep_item() -> QTableWidgetItem:
@@ -951,7 +939,7 @@ class WithholdingPanel(ListToolsMixin, TaxPanel):
         self._init_list_tools(head, self.step_actions())
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
+        card.body.addWidget(hint("  원천신고유형이 신고안함이 아닌 거래처(반기는 1 · 7월만)와 ‘추가’로 넣은 업체가 보입니다. "
                                   "상호명을 누르면 상세 · 급여일, 두 번 누르면 집계 제외(다시 두 번 누르면 포함), "
                                   "체크 칸은 눌러서 바꿉니다.", "muted"))
         self.table = make_check_table(COLS, [C_NAME, C_REP, C_BIZ, C_TYPE, C_WHT, C_PAY],
@@ -1287,7 +1275,7 @@ class PsMonthlyPanel(ListToolsMixin, TaxPanel):
             ("체크한 곳 다시 집계에 포함", lambda: self.bulk_set({"excluded": False}, "집계 포함"))])
         head.addWidget(self.add_btn)
         card.body.addLayout(head)
-        card.body.addWidget(label("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
+        card.body.addWidget(hint("  월별(간이지급명세서 · 일용근로소득): 원천세 리스트에서 같은 달에 근로 · 일용 · 사업 · 기타를 "
                                   "체크한 업체가 자동으로 올라오고, 원천세에서 체크한 소득 칸만 눌러서 제출 체크할 수 있습니다. "
                                   "상호명을 누르면 상세, 두 번 누르면 집계 제외.", "muted"))
         self.table = make_check_table(PCOLS, [P_NAME, P_REP], list(range(P_KIND0, P_FILED)) + [P_FILED], [],
@@ -1513,7 +1501,7 @@ class PsAnnualPanel(ListToolsMixin, TaxPanel):
             ("체크한 곳 연간 제출 체크 모두 해제", lambda: self.bulk_kinds(clear=True))])
         card.body.addLayout(nav_row(self.year_bar))
         card.body.addLayout(head)
-        card.body.addWidget(label("  그 해 귀속 월별 지급명세서 리스트에 한 번이라도 신고내역이 있던 업체가 자동으로 올라옵니다. "
+        card.body.addWidget(hint("  그 해 귀속 월별 지급명세서 리스트에 한 번이라도 신고내역이 있던 업체가 자동으로 올라옵니다. "
                                   "제출한 소득 칸을 눌러 체크하세요.", "muted"))
         self.table = make_check_table(ACOLS, [A_NAME, A_REP], list(range(A_KIND0, A_END)), [], select_col=A_SEL)
         self.table.itemChanged.connect(self._on_item_changed)
@@ -1777,7 +1765,7 @@ class TaxListPanel(ListToolsMixin, TaxPanel):
                 "면세": "부가세 구분이 면세인 개인 거래처(사업장현황신고)",
                 "법인세": "구분이 법인(공익법인 포함)인 거래처",
                 "종합소득세": "구분이 개인인 거래처"}.get(self.tax, "거래처")
-        card.body.addWidget(label(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
+        card.body.addWidget(hint(f"  {rule}(기장 · 신고대리)와 ‘추가’로 넣은 업체가 자동으로 보입니다. "
                                   "상호명을 누르면 상세, 두 번 누르면 집계 제외. 금액은 더블클릭해 적고, "
                                   "체크 칸은 눌러서 바꿉니다.", "muted"))
         self.table = make_check_table(GCOLS, [G_NAME, G_REP], list(range(G_STEP0, G_END)), [G_SEP],
@@ -1984,6 +1972,10 @@ PANELS: dict[str, type] = {"원천세": WithholdingPanel, "지급명세서": Pay
 
 
 class FilingPage(BasePage):
+    def apply_density(self) -> None:
+        for c in self.cards.values():
+            c.setFixedHeight(density.pick(56, 50, 44))
+
     def __init__(self, ctx: AppContext, parent=None):
         super().__init__(ctx, parent)
         self.tax = F.TAXES[0]
@@ -2003,7 +1995,7 @@ class FilingPage(BasePage):
         for t in F.TAXES:
             c = BoardCard(t)
             c.clicked.connect(self.select_tax)
-            board.addWidget(c)
+            board.addWidget(c, 10)
             self.cards[t] = c
         board.addStretch(1)
         root.addLayout(board)

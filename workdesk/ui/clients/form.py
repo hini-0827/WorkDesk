@@ -13,8 +13,8 @@ from ...core.models import Client
 from ...core.repository import DuplicateError
 from ...core.validators import (digits, format_biz_no, format_corp_no, format_fee, format_rrn, mask_rrn,
                                 parse_fee, validate_client)
-from .. import icons, theme
-from ..widgets import AppContext, BoldSafeButton, Card, ChoiceButtons, label
+from .. import density, icons, theme
+from ..widgets import AppContext, BoldSafeButton, Card, ChoiceButtons, hint, label
 
 RRN_AUTO_HIDE_MS = 30_000
 
@@ -84,13 +84,18 @@ class ClientForm(QWidget):
         outer.addWidget(scroll, 1)
 
         col.addWidget(self._build_basic())
-        col.addWidget(self._build_wht())
-        col.addWidget(self._build_memo())
+        row = QHBoxLayout()                 # 원천세 설정과 메모는 나란히 (세로로 길어져 스크롤이 생기지 않게)
+        row.setSpacing(16)
+        row.addWidget(self._build_wht())
+        row.addWidget(self._build_memo(), 1)
+        col.addLayout(row)
         col.addStretch(1)
 
     def _build_basic(self) -> Card:
+        self._field_labels: list[QLabel] = []
         card = Card()
-        card.body.addWidget(label("기본정보", "sectionTitle"))
+        self.basic_title = label("기본정보", "sectionTitle")
+        card.body.addWidget(self.basic_title)
         g = QGridLayout()
         g.setHorizontalSpacing(14)
         g.setVerticalSpacing(12)
@@ -213,14 +218,18 @@ class ClientForm(QWidget):
         for r, pairs in enumerate(rows):
             if len(pairs) == 1:
                 t, req, w = pairs[0]
-                g.addWidget(_field_label(t, req), r, 0)
+                lb = _field_label(t, req)
+                self._field_labels.append(lb)
+                g.addWidget(lb, r, 0)
                 g.addWidget(w, r, 1, 1, 3)
             else:
                 for i, (t, req, w) in enumerate(pairs):
-                    g.addWidget(_field_label(t, req), r, i * 2)
+                    lb = _field_label(t, req)
+                    self._field_labels.append(lb)
+                    g.addWidget(lb, r, i * 2)
                     g.addWidget(w, r, i * 2 + 1)
         card.body.addLayout(g)
-        self.corp_hint = label("법인등록번호와 결산월은 구분이 ‘법인’일 때 입력할 수 있습니다(공익법인 포함).", "muted")
+        self.corp_hint = hint("법인등록번호와 결산월은 구분이 ‘법인’일 때 입력할 수 있습니다(공익법인 포함).")
         card.body.addWidget(self.corp_hint)
 
         self._fields = {
@@ -238,9 +247,10 @@ class ClientForm(QWidget):
 
     def _build_wht(self) -> Card:
         card = Card()
-        card.body.addWidget(label("원천세 설정", "sectionTitle"))
+        self.wht_title = label("원천세 설정", "sectionTitle")
+        card.body.addWidget(self.wht_title)
         row1 = QHBoxLayout()
-        row1.addWidget(_field_label("신고유형"))
+        row1.addWidget(_field_label("원천세 신고유형"))
         row1.addWidget(label("하나만 선택", "muted"))
         row1.addStretch(1)
         card.body.addLayout(row1)
@@ -254,6 +264,7 @@ class ClientForm(QWidget):
         card.body.addLayout(row2)
         self.income_types = ChoiceButtons(C.INCOME_TYPES, multi=True)
         card.body.addWidget(self.income_types)
+        card.body.addStretch(1)
         self._fields["wht_type"] = self.wht_type
         self._fields["income_types"] = self.income_types
         return card
@@ -263,9 +274,19 @@ class ClientForm(QWidget):
         card.body.addWidget(label("메모", "sectionTitle"))
         self.memo = QPlainTextEdit()
         self.memo.setPlaceholderText("거래처 관련 메모를 자유롭게 입력하세요.")
-        self.memo.setMinimumHeight(150)
+        self.memo.setMinimumHeight(110)
+        self.memo.setMinimumWidth(180)
         card.body.addWidget(self.memo)
         return card
+
+    def apply_density(self) -> None:
+        for w in (self.basic_title, self.subtitle):         # 작은 창: 아래 칸에 다 있는 내용이라 자리를 내줌
+            w.setVisible(theme.DENSITY < 2)
+        self.wht_title.setVisible(theme.DENSITY < 2)
+        self.memo.setMinimumHeight(density.pick(110, 80, 54))
+        for lb in self._field_labels:
+            lb.setMinimumWidth(density.pick(96, 84, 72))
+        self.zip_code.setFixedWidth(density.pick(96, 84, 72))
 
     # ================= 불러오기 =================
     def load_new(self) -> None:
@@ -482,7 +503,7 @@ class ClientForm(QWidget):
         self.joint_cb.setVisible(t != "법인")
         self.corp_reg_no.setEnabled(is_corp)
         self.fiscal_month.setEnabled(is_corp)
-        self.corp_hint.setVisible(not is_corp)
+        self.corp_hint.setVisible(not is_corp and theme.DENSITY < 2)
         if is_corp and self.fiscal_month.currentIndex() == 0 and self.client_id is None:
             self.fiscal_month.setCurrentIndex(C.DEFAULT_FISCAL_MONTH)
 

@@ -69,6 +69,9 @@ def font_family() -> str:
 
 
 CURRENT_FAMILY = ""
+DENSITY = 0                       # 창 크기에 따른 화면 밀도 단계 (density.py): 0 넓음 · 1 보통 · 2 작은 창
+DENSITY_PX = 0                    # 작은 창에서 쓸 글자 크기(px), 0이면 화면 설정 그대로
+_LAST_APPEARANCE: dict = {}
 _WEIGHTS: dict[str, set[int]] = {}
 
 # 앱 글꼴(QApplication.setFont)만으로는 Windows가 따로 정해 두는 표·목록·메뉴 글꼴이 바뀌지 않아
@@ -136,9 +139,26 @@ def build_stylesheet(bg: str, pt: float, check_path: str, family: str = "") -> s
     BG = bg  # noqa: N806
     px = ui_px(pt, family) if family else base_px(pt)
     css = _build_css(BG, px, check_path, arrow_path, family)
+    if DENSITY:
+        css = _tighten(css)
     if family:
         css = re.sub(r"font-weight: (\d+)", lambda m: f"font-weight: {real_weight(int(m.group(1)), family)}", css)
     return css
+
+
+def _tighten(css: str) -> str:
+    """작은 창: 단추 · 입력 칸 · 표의 안쪽 여백을 줄인다 (들여쓰기 등 20px 넘는 여백은 그대로)."""
+    kv, kh = ((0.8, 0.75), (0.6, 0.55))[DENSITY - 1]
+
+    def pad(m):
+        nums = [int(x) for x in re.findall(r"\d+", m.group(1))]
+        out = []
+        for i, n in enumerate(nums):
+            k = kv if (i % 2 == 0 and len(nums) > 1) else kh
+            out.append(n if n > 20 else round(n * k))
+        return "padding: " + " ".join(f"{n}px" for n in out) + ";"
+
+    return re.sub(r"padding: ((?:\d+px ?)+);", pad, css)
 
 
 def _build_css(BG: str, px: int, check_path: str, arrow_path: str, family: str) -> str:  # noqa: N803
@@ -270,10 +290,12 @@ QTableWidget {{
     selection-background-color: {PRIMARY_LIGHT}; selection-color: {TEXT};
 }}
 QTableWidget::item {{ padding: 4px 8px; border-bottom: 1px solid {BORDER}; }}
+QTableWidget[dense="true"]::item {{ padding: 2px 1px; }}
 QHeaderView::section {{
     background: {SURFACE}; color: {TEXT_SUB}; font-weight: 600; border: none;
     border-bottom: 1px solid {BORDER_STRONG}; padding: 8px;
 }}
+QTableWidget[dense="true"] QHeaderView::section {{ padding: 5px 1px; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
@@ -303,9 +325,10 @@ QMenu::item:selected {{ background: {PRIMARY_LIGHT}; color: {TEXT}; }}
 
 def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     """글꼴·글자 크기·배경색을 적용한다. 실행 중에 다시 불러도 즉시 반영된다."""
-    global BG, CURRENT_FAMILY
+    global BG, CURRENT_FAMILY, _LAST_APPEARANCE
     from . import icons
     a = normalize_appearance(appearance or {})
+    _LAST_APPEARANCE = dict(a)
     BG = a["bg"]
     CURRENT_FAMILY = a["font_family"]
     check_path = icons.register_resources()
@@ -322,6 +345,23 @@ def apply_theme(app: QApplication, appearance: dict | None = None) -> None:
     css = build_stylesheet(a["bg"], a["font_size"], check_path, a["font_family"])
     if app.styleSheet() != css:
         app.setStyleSheet(css)
+
+
+def appearance_px() -> int:
+    """화면 설정에서 고른 글자 크기(px). 작은 창에서 줄이기 전 값."""
+    a = _LAST_APPEARANCE or normalize_appearance({})
+    return _setting_px(a["font_size"], a["font_family"])
+
+
+def set_density(app: QApplication, level: int, px: int) -> bool:
+    """창 크기 단계가 바뀌었을 때 글꼴 · 스타일을 다시 적용. 바뀐 것이 있으면 True."""
+    global DENSITY, DENSITY_PX
+    want = px if level == 2 else 0
+    if (level, want) == (DENSITY, DENSITY_PX):
+        return False
+    DENSITY, DENSITY_PX = level, want
+    apply_theme(app, _LAST_APPEARANCE)
+    return True
 
 
 def base_px(pt: float) -> int:
@@ -375,7 +415,12 @@ def font_scale(family: str) -> float:
 
 
 def ui_px(pt: float, family: str = "") -> int:
-    """화면 설정 크기(pt) → 그 글꼴에 맞춘 정수 픽셀."""
+    """화면 설정 크기(pt) → 그 글꼴에 맞춘 정수 픽셀. 작은 창에서는 줄인 크기."""
+    px = _setting_px(pt, family)
+    return min(px, DENSITY_PX) if DENSITY_PX else px
+
+
+def _setting_px(pt: float, family: str = "") -> int:
     return max(8, int(round(base_px(pt) * font_scale(family or CURRENT_FAMILY))))
 
 

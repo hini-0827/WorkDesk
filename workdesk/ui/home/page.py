@@ -13,8 +13,8 @@ from PySide6.QtWidgets import (QApplication, QCalendarWidget, QCheckBox, QDialog
 
 from ...core import recurrence
 from ...core.models import Task
-from .. import icons, theme
-from ..widgets import AppContext, BasePage, Card, Segment, kr_date, label, parse_iso
+from .. import density, icons, theme
+from ..widgets import AppContext, BasePage, Card, Segment, hint, kr_date, label, parse_iso
 from .calendar_view import CalendarView, CalItem, week_start
 from .dialogs import EventDialog, TaskDialog
 
@@ -147,7 +147,7 @@ class TaskRow(QFrame):
         title.setToolTip(task.memo or "")
         title.setWordWrap(True)
         title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        title.setMinimumWidth(80)
+        title.setMinimumWidth(66)
         lay.addWidget(title, 1)
         if client_name:
             tag = QLabel(client_name)
@@ -328,6 +328,10 @@ class HomePage(BasePage):
         ctx.clients_changed.connect(self._on_clients_changed)
         self.refresh()
 
+    def apply_density(self) -> None:
+        self.cal.HEAD_H = density.pick(30, 26, 22)
+        self.cal.setMinimumHeight(density.pick(300, 240, 170))
+
     # ================= 캘린더 카드 =================
     def _build_calendar_card(self, default_mode: str, with_task_button: bool = False,
                              two_rows: bool = False) -> Card:
@@ -451,6 +455,7 @@ class HomePage(BasePage):
 
         self.todo_area = QScrollArea()
         self.todo_area.setWidgetResizable(True)
+        self.todo_area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.todo_wrap = TodoListArea()
         self.todo_wrap.blank_clicked.connect(self._on_blank_clicked)
         self.todo_list = QVBoxLayout(self.todo_wrap)
@@ -620,6 +625,7 @@ class HomePage(BasePage):
             blank.clicked.connect(lambda: self._start_inline_add("bottom"))
             lay.addWidget(blank)
         lay.addStretch(1)
+        density.scale_layouts(self.todo_wrap)        # 작은 창이면 새로 만든 줄도 여백을 줄임
 
     def _inline_row(self, again: bool = False) -> InlineTaskInput:
         """바로 입력하는 줄. again: Enter 로 추가하면 다음 할 일을 이어서 입력할 수 있게 빈 줄을 다시 연다."""

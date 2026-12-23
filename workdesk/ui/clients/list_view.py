@@ -11,8 +11,8 @@ from ...core import constants as C
 from ...core.models import Client
 from ...core.query import ClientFilter
 from ...core.validators import format_biz_no, format_fee
-from .. import theme
-from ..widgets import Card, CenterCheckDelegate, label
+from .. import density, theme
+from ..widgets import Card, CenterCheckDelegate, hint, label
 
 COLUMNS = ["", "거래처코드", "상호명", "대표자명", "사업자번호", "구분", "상태", "기장료(월)", "부가세", "원천신고유형"]
 CHECK_COL = 0           # 맨 앞 체크 상자 (체크한 거래처 삭제)
@@ -43,7 +43,9 @@ class ClientTable(Card):
         self.count = label("", "count")
         head.addWidget(self.count)
         head.addStretch(1)
-        head.addWidget(label("행을 클릭하면 상세정보가 열립니다", "muted"))
+        tip = hint("행을 클릭하면 상세정보가 열립니다")
+        tip.setWordWrap(False)
+        head.addWidget(tip)
         self.body.addLayout(head)
 
         self.empty = label("", "empty")
@@ -64,14 +66,8 @@ class ClientTable(Card):
         hh = self.table.horizontalHeader()
         hh.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)        # 제목·내용 모두 가운데 정렬
         # 나머지 열은 내용 폭에 맞추고, 상호명은 '가장 긴 상호명 폭'과 '남는 폭' 중 큰 쪽으로
-        # (창이 좁아도 상호명은 잘리지 않고, 넘치면 표를 옆으로 밀어 봄)
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(NAME_COL, QHeaderView.ResizeMode.Fixed)
-        hh.setMinimumSectionSize(48)
-        self._name_need = 160
-        self.table.viewport().installEventFilter(self)
-        hh.setSectionResizeMode(CHECK_COL, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(CHECK_COL, CHECK_W)
+        # (창이 좁으면 칸 여백 → 글자 크기 순으로 줄여 가로 스크롤 없이 모든 칸이 보임)
+        density.setup_fit(self.table, NAME_COL, fixed={CHECK_COL: CHECK_W})
         self._check_delegate = CenterCheckDelegate(self.table)        # 다른 표와 같은 둥근 체크 상자
         self.table.setItemDelegateForColumn(CHECK_COL, self._check_delegate)
         self.checked: set[int] = set()
@@ -79,17 +75,6 @@ class ClientTable(Card):
         self.table.itemChanged.connect(self._on_item_changed)
         self.table.cellDoubleClicked.connect(self._clicked)   # 두 번 눌러야 수정 화면 (한 번은 줄 선택만)
         self.body.addWidget(self.table, 1)
-
-    def eventFilter(self, obj, e):
-        if obj is self.table.viewport() and e.type() == QEvent.Type.Resize:
-            self._fit_name_column()
-        return super().eventFilter(obj, e)
-
-    def _fit_name_column(self) -> None:
-        t = self.table
-        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if c != NAME_COL)
-        avail = t.viewport().width() - others
-        t.setColumnWidth(NAME_COL, max(self._name_need, avail))
 
     def changeEvent(self, e):
         """화면 설정에서 글꼴·크기를 바꾸면 목록을 새 글꼴로 다시 그린다."""
@@ -102,7 +87,7 @@ class ClientTable(Card):
         base = QApplication.font()                       # 현재 화면 설정 글꼴 (표의 글꼴이 늦게 바뀌는 경우 대비)
         self.table.setFont(base)
         bold = theme.sized(base, 0, bold=True)
-        self.table.verticalHeader().setDefaultSectionSize(max(36, QFontMetrics(base).height() + 18))
+        self.table.verticalHeader().setDefaultSectionSize(density.row_height(QFontMetrics(base).height()))
         self.table.horizontalHeader().setFont(bold)        # 표 제목도 화면 설정 글꼴 (신고 관리 표와 같게)
         self.table.setSortingEnabled(False)
         self._filling = True
@@ -136,14 +121,7 @@ class ClientTable(Card):
                 self.table.setItem(r, col, it)
         self._filling = False
         self.table.setSortingEnabled(True)
-        # 가장 긴 상호명(굵은 글씨) 폭 + 여백, 너무 길면 420px 에서 멈춤 (그 이상은 마우스를 올리면 전체 이름)
-        bfm = QFontMetrics(bold)
-        longest = max((bfm.horizontalAdvance(c.name) for c in clients), default=0)
-        head_w = QFontMetrics(self.table.horizontalHeader().font()).horizontalAdvance(COLUMNS[NAME_COL])
-        self._name_need = min(max(longest, head_w) + 36, 420)
-        self.table.resizeColumnsToContents()
-        self.table.setColumnWidth(CHECK_COL, CHECK_W)
-        self._fit_name_column()
+        density.refit(self.table)
         self.count.setText(f"{len(clients)}건" if len(clients) == total else f"{len(clients)}건 / 전체 {total}건")
         if total == 0:
             self.empty.setText("아직 등록된 거래처가 없습니다.\n상단의 ‘거래처 추가’를 누르거나, "

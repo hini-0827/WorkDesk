@@ -12,8 +12,8 @@ from PySide6.QtWidgets import (QCalendarWidget, QHBoxLayout, QMenu, QPushButton,
 
 from ..home.calendar_view import CalendarView
 from ..home.page import HomePage, _flat_icon_button
-from .. import icons, theme
-from ..widgets import AppContext, BasePage, Card, from_qdate, kr_date, label, to_qdate
+from .. import density, icons, theme
+from ..widgets import AppContext, BasePage, Card, from_qdate, hint, kr_date, label, to_qdate
 
 
 class TasksPage(HomePage):
@@ -28,7 +28,7 @@ class TasksPage(HomePage):
         root.setContentsMargins(32, 26, 32, 22)
         root.setSpacing(16)
         root.addWidget(label("할 일", "pageTitle"))
-        root.addWidget(label("HOME·일정 관리와 같은 할 일 목록입니다. 여기서 추가·완료·수정·삭제하면 모든 탭에 바로 반영됩니다.",
+        root.addWidget(hint("HOME·일정 관리와 같은 할 일 목록입니다. 여기서 추가·완료·수정·삭제하면 모든 탭에 바로 반영됩니다.",
                              "sub"))
 
         # 날짜 조절(◀ 날짜 ▶ · 오늘 · 달력): 아래 할 일 칸의 제목 자리에 둔다
@@ -62,7 +62,7 @@ class TasksPage(HomePage):
         wh.addWidget(self.period_lb)
         wh.addWidget(wnext)
         wh.addStretch(1)
-        wh.addWidget(label("날짜를 누르면 아래 목록이 그 날로 바뀌고, 할 일·신고기한을 두 번 누르면 수정합니다.", "muted"))
+        wh.addWidget(hint("날짜를 누르면 아래 목록이 그 날로 바뀌고, 할 일·신고기한을 두 번 누르면 수정합니다."), 8)
         week.body.addLayout(wh)
         self.cal = CalendarView()
         self.cal.mode = "week"
@@ -86,6 +86,10 @@ class TasksPage(HomePage):
         root.addWidget(todo, 3)
         ctx.clients_changed.connect(self._on_clients_changed)
         self.refresh()
+
+    def apply_density(self) -> None:
+        super().apply_density()
+        self.cal.setMinimumHeight(density.pick(170, 150, 130))
 
     # HOME의 머리말·캘린더·일정 카드는 이 탭에 없다
     def _refresh_header(self) -> None:

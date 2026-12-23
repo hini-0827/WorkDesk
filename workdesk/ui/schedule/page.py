@@ -7,9 +7,9 @@ from __future__ import annotations
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 
-from .. import icons, theme
+from .. import density, icons, theme
 from ..home.page import HomePage
-from ..widgets import AppContext, BasePage, label
+from ..widgets import AppContext, BasePage, hint, label
 
 
 class SchedulePage(HomePage):
@@ -33,7 +33,7 @@ class SchedulePage(HomePage):
         head.addWidget(tax_b)
         self.tax_b = tax_b
         root.addLayout(head)
-        root.addWidget(label("월별·주간 캘린더에서 날짜를 고르고 일정과 할 일을 등록하세요. "
+        root.addWidget(hint("월별·주간 캘린더에서 날짜를 고르고 일정과 할 일을 등록하세요. "
                              "날짜를 더블클릭하면 그 날의 일정과 할 일을 크게 볼 수 있습니다.", "sub"))
 
         body = QHBoxLayout()
@@ -41,6 +41,7 @@ class SchedulePage(HomePage):
         body.addWidget(self._build_calendar_card("월", with_task_button=True, two_rows=True), 1)
         side = QWidget()
         side.setFixedWidth(400)
+        self.side = side
         sl = QVBoxLayout(side)
         sl.setContentsMargins(0, 0, 0, 0)
         sl.setSpacing(18)
@@ -51,6 +52,10 @@ class SchedulePage(HomePage):
 
         ctx.clients_changed.connect(self._on_clients_changed)
         self.refresh()
+
+    def apply_density(self) -> None:
+        super().apply_density()
+        self.side.setFixedWidth(density.pick(400, 370, 340))
 
     def _refresh_header(self) -> None:
         """일정 관리 탭은 고정 제목만 쓴다."""

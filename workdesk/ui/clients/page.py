@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QHBoxLayout, QLineEdit, QMenu, QMessageBox, QStac
 
 from ...core import constants as C
 from ...core import query
-from .. import icons, theme
+from .. import density, icons, theme
 from ..widgets import AppContext, BasePage
 from .excel_dialog import ExcelUploadDialog, download_template, pick_and_parse
 from .form import ClientForm
@@ -129,6 +129,13 @@ class ClientsPage(BasePage):
         sc_new.activated.connect(self.new_client)
 
         self.reload()
+
+    def apply_density(self) -> None:
+        for w in (self.search, self.filter_btn, self.transfer_btn, self.add_btn, self.del_btn):
+            w.setMinimumHeight(density.pick(38, 34, 30))
+        self.sidebar.apply_density()
+        self.sidebar.setVisible(theme.DENSITY < 2)      # 작은 창: 목록 표와 같은 내용이라 표에 자리를 내줌
+        self.form.apply_density()
 
     # ================= 데이터 =================
     def reload(self) -> None:

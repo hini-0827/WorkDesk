@@ -20,9 +20,9 @@ from ...core import receivables as R
 from ...core import receivables_excel as X
 from ...core.models import AgencyFee, Receivable
 from ...core.validators import format_fee, parse_fee
-from .. import icons, theme
+from .. import density, icons, theme
 from ..home.page import _flat_icon_button
-from ..widgets import AppContext, BasePage, Card, CenterCheckDelegate, CenterCombo, Segment, from_qdate, label, parse_iso, to_qdate
+from ..widgets import AppContext, BasePage, Card, CenterCheckDelegate, CenterCombo, Segment, from_qdate, hint, label, parse_iso, to_qdate
 
 ISSUED, NOT_ISSUED = "발급", "미발급"
 
@@ -73,6 +73,12 @@ def _money(v: int) -> str:
     return format_fee(v) if v else "-"
 
 
+def _man(text: str) -> str:
+    """작은 창의 합계 줄: 1,584,000 → 158만 (만 원 미만 버림). 짧은 금액은 그대로."""
+    n = text.replace(",", "")
+    return f"{int(n) // 10000:,}만" if n.isdigit() and int(n) >= 1_000_000 else text or " "
+
+
 def _short_date(s: str) -> str:
     """표에 보이는 날짜: 12/31 형식 (월/일 두 자리)."""
     d = parse_iso(s)
@@ -112,7 +118,7 @@ class _StatCard(Card):
         self.body.addWidget(self.title_lb)
         self.value = QLabel("0")
         self.value.setStyleSheet(f"color: {color}; font-weight: 800;")
-        self.value.setFont(theme.sized(QApplication.font(), 6, bold=True))
+        self.value.setFont(theme.sized(QApplication.font(), density.pick(6, 5, 3), bold=True))
         self.body.addWidget(self.value)
         self.sub = label("", "muted")
         self.body.addWidget(self.sub)
@@ -136,7 +142,7 @@ class _StatCard(Card):
         """화면 설정에서 글꼴을 바꾸면 큰 숫자도 새 글꼴로 (섞여 보이지 않게)."""
         super().changeEvent(e)
         if e.type() == QEvent.Type.FontChange:
-            self.value.setFont(theme.sized(QApplication.font(), 6, bold=True))
+            self.value.setFont(theme.sized(QApplication.font(), density.pick(6, 5, 3), bold=True))
 
 
 def apply_table_font(t: QTableWidget) -> None:
@@ -207,7 +213,7 @@ class ReceivablesPage(BasePage):
         self.excel_btn.clicked.connect(lambda: self.export_excel())
         top.addWidget(self.excel_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         root.addLayout(top)
-        self.desc = label("", "sub")
+        self.desc = hint("", "sub")
         root.addWidget(self.desc)
 
         self.stack = QStackedWidget()
@@ -228,6 +234,11 @@ class ReceivablesPage(BasePage):
     def _refresh_for_font(self) -> None:
         self._font_refresh = False
         self.refresh()
+
+    def apply_density(self) -> None:
+        for c in self.findChildren(_StatCard):
+            c.value.setFont(theme.sized(QApplication.font(), density.pick(6, 5, 3), bold=True))
+        self.y_hint.setVisible(theme.DENSITY < 2)
 
     # ================= 월별 화면 =================
     def _build_month_view(self) -> QWidget:
@@ -326,15 +337,14 @@ class ReceivablesPage(BasePage):
         self.tools_btn.setMenu(tools)
         head.addWidget(self.tools_btn)
         card.body.addLayout(head)
-        self.hint_lb = label("", "muted")
+        self.hint_lb = hint("")
         card.body.addWidget(self.hint_lb)
         self._hint_bk = ("  조정료·입금액·입금일·메모 칸은 더블클릭해 바로 입력합니다. 세금계산서는 칸의 목록에서 "
                                   "발급/미발급을 고릅니다. 맨 앞 체크박스로 여러 곳을 체크한 뒤 ‘도구모음’에서 한 번에 처리합니다.")
 
         self.table = _table(COLS)
-        self.table.horizontalHeader().setSectionResizeMode(C_MEMO, QHeaderView.ResizeMode.Stretch)
-        self.table.horizontalHeader().setSectionResizeMode(C_CHECK, QHeaderView.ResizeMode.Fixed)
-        self.table.setColumnWidth(C_CHECK, 40)
+        density.setup_fit(self.table, C_NAME, fixed={C_CHECK: 40}, flex=C_MEMO,
+                          widget_text={C_FEE_INV: NOT_ISSUED, C_ADJ_INV: NOT_ISSUED})
         self._check_delegate = CenterCheckDelegate(self)            # 다른 탭과 같은 둥근 체크 상자
         self.table.setItemDelegateForColumn(C_CHECK, self._check_delegate)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
@@ -346,10 +356,7 @@ class ReceivablesPage(BasePage):
         card.body.addWidget(self.table, 1)
         # 신고대리 표
         self.atable = _table(ACOLS)
-        ah = self.atable.horizontalHeader()
-        ah.setSectionResizeMode(A_MEMO, QHeaderView.ResizeMode.Stretch)
-        ah.setSectionResizeMode(A_CHECK, QHeaderView.ResizeMode.Fixed)
-        self.atable.setColumnWidth(A_CHECK, 40)
+        density.setup_fit(self.atable, A_NAME, fixed={A_CHECK: 40}, flex=A_MEMO, widget_text={A_INV: NOT_ISSUED})
         self.atable.setItemDelegateForColumn(A_CHECK, self._check_delegate)
         self.atable.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
                                     | QAbstractItemView.EditTrigger.EditKeyPressed)
@@ -429,53 +436,12 @@ class ReceivablesPage(BasePage):
     def _year_table(self, cols: list[str]) -> QTableWidget:
         t = _table(cols)
         t.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        hh = t.horizontalHeader()
-        # 상호명은 내용 폭(최대 240px), 월 칸은 '가장 긴 금액이 다 보이는 폭'과 '남는 폭 ÷ 12' 중 큰 쪽.
-        # 창이 좁아 다 안 들어가면 글자를 자르지 않고 표를 옆으로 밀어 봄
-        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
-        for c in range(1, 13):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
-        t.setProperty("monthNeed", 60)
-        t.viewport().installEventFilter(self)
+        # 상호명은 내용 폭(최대 240px), 월 칸은 모두 같은 폭으로 남는 폭을 나눔.
+        # 창이 좁으면 칸 여백 → 글자 크기 순으로 줄여 옆으로 밀지 않고 12월까지 다 보이게 (density.py)
+        density.setup_fit(t, 0, uniform=tuple(range(1, 13)), spread=tuple(range(1, 13)), max_name=240)
         t.cellDoubleClicked.connect(self._year_cell_open)
         return t
 
-    def eventFilter(self, obj, e):
-        if e.type() == QEvent.Type.Resize:
-            for t in (getattr(self, "ytable", None), getattr(self, "itable", None)):
-                if t is not None and obj is t.viewport():
-                    self._fit_month_columns(t)
-        return super().eventFilter(obj, e)
-
-    @staticmethod
-    def _fit_month_columns(t: QTableWidget) -> None:
-        need = int(t.property("monthNeed") or 60)
-        others = sum(t.columnWidth(c) for c in range(t.columnCount()) if not 1 <= c <= 12)
-        avail = (t.viewport().width() - others) // 12
-        w = max(need, avail)
-        for c in range(1, 13):
-            t.setColumnWidth(c, w)
-
-    def _fit_name_column(self, t: QTableWidget) -> None:
-        """상호명·합계 칸은 내용 폭, 월 칸은 가장 긴 글자(굵은 합계 포함)가 다 보이게."""
-        t.resizeColumnToContents(0)
-        t.setColumnWidth(0, min(max(t.columnWidth(0), 110), 240))
-        for c in range(13, t.columnCount()):
-            t.resizeColumnToContents(c)
-        bold = QFontMetrics(theme.sized(QApplication.font(), 0, bold=True))
-        need = 0
-        for c in range(1, 13):
-            head = t.horizontalHeaderItem(c)
-            if head is not None:
-                need = max(need, bold.horizontalAdvance(head.text()))
-            for r in range(t.rowCount()):
-                it = t.item(r, c)
-                if it is not None and it.text():
-                    need = max(need, bold.horizontalAdvance(it.text()))
-        t.setProperty("monthNeed", need + 22)
-        self._fit_month_columns(t)
-
-    # ================= 새로 고침 =================
     def on_activated(self) -> None:
         self.refresh()
 
@@ -636,7 +602,7 @@ class ReceivablesPage(BasePage):
                 elif not row.saved and col not in edit_cols:
                     it.setForeground(muted)
                 if col in edit_cols:
-                    it.setToolTip("더블클릭해 입력")
+                    it.setToolTip((f"{v}\n\n" if col == C_MEMO and v else "") + "더블클릭해 입력")
                 if row.adjust_carried and col in adj_cols:
                     it.setForeground(carried_c)
                     it.setToolTip(f"{int(adj.month[5:7])}월에 입력한 조정료 (12월까지 이어서 표시)\n"
@@ -645,7 +611,8 @@ class ReceivablesPage(BasePage):
             t.setCellWidget(i, C_FEE_INV, self._inv_combo(row, adjust=False))
             t.setCellWidget(i, C_ADJ_INV, self._inv_combo(row, adjust=True))
         apply_table_font(t)
-        t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
+        t.verticalHeader().setDefaultSectionSize(density.row_height(t.fontMetrics().height(), 20, 38))
+        density.refit(t)
         self._filling = False
         self.count_lb.setText(f"{len(rows)}곳")
         self._update_tools_label()
@@ -713,11 +680,13 @@ class ReceivablesPage(BasePage):
         tot.setFont(bold)
         tot.setForeground(red)
         t.setItem(last, 13, tot)
+        for c in range(1, 14):
+            density.set_short(t.item(last, c), _man(t.item(last, c).text()))
         for c in range(14):
             t.item(last, c).setBackground(QColor(theme.BG if theme.BG != "#FFFFFF" else theme.HOVER))
         apply_table_font(t)
-        t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
-        self._fit_name_column(t)
+        t.verticalHeader().setDefaultSectionSize(density.row_height(t.fontMetrics().height(), 16, 34))
+        density.refit(t)
         self.y_count.setText(f"{len(yrows)}곳")
 
     def _refresh_year_invoices(self) -> None:
@@ -788,16 +757,13 @@ class ReceivablesPage(BasePage):
         t.setItem(last, 13, cell(_money(s.billed), bold))
         t.setItem(last, 14, cell(_money(s.issued), bold))
         t.setItem(last, 15, cell(_money(s.unissued) if s.unissued else "-", bold, bad_c if s.unissued else muted))
+        for c in range(1, t.columnCount()):
+            density.set_short(t.item(last, c), _man(t.item(last, c).text()))
         for c in range(t.columnCount()):
             t.item(last, c).setBackground(QColor(theme.BG if theme.BG != "#FFFFFF" else theme.HOVER))
         apply_table_font(t)
-        t.verticalHeader().setDefaultSectionSize(max(34, t.fontMetrics().height() + 16))
-        self._fit_name_column(t)
-        hh = t.horizontalHeader()
-        for c in (13, 14, 15):
-            t.resizeColumnToContents(c)
-            t.setColumnWidth(c, max(t.columnWidth(c), 96))
-            hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Interactive)
+        t.verticalHeader().setDefaultSectionSize(density.row_height(t.fontMetrics().height(), 16, 34))
+        density.refit(t)
         self.y_count.setText(f"{len(rows)}곳")
 
     # ================= 동작 =================
@@ -891,7 +857,8 @@ class ReceivablesPage(BasePage):
             if entry:
                 t.setCellWidget(i, A_INV, self._agency_inv_combo(row))
         apply_table_font(t)
-        t.verticalHeader().setDefaultSectionSize(max(38, t.fontMetrics().height() + 20))
+        t.verticalHeader().setDefaultSectionSize(density.row_height(t.fontMetrics().height(), 20, 38))
+        density.refit(t)
         self._shown_arows = rows
         self._filling = False
         self.count_lb.setText(f"{len(rows)}건")
