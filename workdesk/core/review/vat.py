@@ -1,4 +1,4 @@
-"""부가가치세 대조: 홈택스 집계 ↔ 신고서, 차이 원인 후보, 확인할 점, 저장."""
+"""부가가치세 대조(다른 세목의 바탕): 홈택스 집계 ↔ 신고서, 차이 원인 후보, 확인할 점, 저장."""
 from __future__ import annotations
 
 import json
@@ -8,15 +8,15 @@ from dataclasses import dataclass, field
 from datetime import date
 from itertools import combinations
 from pathlib import Path
-from typing import Optional
+from typing import ClassVar, Optional
 
 from ..autofetch import catalog
 from ..autofetch.files import safe_part
 from . import hometax as H
 from .taxreturn import TaxReturn
 
-Pair = tuple[int, int]
-OK, DIFF, NO_HOME, NO_RET, EMPTY = "일치", "차이", "홈택스 없음", "신고서 없음", "-"
+Vals = tuple                      # 항목 하나의 값들: (공급가액, 세액) · (인원, 지급액, 소득세) · (금액,)
+OK, DIFF, NO_HOME, NO_RET, EMPTY = "일치", "차이", "자료 없음", "신고서 없음", "-"
 WARN, INFO = "확인", "참고"
 
 
@@ -29,6 +29,7 @@ class Item:
     fields: tuple[str, ...]          # 더할 신고서 칸
     by_total: bool = False           # 공급가액+세액 합계로 비교 (홈택스에 합계만 있는 카드 매출)
     help: str = ""
+    only: int = -1                   # 값 하나만 쓰는 항목이면 그 칸 번호
 
 
 ITEMS: list[Item] = [
@@ -43,7 +44,7 @@ ITEMS: list[Item] = [
     Item("p_card", "매입", "신용카드 · 현금영수증 (공제)", (H.CARD_BUY, H.CASH_BUY), ("c_inv", "c_fixed"),
          help="홈택스에서 '공제'로 된 것만 더합니다. 미등록 카드 사용분은 신고서에만 있습니다."),
     Item("bill_buy", "매입", "계산서 (면세)", (H.BILL_BUY,), ("bill_buy",)),
-    Item("prenotice", "세액", "예정고지세액", (), ("prenotice",),
+    Item("prenotice", "세액", "예정고지세액", (), ("prenotice",), only=1,
          help="홈택스에서 확인한 고지세액을 홈택스 세액 칸에 직접 적습니다."),
 ]
 ITEM = {i.key: i for i in ITEMS}
@@ -102,15 +103,16 @@ class Finding:
 @dataclass
 class Line:
     item: Item
-    home: Optional[Pair]
-    ret: Optional[Pair]
+    home: Optional[Vals]
+    ret: Optional[Vals]
     status: str
-    diff: Pair = (0, 0)              # 신고서 − 홈택스
+    diff: Vals = ()                  # 신고서 − 홈택스
     lacking: str = ""                # 아직 넣지 않은 홈택스 자료
 
 
 @dataclass
 class Review:
+    """부가가치세 검토. 다른 세목(forms.py)은 이 클래스를 이어받아 항목과 검산만 바꾼다."""
     period: Period
     home_kinds: dict[str, list[int]] = field(default_factory=dict)   # 종류 → [공급가액, 세액, 건수]
     home_manual: dict[str, list[int]] = field(default_factory=dict)  # 직접 고친 값
@@ -125,6 +127,15 @@ class Review:
     # 저장하지 않음 (프로그램을 켜 둔 동안만): 거래 목록
     files: list[H.HomeFile] = field(default_factory=list)
     txs: list[H.Tx] = field(default_factory=list)
+    auto: dict[str, tuple] = field(default_factory=dict)             # 항목 → (값들, 출처): OFFICE의 다른 기록에서
+
+    tax: ClassVar[str] = "부가가치세"
+    code: ClassVar[str] = "vat"
+    items: ClassVar[list[Item]] = ITEMS
+    names: ClassVar[tuple] = ("공급가액", "세액")
+    source: ClassVar[str] = "홈택스"
+    kind_names: ClassVar[dict] = H.KIND_NAMES
+    zero_ok: ClassVar[bool] = False      # 신고서가 0이고 대조할 자료가 없으면 '자료 없음' 대신 '-'
 
     # ---- 자료 넣기 ----
     def add_home(self, f: H.HomeFile) -> None:
@@ -140,9 +151,8 @@ class Review:
         self.txs = inside
         kinds = {k for f in self.files for k in f.kinds}
         for k in kinds:
-            mine = [t for t in inside if t.kind == k]
-            self.home_kinds[k] = [sum(t.supply for t in mine), sum(t.tax for t in mine), len(mine)]
-            for it in ITEMS:
+            self.home_kinds[k] = self._total([t for t in inside if t.kind == k])
+            for it in self.items:
                 if k in it.kinds:
                     self.home_manual.pop(it.key, None)
         self.home_names = list(dict.fromkeys([n for n in self.home_names if n not in {f.name for f in self.files}]
@@ -153,12 +163,23 @@ class Review:
         outside = [t for t in rows if not p.start <= t.day <= p.end]
         if outside:
             amt = sum(t.supply for t in outside)
-            out.append([WARN, f"신고 기간({p.start:%m/%d}~{p.end:%m/%d}) 밖의 {len(outside)}건(공급가액 {amt:,}원)은 뺐습니다"])
+            out.append([WARN, f"신고 기간({p.start:%m/%d}~{p.end:%m/%d}) 밖의 {len(outside)}건({amt:,}원)은 뺐습니다"])
         for t in inside:
             if t.kind in (H.INV_SALE, H.INV_SALE_ZERO, H.INV_BUY) and t.issued and _late(t.day, t.issued):
                 out.append([WARN, f"발급기한이 지난 세금계산서일 수 있습니다: {_tx(t)} · 발급 {t.issued:%m/%d} "
                                   f"(다음 달 10일 기준, 휴일이면 늦춰짐 · 가산세 확인)"])
         self.data_findings = out
+
+    def _total(self, rows: list[H.Tx]) -> list[int]:
+        return [sum(t.supply for t in rows), sum(t.tax for t in rows), len(rows)]
+
+    def count(self, kind: str) -> int:
+        return self.home_kinds[kind][2]
+
+    def _wrong_period(self, r: TaxReturn) -> str:
+        if r.year and (r.year, r.half) != (self.period.year, self.period.half):
+            return f"신고서는 {r.year}년 {r.half}기입니다. 고른 기간({self.period.label})과 다릅니다"
+        return ""
 
     def set_return(self, r: TaxReturn, biz_no: str) -> None:
         self.ret_values = {k: list(v) for k, v in r.values.items()}
@@ -167,40 +188,45 @@ class Review:
         out: list[list[str]] = []
         if biz_no and biz_no not in r.digits:
             out.append([WARN, "신고서에서 이 거래처의 사업자번호를 찾지 못했습니다. 다른 거래처 신고서가 아닌지 확인하세요"])
-        if r.year and (r.year, r.half) != (self.period.year, self.period.half):
-            out.append([WARN, f"신고서는 {r.year}년 {r.half}기입니다. 고른 기간({self.period.label})과 다릅니다"])
-        miss = [it.title for it in ITEMS if not any(f in r.values for f in it.fields)]
+        if self._wrong_period(r):
+            out.append([WARN, self._wrong_period(r)])
+        miss = [it.title for it in self.items if not any(f in r.values for f in it.fields)]
         if miss:
             out.append([WARN, "신고서에서 읽지 못한 항목이 있습니다. 직접 적어 주세요: " + ", ".join(miss)])
         self.ret_findings = out
 
     # ---- 대조 ----
-    def home_of(self, it: Item) -> Optional[Pair]:
+    def home_of(self, it: Item) -> Optional[Vals]:
         if it.key in self.home_manual:
             return tuple(self.home_manual[it.key])
         got = [self.home_kinds[k] for k in it.kinds if k in self.home_kinds]
-        return (sum(g[0] for g in got), sum(g[1] for g in got)) if got else None
+        if got:
+            return self._sum(got)
+        return tuple(self.auto[it.key][0]) if it.key in self.auto else None
 
-    def ret_of(self, it: Item) -> Optional[Pair]:
+    def _sum(self, got: list) -> Vals:
+        return tuple(sum(g[i] for g in got) for i in range(len(self.names)))
+
+    def ret_of(self, it: Item) -> Optional[Vals]:
         if it.key in self.ret_manual:
             return tuple(self.ret_manual[it.key])
         got = [self.ret_values[f] for f in it.fields if f in self.ret_values]
-        return (sum(g[0] for g in got), sum(g[1] for g in got)) if got else None
+        return self._sum(got) if got else None
 
     def lines(self) -> list[Line]:
         out = []
-        for it in ITEMS:
+        for it in self.items:
             h, r = self.home_of(it), self.ret_of(it)
             lack = "" if it.key in self.home_manual or h is None else \
-                " · ".join(H.KIND_NAMES[k] for k in it.kinds if k not in self.home_kinds)
+                " · ".join(self.kind_names[k] for k in it.kinds if k not in self.home_kinds) if self.home_kinds else ""
             if h is None or r is None:
-                blank = not any(h or r or (0, 0))
-                st = EMPTY if h is None and r is None else (EMPTY if blank and not it.kinds else
+                blank = not any(h or r or ())
+                st = EMPTY if h is None and r is None else (EMPTY if blank and (self.zero_ok or not it.kinds) else
                                                             NO_HOME if h is None else NO_RET)
                 out.append(Line(it, h, r, st, lacking=lack))
                 continue
-            d = (r[0] - h[0], r[1] - h[1])
-            same = abs(sum(d)) <= 10 if it.by_total else d == (0, 0)
+            d = tuple(x - y for x, y in zip(r, h))
+            same = abs(sum(d)) <= 10 if it.by_total else not any(d)
             out.append(Line(it, h, r, OK if same else DIFF, d, lack))
         return out
 
@@ -208,21 +234,26 @@ class Review:
         out: list[Finding] = []
         for ln in self.lines():
             if ln.status == DIFF:
-                side = "신고서가 더 큽니다" if sum(ln.diff) > 0 else "신고서가 더 작습니다"
-                if sum(ln.diff) == 0:
-                    side = "공급가액과 세액이 서로 다르게 나뉘었습니다"
-                txt = f"{ln.item.side} {ln.item.title}: 공급가액 {ln.diff[0]:+,} · 세액 {ln.diff[1]:+,} — {side}"
+                up, down = any(x > 0 for x in ln.diff), any(x < 0 for x in ln.diff)
+                side = "항목마다 크고 작음이 다릅니다" if up and down else \
+                    "신고서가 더 큽니다" if up else "신고서가 더 작습니다"
+                nums = " · ".join(f"{n} {x:+,}" for n, x in zip(self.names, ln.diff) if x)
+                txt = f"{ln.item.side} {ln.item.title}: {nums} — {side}"
                 if ln.lacking:
                     txt += f" (아직 넣지 않은 자료: {ln.lacking})"
                 out.append(Finding(WARN, txt))
                 out += [Finding(INFO, "   " + c) for c in self.candidates(ln)]
         out += [Finding(WARN, t) for t in self.arithmetic(client_type)]
         out += [Finding(*f) for f in self.ret_findings + self.data_findings]
+        out += self.more_findings(client_type)
         return sorted(out, key=lambda f: f.level != WARN and not f.text.startswith("   ")) if out else out
+
+    def more_findings(self, client_type: str) -> list[Finding]:
+        return []
 
     def candidates(self, ln: Line) -> list[str]:
         """차이 금액과 딱 맞는 거래 (빠짐 · 두 번 넣음 · 음수를 양수로 넣음)."""
-        d = ln.diff[0]
+        d = ln.diff[self.names.index("지급액") if "지급액" in self.names else 0]
         rows = [t for t in self.txs if t.kind in ln.item.kinds and t.kind != H.CARD_SALE and t.supply]
         if not d or not rows or ln.item.by_total:
             return []
@@ -291,26 +322,34 @@ def _tx(t: H.Tx) -> str:
     return f"{t.day:%m/%d} {t.partner or t.partner_no} {t.supply:,}원"
 
 
-def _key(client_id: int, year: int, term: str) -> str:
-    return f"review.vat.{client_id}.{year}.{term}"
+def _key(code: str, client_id: int, year: int, term: str) -> str:
+    return f"review.{code}.{client_id}.{year}.{term}"
 
 
-def load(db, client, year: int, term: str) -> Review:
-    raw = db.get_setting(_key(client.id, year, term), "")
+def read(db, code: str, client_id: int, year: int, term: str) -> dict:
+    """저장해 둔 검토 기록 그대로 (없으면 빈 dict)."""
+    raw = db.get_setting(_key(code, client_id, year, term), "")
     try:
-        d = json.loads(raw) if raw else {}
+        return json.loads(raw) if raw else {}
     except ValueError:
-        d = {}
-    six = bool(d.get("six", client.client_type == "개인")) and term.endswith("확정")
-    r = Review(Period(year, term, six))
+        return {}
+
+
+def fill(r: Review, d: dict) -> Review:
     for k in Review._SAVE:
         if k in d:
             setattr(r, k, d[k])
     return r
 
 
+def load(db, client, year: int, term: str) -> Review:
+    d = read(db, "vat", client.id, year, term)
+    six = bool(d.get("six", client.client_type == "개인")) and term.endswith("확정")
+    return fill(Review(Period(year, term, six)), d)
+
+
 def save(db, client_id: int, r: Review) -> None:
-    key = _key(client_id, r.period.year, r.period.term)
+    key = _key(r.code, client_id, r.period.year, r.period.term)
     text = "" if r.is_empty else r.dump()
     if db.get_setting(key, "") != text:
         db.set_setting(key, text)
@@ -332,11 +371,22 @@ def partners(txs: list[H.Tx]) -> list[tuple[str, str, str, int, int, int]]:
             for (k, no), a in sorted(acc.items(), key=lambda x: (order.index(x[0][0]), -x[1][2]))]
 
 
-def find_autofetch(root: str | Path, client_name: str, year: int, term: str) -> list[Path]:
-    """자동 발급 폴더에서 이 거래처·기간의 부가가치세 신고서와 신고자료 (서류마다 가장 최근 것)."""
-    head = f"{safe_part(client_name)}_{catalog.Period(year, vat_term=term).label('vat')}_"
+def find_autofetch(root: str | Path, client_name: str, year: int, term: str, tax: str = "부가가치세") -> list[Path]:
+    """자동 발급 폴더에서 이 거래처·기간의 신고서와 신고자료 (서류마다 가장 최근 것)."""
+    if tax == "부가가치세":
+        label = catalog.Period(year, vat_term=term).label("vat")
+    elif tax == "원천세":
+        if not term.endswith("월"):
+            return []
+        label = catalog.Period(year, int(term[:-1])).label("month")
+    else:
+        label = str(year)
+    head = f"{safe_part(client_name)}_{label}_"
+    # 신고자료 폴더에는 여러 세목이 함께 있으므로 이 세목의 서류 이름만
+    docs = {d.label for d in catalog.DOCS if d.group == catalog.DATA_FOLDER
+            and (d.period == "vat" if tax == "부가가치세" else tax in d.label)}
     best: dict[tuple[str, str], Path] = {}
-    for folder in ("부가가치세", catalog.DATA_FOLDER):
+    for folder in (tax, catalog.DATA_FOLDER):
         base = Path(root) / folder
         if not base.is_dir():
             continue
@@ -344,7 +394,10 @@ def find_autofetch(root: str | Path, client_name: str, year: int, term: str) -> 
             if p.suffix.lower() not in (".pdf", ".xls", ".xlsx", ".csv") or not p.name.startswith(head) \
                     or "납부서" in p.name or "접수증" in p.name:
                 continue
-            k = (folder, p.stem[len(head):].rsplit("_", 1)[0])
+            doc = p.stem[len(head):].rsplit("_", 1)[0]
+            if folder == catalog.DATA_FOLDER and not any(doc.startswith(d) for d in docs):
+                continue
+            k = (folder, doc)
             if k not in best or p.stat().st_mtime > best[k].stat().st_mtime:
                 best[k] = p
     return sorted(best.values())

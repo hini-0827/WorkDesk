@@ -11,7 +11,7 @@ from typing import Optional
 
 from .tables import ReadError, read_tables
 
-Pair = tuple[int, int]
+Pair = tuple[int, ...]
 _DOT = r"[ㆍ·‧・･.,]?"
 
 # (이름, 항목 글자 정규식(띄어쓰기 없음), 몇 번째로 나오는 것, 번호로도 찾기, 세액만 있는 칸)
@@ -52,7 +52,7 @@ class TaxReturn:
     values: dict[str, Pair] = field(default_factory=dict)   # 신고서에 그 칸이 있으면 (비어 있으면 0)
     digits: str = ""                                        # 신고서의 숫자만 (사업자번호 확인용)
     year: int = 0
-    half: int = 0
+    half: int = 0                                           # 부가세: 기 · 원천세: 지급월
 
 
 _NUM = re.compile(r"[-△▲−]?\s?\d[\d,]*")
@@ -160,7 +160,7 @@ def pdf_rows(path: str) -> list[str]:
         raise ReadError("암호가 걸린 PDF입니다. 암호를 풀어 저장한 뒤 넣어 주세요" if locked else "PDF를 열지 못했습니다")
     out: list[str] = []
     try:
-        for pg in range(min(doc.pageCount(), 12)):
+        for pg in range(min(doc.pageCount(), 40)):
             text = doc.getAllText(pg).text()
             words = []
             for m in re.finditer(r"\S+", text):
@@ -181,12 +181,16 @@ def pdf_rows(path: str) -> list[str]:
     return out
 
 
-def parse_file(path: str) -> TaxReturn:
+def file_rows(path: str) -> list[str]:
+    """PDF · 엑셀을 줄(왼쪽→오른쪽 글자) 목록으로."""
     if Path(path).suffix.lower() == ".pdf":
         rows = pdf_rows(path)
         if sum(len(r) for r in rows) < 50:
-            raise ReadError("글자가 없는 그림 PDF라 읽을 수 없습니다. 신고서 칸에 금액을 직접 적어 주세요")
-    else:
-        rows = [" ".join(c for c in r if c) for t in read_tables(path) for r in t]
-        rows = [r for r in rows if r]
-    return parse_rows(rows, Path(path).name)
+            raise ReadError("글자가 없는 그림 PDF라 읽을 수 없습니다. 금액을 직접 적어 주세요")
+        return rows
+    rows = [" ".join(c for c in r if c) for t in read_tables(path) for r in t]
+    return [r for r in rows if r]
+
+
+def parse_file(path: str) -> TaxReturn:
+    return parse_rows(file_rows(path), Path(path).name)

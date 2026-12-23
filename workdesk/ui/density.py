@@ -241,7 +241,7 @@ def _fit(t: QTableWidget, cfg: dict, view: int) -> None:
                 widths[c] = w if pad > 12 else max(10, round(w * 0.75))
                 continue
             head = t.horizontalHeaderItem(c)
-            w = bfm.horizontalAdvance(head.text()) if head is not None else 0
+            w = max(bfm.horizontalAdvance(x) for x in head.text().split("\n")) if head is not None else 0
             a, b = texts.get(c, ("", ""))
             if c == flex:                    # 메모처럼 긴 칸은 모자라면 제목 폭까지 줄어듦 (전체 글자는 마우스를 올리면)
                 if memo:

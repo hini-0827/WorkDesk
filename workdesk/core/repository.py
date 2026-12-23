@@ -419,7 +419,7 @@ class Database:
         with self.conn:
             cur = self.conn.executemany("DELETE FROM clients WHERE id=?", [(i,) for i in ids])
             self.conn.executemany("DELETE FROM meta WHERE key LIKE ?",        # 신고 검토 기록
-                                  [(f"setting.review.vat.{i}.%",) for i in ids])
+                                  [(f"setting.review.{t}.{i}.%",) for i in ids for t in ("vat", "wht", "corp", "inc")])
         return cur.rowcount if cur.rowcount is not None and cur.rowcount >= 0 else len(ids)
 
     def add_clients_bulk(self, items: Iterable[tuple[int, Client]]) -> tuple[int, list[tuple[int, str]]]:

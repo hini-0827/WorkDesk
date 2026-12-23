@@ -14,7 +14,7 @@ from openpyxl import Workbook, load_workbook
 
 from workdesk.core.models import Client
 from workdesk.core.repository import Database
-from workdesk.core.review import excel, hometax as H, taxreturn as T, vat
+from workdesk.core.review import excel, forms as F, hometax as H, taxreturn as T, vat
 from workdesk.core.review.tables import ReadError
 
 try:
@@ -70,6 +70,60 @@ FORM = [
     [("수령명세서 제출분", 40), ("고정자산매입", 200), ("(43)", 290)],
     [("계산서 발급금액", 100), ("(85)", 290), ("0", 500)],
     [("계산서 수취금액", 100), ("(86)", 290), ("300,000", 500)],
+]
+
+
+WHT = [
+    [("[√]원천징수이행상황신고서", 60), ("② 귀속연월 2026년 11월", 380)],
+    [("매월 반기 수정", 60), ("③ 지급연월 2026년 11월", 380)],
+    [("사업자(주민)등록번호", 60), ("123-45-67891", 200)],
+    [("소득자 소득구분", 60), ("코드", 150), ("④인원", 190), ("⑤총지급액", 240), ("⑥소득세 등", 330)],
+    [("간이세액", 80), ("A01", 150), ("3", 200), ("9,000,000", 240), ("150,000", 330)],
+    [("중도퇴사", 80), ("A02", 150), ("1", 200), ("2,000,000", 240), ("△30,000", 330)],
+    [("일용근로", 80), ("A03", 150), ("2", 200), ("1,000,000", 240)],
+    [("가감계", 80), ("A10", 150), ("6", 200), ("12,000,000", 240), ("120,000", 330), ("120,000", 500)],
+    [("사업 매월징수", 80), ("A25", 150), ("2", 200), ("3,000,000", 240), ("90,000", 330)],
+    [("소득 가감계", 80), ("A30", 150), ("2", 200), ("3,000,000", 240), ("90,000", 330), ("90,000", 500)],
+    [("총합계", 80), ("A99", 150), ("8", 200), ("15,000,000", 240), ("210,000", 330), ("50,000", 440), ("160,000", 500)],
+    [("② 환급세액 조정 (단위: 원)", 60)],
+    [("⑫전월미환급세액", 40), ("⑱조정대상 환급세액", 330)],
+    [(t, 40 + i * 48) for i, t in enumerate(["80,000", "0", "80,000", "0", "0", "0", "0", "80,000", "50,000", "30,000", "0"])],
+    [("원천징수의무자는 위의 내용을 제출합니다", 60)],
+]
+
+CORP = [
+    [("사업연도 2026.01.01 ~ 2026.12.31", 40), ("법인세 과세표준 및 세액조정계산서", 200)],
+    [("사업자등록번호 123-45-67891", 40), ("수입금액 ( 500,000,000 )", 300)],
+    [("결산서상 당기순손익", 40), ("01", 150), ("250,000,000", 180), ("감면분 추가납부세액", 300), ("29", 440)],
+    [("익금산입", 40), ("02", 150), ("20,000,000", 180), ("차감납부할세액 (125-132+133)", 300), ("30", 440), ("31,000,000", 470)],
+    [("손금산입", 40), ("03", 150), ("10,000,000", 180), ("양도차익 등기자산", 300), ("31", 440)],
+    [("차가감소득금액 (101+102-103)", 40), ("04", 180), ("260,000,000", 200)],
+    [("기부금한도초과액", 40), ("05", 150)],
+    [("각 사업연도 소득금액", 40), ("06", 150), ("260,000,000", 180), ("과세표준 (135+136)", 300), ("34", 440), ("77,777", 470)],
+    [("이월결손금", 40), ("07", 150), ("10,000,000", 180)],
+    [("과세표준 (112-113)", 40), ("10", 150), ("250,000,000", 180)],
+    [("산출세액", 40), ("12", 150), ("30,000,000", 180)],
+    [("가감계", 40), ("21", 150), ("40,000,000", 180)],
+    [("기납부세액 중간예납세액", 40), ("22", 180), ("8,000,000", 200)],
+    [("수시부과세액", 40), ("23", 150)],
+    [("원천납부세액", 40), ("24", 150), ("1,000,000", 180)],
+    [("소계 (126+127+128+129)", 40), ("26", 180), ("9,000,000", 200)],
+    [("합계 (130+131)", 40), ("28", 150), ("9,000,000", 180)],
+]
+
+INC = [
+    [("( 2026년 귀속)종합소득세ㆍ농어촌특별세 과세표준확정신고 및 납부계산서", 40)],
+    [("종합소득금액", 60), ("⑲", 200), ("60,000,000", 240)],
+    [("소득공제", 60), ("⑳", 200), ("5,000,000", 240)],
+    [("과세표준(⑲-⑳)", 60), ("㉑", 200), ("55,000,000", 240)],
+    [("세율", 60), ("㉒", 200), ("24%", 240)],
+    [("산출세액", 60), ("㉓", 200), ("7,440,000", 240)],
+    [("기납부세액", 60), ("㉜", 200), ("3,000,000", 240)],
+    [("사업자등록번호", 60), ("123-45-67891", 200), ("222-22-22222", 300)],
+    [("⑨ 총수입금액", 60), ("200,000,000", 200), ("100,000,000", 300)],
+    [("⑩ 필요경비", 60), ("150,000,000", 200), ("90,000,000", 300)],
+    [("중간예납세액", 60), ("①", 200), ("2,000,000", 240)],
+    [("기납부세액 합계", 60), ("⑪", 200), ("3,000,000", 240)],
 ]
 
 
@@ -176,7 +230,7 @@ class ReviewTest(unittest.TestCase):
     def test_return_pdf(self):
         self.check_return(T.parse_file(self.pdf()))
 
-    def pdf(self):
+    def pdf(self, form=FORM):
         from PySide6.QtCore import QMarginsF, QPointF
         from PySide6.QtGui import QFont, QFontDatabase, QPainter, QPageSize, QPdfWriter
         QApplication.instance() or QApplication([])
@@ -193,8 +247,11 @@ class ReviewTest(unittest.TestCase):
         f = QFont(fam)
         f.setPixelSize(9)
         p.setFont(f)
-        cells = [(x, 50 + i * 20, t) for i, r in enumerate(FORM) for t, x in r]
+        cells = [(x, 50 + i * 20, t) for i, r in enumerate(form) for t, x in r]
         for x, y, t in sorted(cells):                 # 화면 순서와 다르게(칸 단위로) 그려도 읽혀야 함
+            if len(t) == 3 and t[0] == "A":           # Qt PDF 쓰기는 'A01'의 숫자 글자 정보를 잘못 넣어 나눠 그림
+                p.drawText(QPointF(x, y), "A")
+                x, t = x + p.fontMetrics().horizontalAdvance("A"), t[1:]
             p.drawText(QPointF(x, y), t)
         p.end()
         return path
@@ -237,6 +294,122 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(db.get_setting(f"review.vat.{cid}.2026.2기 확정"), "")
         db.close()
 
+    def read_form(self, form):
+        # 글자 줄로 읽은 값과 (한글 글꼴이 있으면) PDF에서 읽은 줄이 같은 결과인지 함께 점검
+        out = [[" ".join(t for t, _x in r) for r in form]]
+        if HAVE_QT:
+            try:
+                out.append(T.pdf_rows(self.pdf(form)))
+            except unittest.SkipTest:
+                pass
+        return out
+
+    def client(self, **kw):
+        db = Database(str(self.dir / "f.db"))
+        db.set_password("test-pass-1")
+        cid = db.add_client(Client(code="1", biz_no=BIZ, name="가나상사", rep_name="홍", **kw))
+        self.addCleanup(db.close)
+        return db, db.get_client(cid)
+
+    def test_wht(self):
+        for rows in self.read_form(WHT):
+            r = F.parse_wht(rows)
+            self.assertEqual(r.values["A01"], (3, 9_000_000, 150_000))
+            self.assertEqual(r.values["A02"], (1, 2_000_000, -30_000))
+            self.assertEqual(r.values["A03"], (2, 1_000_000, 0))
+            self.assertEqual(r.values["A99"], (8, 15_000_000, 210_000))
+            self.assertEqual(r.values["X12"][2], 80_000)
+            self.assertEqual(r.values["X20"][2], 30_000)
+            self.assertEqual((r.year, r.half), (2026, 11))
+        db, c = self.client(client_type="법인", wht_type="당월")
+        from workdesk.core.models import FilingRecord, FilingTarget
+        tid = db.save_filing_target(FilingTarget(tax="원천세", client_id=c.id))
+        db.save_filing_record(FilingRecord(target_id=tid, month="2026-12", kinds=["근로", "사업", "기타"]))
+        rv = F.load(db, c, "원천세", 2026, "11월")
+        F.link(db, c, rv)
+        head = ["성명", "주민등록번호", "지급연월", "지급액", "소득세", "지방소득세"]
+        F.add_file(rv, write_xlsx(self.dir / "11월 사업소득.xlsx", head, [
+            ["김", "900101-1000001", "2026-11", "2,000,000", "60,000", "6,000"],
+            ["이", "900101-1000002", "2026-11", "500,000", "15,000", "1,500"],
+            ["이", "900101-1000002", "2026-11", "300,000", "9,000", "900"],
+            ["박", "900101-1000003", "2026-10", "900,000", "27,000", "2,700"],
+            ["합계", "", "", "3,700,000", "111,000", "11,100"]]), BIZ)
+        self.assertEqual(rv.home_kinds[F.BIZ], [2, 2_800_000, 84_000])
+        with self.assertRaises(ReadError):
+            F.add_file(rv, write_xlsx(self.dir / "자료.xlsx", head, [["김", "1", "2026-11", 1, 1, 0]]), BIZ)
+        rv.set_return(F.parse_wht(self.read_form(WHT)[0], "신고서.pdf"), BIZ)
+        by = {x.item.key: x for x in rv.lines()}
+        self.assertEqual((by["A30"].status, by["A30"].diff), (vat.DIFF, (0, 200_000, 6_000)))
+        self.assertEqual(by["A50"].status, vat.EMPTY)
+        texts = [f.text for f in rv.findings("법인")]
+        self.assertTrue(any("‘기타’" in t for t in texts), texts)
+        self.assertTrue(any("일용 소득이 있는데" in t for t in texts))
+        self.assertFalse(any("검산" in t for t in texts), texts)
+        self.assertTrue(any("21,000원" in t for t in texts))
+        vat.save(db, c.id, rv)
+        self.assertNotIn("900101", db.get_setting(f"review.wht.{c.id}.2026.11월"))      # 주민번호는 남기지 않음
+        nxt = F.load(db, c, "원천세", 2026, "12월")
+        F.link(db, c, nxt)
+        self.assertEqual(nxt.home_of(nxt.items[-1]), (0, 0, 30_000))
+        excel.export(str(self.dir / "w.xlsx"), c, rv)
+        rv.ret_values["A99"] = [8, 15_000_000, 999]
+        self.assertTrue(any("총합계(A99) 소득세" in t for t in rv.arithmetic()))
+        db.delete_clients([c.id])
+        self.assertEqual(db.get_setting(f"review.wht.{c.id}.2026.11월"), "")
+
+    def test_corp(self):
+        for rows in self.read_form(CORP):
+            v = F.parse_corp(rows).values
+            want = dict(net=250_000_000, adj=260_000_000, income=260_000_000, loss=10_000_000, base=250_000_000,
+                        calc=30_000_000, due=40_000_000, mid=8_000_000, wh=1_000_000, pre=9_000_000,
+                        pay=31_000_000, rev=500_000_000, don=0)
+            self.assertEqual({k: v[k][0] for k in want}, want)
+        db, c = self.client(client_type="법인")
+        from workdesk.core.models import FilingRecord, FilingTarget
+        tid = db.save_filing_target(FilingTarget(tax="법인세", client_id=c.id))
+        db.save_filing_record(FilingRecord(target_id=tid, month="2026-MID", pay_amount=7_000_000))
+        for term in ("1기 예정", "1기 확정", "2기 예정", "2기 확정"):
+            x = vat.load(db, c, 2026, term)
+            x.ret_values = {"s_sum": [125_000_000, 12_500_000]}
+            vat.save(db, c.id, x)
+        rv = F.load(db, c, "법인세", 2026, F.REG)
+        F.link(db, c, rv)
+        rv.set_return(F.parse_corp(self.read_form(CORP)[0]), BIZ)
+        by = {x.item.key: x for x in rv.lines()}
+        self.assertEqual(by["rev"].status, vat.OK)
+        self.assertEqual((by["mid"].status, by["mid"].diff), (vat.DIFF, (1_000_000,)))
+        self.assertEqual(by["wh"].status, vat.NO_HOME)
+        self.assertFalse([t.text for t in rv.findings("법인") if "검산" in t.text or "산출세액" in t.text])
+        rv.ret_values["calc"] = [27_500_000]                              # 2025년까지의 세율로 계산한 경우
+        self.assertTrue(any("30,000,000원과 다릅니다" in f.text for f in rv.findings("법인")))
+        self.assertEqual(F.corp_tax(2025, 500_000_000), 75_000_000)
+        excel.export(str(self.dir / "c.xlsx"), c, rv)
+        x = vat.load(db, c, 2026, "1기 예정")
+        x.ret_values = {}
+        vat.save(db, c.id, x)
+        self.assertIsNone(F.vat_year(db, c.id, 2026))                     # 빠진 기간이 있으면 채우지 않음
+
+    def test_income(self):
+        for rows in self.read_form(INC):
+            r = F.parse_income(rows)
+            self.assertEqual({k: v[0] for k, v in r.values.items()},
+                             dict(income=60_000_000, ded=5_000_000, base=55_000_000, calc=7_440_000, pre=3_000_000,
+                                  rev=300_000_000, mid=2_000_000, wh=1_000_000))
+            self.assertEqual(r.year, 2026)
+        self.assertEqual(F.income_tax(50_000_000), 6_240_000)
+        db, c = self.client(client_type="개인")
+        rv = F.load(db, c, "종합소득세", 2026, F.REG)
+        F.link(db, c, rv)
+        F.add_file(rv, write_xlsx(self.dir / "도움.xlsx", ["종합소득세 신고도움 서비스"],
+                                  [["수입금액 총계", "310,000,000"], ["중간예납세액", "2,000,000"]]), BIZ)
+        F.add_file(rv, write_xlsx(self.dir / "신고서.xlsx", ["신고서"], [[t for t, _ in r] for r in INC]), BIZ)
+        by = {x.item.key: x for x in rv.lines()}
+        self.assertEqual((by["rev"].status, by["rev"].diff), (vat.DIFF, (-10_000_000,)))
+        self.assertEqual((by["mid"].status, by["wh"].status), (vat.OK, vat.NO_HOME))
+        self.assertFalse([f.text for f in rv.findings("개인") if "검산" in f.text or "산출세액" in f.text])
+        with self.assertRaises(ReadError):
+            F.add_file(rv, write_xlsx(self.dir / "x.xlsx", ["가", "나"], [["1", "2"]]), BIZ)
+
     def test_term_and_autofetch(self):
         self.assertEqual(vat.current_term(date(2027, 1, 10)), (2026, "2기 확정"))
         self.assertEqual(vat.current_term(date(2026, 12, 23)), (2026, "2기 확정"))
@@ -272,14 +445,14 @@ class ReviewTest(unittest.TestCase):
             ret = write_xlsx(self.dir / "ret.xlsx", ["신고서"], [[t for t, _ in r] for r in FORM])
             failed = pg.add_files([self.sales(), ret, str(bad)])
             self.assertEqual(len(failed), 1)
-            self.assertEqual(pg.table.item(0, P.C_ST).text(), vat.DIFF)
+            self.assertEqual(pg.table.item(0, pg.c_status).text(), vat.DIFF)
             row = [i.key for i in vat.ITEMS].index("p_inv")
-            pg.table.item(row, P.C_HS).setText("2,000,000")
+            pg.table.item(row, P.C_HOME).setText("2,000,000")
             app.processEvents()
-            pg.table.item(row, P.C_HT).setText("200000")
+            pg.table.item(row, P.C_HOME + 1).setText("200000")
             app.processEvents()
-            self.assertEqual(pg.table.item(row, P.C_ST).text(), vat.OK)
-            pg.table.item(row, P.C_NOTE).setText("종이 1장")
+            self.assertEqual(pg.table.item(row, pg.c_status).text(), vat.OK)
+            pg.table.item(row, pg.c_note).setText("종이 1장")
             app.processEvents()
             back = vat.load(db, db.get_client(cid), 2026, "2기 확정")
             self.assertEqual(back.notes["p_inv"], "종이 1장")
@@ -298,6 +471,19 @@ class ReviewTest(unittest.TestCase):
                 pg.grab().save(os.environ["REVIEW_SHOT"] + ".small.png")
             pg.six.setChecked(True)
             self.assertEqual(pg.review.home_kinds[H.INV_SALE][0], 12_700_000)
+            for tax in F.TAXES[1:] + F.TAXES[:1]:                       # 세목을 바꾸면 표의 칸도 바뀜
+                pg.tax_seg.set_value(tax)
+                pg._change_tax()
+                self.assertEqual(pg.table.columnCount(), 5 + 3 * len(F.CLASSES[tax].names))
+                self.assertEqual(pg.table.rowCount(), len(F.CLASSES[tax].items))
+                pg.table.item(0, pg.c_ret).setText("5")
+                app.processEvents()
+                self.assertEqual(pg.review.ret_manual[pg.review.items[0].key][0], 5)
+                if os.environ.get("REVIEW_SHOT"):
+                    for w, h in ((1240, 860), (890, 580)):
+                        pg.resize(w, h)
+                        app.processEvents()
+                        pg.grab().save(f"{os.environ['REVIEW_SHOT']}.{pg.review.code}{w}.png")
             pg.deleteLater()
         finally:
             QMessageBox.warning = old

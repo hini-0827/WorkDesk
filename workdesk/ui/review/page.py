@@ -1,4 +1,4 @@
-"""신고 검토 탭: 홈택스 자료와 부가가치세 신고서를 넣으면 항목별로 대조한다."""
+"""신고 검토 탭: 대조할 자료와 신고서(부가세 · 원천세 · 법인세 · 종소세)를 넣으면 항목별로 대조한다."""
 from __future__ import annotations
 
 import os
@@ -13,15 +13,19 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QFile
                                QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from ...core.autofetch.catalog import VAT_TERMS
-from ...core.review import excel, hometax, taxreturn, vat
+from ...core.review import excel, forms, hometax, vat
 from ...core.review.tables import ReadError
 from ...core.storage import load_config
 from .. import density, icons, theme
 from ..widgets import AppContext, BasePage, Card, CenterCheckDelegate, CenterCombo, ClientPicker, Segment, hint, label
 
-COLS = ["확인", "구분", "항목", "홈택스\n공급가액", "홈택스\n세액", "신고서\n공급가액", "신고서\n세액",
-        "차이\n공급가액", "차이\n세액", "결과", "메모"]
-C_CHECK, C_SIDE, C_TITLE, C_HS, C_HT, C_RS, C_RT, C_DS, C_DT, C_ST, C_NOTE = range(len(COLS))
+C_CHECK, C_SIDE, C_TITLE, C_HOME = range(4)      # 그 뒤로 자료 · 신고서 · 차이 칸이 세목의 값 수만큼, 결과, 메모
+HINTS = {
+    "부가가치세": ("일반과세자", "홈택스 엑셀을 넣거나 끌어다 놓으세요"),
+    "원천세": ("원천징수이행상황신고서", "급여대장 · 지급명세서 엑셀을 넣거나 끌어다 놓으세요 (파일 이름에 근로 · 일용 · 사업소득 등)"),
+    "법인세": ("정기신고", "금액을 직접 적거나 신고도움서비스 PDF를 넣으세요"),
+    "종합소득세": ("정기신고", "신고도움서비스 PDF를 넣거나 금액을 직접 적으세요"),
+}
 EXTS = (".pdf", ".xls", ".xlsx", ".csv")
 
 
@@ -35,6 +39,7 @@ class ReviewPage(BasePage):
         self.client = None
         self._cache: dict[tuple, vat.Review] = {}      # 켜 둔 동안 거래 목록까지 기억
         self._loading = False
+        self._periods: dict[str, tuple] = {}           # 세목마다 마지막에 고른 기간
 
         root = QVBoxLayout(self)
         root.setContentsMargins(28, 22, 28, 18)
@@ -43,7 +48,13 @@ class ReviewPage(BasePage):
         top = QHBoxLayout()
         top.addWidget(label("신고 검토", "pageTitle"))
         top.addSpacing(10)
-        top.addWidget(label("부가가치세 · 일반과세자", "sub"), 0, Qt.AlignmentFlag.AlignBottom)
+        self.tax_seg = Segment(forms.TAXES, forms.TAXES[0])
+        self.tax_seg.changed.connect(lambda _t: self._change_tax())
+        top.addWidget(self.tax_seg)
+        top.addSpacing(8)
+        self.sub = hint("", "sub")
+        self.sub.setWordWrap(False)
+        top.addWidget(self.sub)
         top.addStretch(1)
         self.reset_btn = self._button("비우기", "trash", self.reset, "이 거래처 · 기간의 검토 내용을 지웁니다")
         self.excel_btn = self._button("엑셀로 저장", "download", lambda: self.export_excel(),
@@ -67,6 +78,11 @@ class ReviewPage(BasePage):
         self.term = Segment(VAT_TERMS, term)
         self.term.changed.connect(lambda _t: self._open())
         sel.addWidget(self.term)
+        self.wterm = CenterCombo([f"{t} 지급분" for t in forms.WHT_TERMS])
+        self.wterm.setMinimumWidth(130)
+        self.wterm.setToolTip("급여 등을 지급한 달 (신고는 다음 달 10일). 반기 신고 거래처는 상반기 · 하반기를 고르세요")
+        self.wterm.currentIndexChanged.connect(lambda _i: self._open())
+        sel.addWidget(self.wterm)
         self.six = QCheckBox("6개월 전체")
         self.six.setToolTip("예정신고를 하지 않고 확정신고 때 6개월을 한꺼번에 신고하는 경우 (개인 · 예정고지 대상 법인)")
         self.six.toggled.connect(self._on_six)
@@ -97,10 +113,9 @@ class ReviewPage(BasePage):
         files.body.addLayout(fr)
         root.addWidget(files)
 
-        split = QSplitter(Qt.Orientation.Vertical)
+        self.split = split = QSplitter(Qt.Orientation.Vertical)
         split.setChildrenCollapsible(False)
-        self.table = QTableWidget(0, len(COLS))
-        self.table.setHorizontalHeaderLabels(COLS)
+        self.table = QTableWidget(0, 0)
         self.table.verticalHeader().hide()
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.DoubleClicked
@@ -108,12 +123,11 @@ class ReviewPage(BasePage):
         self.table.setItemDelegateForColumn(C_CHECK, CenterCheckDelegate(self.table))
         hh = self.table.horizontalHeader()
         hh.setHighlightSections(False)
-        density.setup_fit(self.table, C_TITLE, fixed={C_CHECK: 48}, flex=C_NOTE,
-                          uniform=(C_HS, C_HT, C_RS, C_RT, C_DS, C_DT))
         self.table.itemChanged.connect(self._on_edit)
         tc = Card(margins=(10, 8, 10, 8), spacing=4)
         tc.body.addWidget(self.table)
-        tc.body.addWidget(hint("차이 = 신고서 − 홈택스 · 금액과 메모는 두 번 눌러 고칩니다"))
+        self.foot = hint("")
+        tc.body.addWidget(self.foot)
         split.addWidget(tc)
 
         fc = Card(margins=(16, 12, 16, 12), spacing=6)
@@ -121,6 +135,7 @@ class ReviewPage(BasePage):
         fc.body.addWidget(self.find_title)
         self.find_list = QListWidget()
         self.find_list.setWordWrap(True)
+        self.find_list.setMinimumHeight(36)
         self.find_list.setSelectionMode(QAbstractItemView.SelectionMode.NoSelection)
         self.find_list.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.find_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -129,10 +144,12 @@ class ReviewPage(BasePage):
         split.addWidget(fc)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
+        self._split_moved = False
+        split.splitterMoved.connect(lambda *_a: setattr(self, "_split_moved", True))
         root.addWidget(split, 1)
 
         ctx.clients_changed.connect(self._clients_changed)
-        self._open()
+        self._change_tax()
 
     def _button(self, text: str, icon: str, fn, tip: str) -> QPushButton:
         b = QPushButton(" " + text)
@@ -148,6 +165,63 @@ class ReviewPage(BasePage):
             QTimer.singleShot(0, self.refresh)
 
     # ---- 거래처 · 기간 ----
+    @property
+    def tax(self) -> str:
+        return self.tax_seg.value()
+
+    @property
+    def n(self) -> int:
+        """세목마다 다른 값 칸 수 (공급가액 · 세액 = 2, 인원 · 지급액 · 소득세 = 3, 금액 = 1)."""
+        return len(forms.CLASSES[self.tax].names)
+
+    @property
+    def c_ret(self) -> int:
+        return C_HOME + self.n
+
+    @property
+    def c_diff(self) -> int:
+        return C_HOME + 2 * self.n
+
+    @property
+    def c_status(self) -> int:
+        return C_HOME + 3 * self.n
+
+    @property
+    def c_note(self) -> int:
+        return self.c_status + 1
+
+    def term_value(self) -> str:
+        if self.tax == "부가가치세":
+            return self.term.value()
+        return self.wterm.currentText().split()[0] if self.tax == "원천세" else forms.REG
+
+    def _change_tax(self) -> None:
+        """세목 단추: 기간 고르는 칸과 표의 칸을 그 세목에 맞춘다."""
+        self._loading = True
+        cls = forms.CLASSES[self.tax]
+        vat_on, wht_on = self.tax == "부가가치세", self.tax == "원천세"
+        self.sub.setText(HINTS[self.tax][0])
+        self.foot.setText(f"차이 = 신고서 − {cls.source} · 금액과 메모는 두 번 눌러 고칩니다")
+        self.term.setVisible(vat_on)
+        self.six.setVisible(vat_on)
+        self.wterm.setVisible(wht_on)
+        y, term = self._periods.get(self.tax) or forms.default_year_term(self.tax, date.today())
+        self.year.setCurrentText(f"{y}년")
+        if wht_on:
+            self.wterm.setCurrentText(f"{term} 지급분")
+        t = self.table
+        t._fit = None                                  # 칸 수를 바꾸는 동안 옛 칸 배치로 다시 맞추지 않게
+        t.clear()
+        t.setRowCount(0)
+        heads = ["확인", "구분", "항목"] + [f"{g}\n{n}" for g in (cls.source, "신고서", "차이") for n in cls.names] + \
+            ["결과", "메모"]
+        t.setColumnCount(len(heads))
+        t.setHorizontalHeaderLabels(heads)
+        density.setup_fit(t, C_TITLE, fixed={C_CHECK: 48}, flex=self.c_note,
+                          uniform=tuple(c for c in range(C_HOME, self.c_status) if cls.names[(c - C_HOME) % self.n] != "인원"))
+        self._loading = False
+        self._open()
+
     def year_value(self) -> int:
         return int(self.year.currentText()[:4])
 
@@ -160,16 +234,23 @@ class ReviewPage(BasePage):
         self.picker.reload()
         self._open()
 
+    def _cache_key(self) -> tuple:
+        return self.client.id, self.tax, self.year_value(), self.term_value()
+
     def _open(self) -> None:
+        if self._loading:
+            return
+        self._periods[self.tax] = (self.year_value(), self.term_value())
         cid = self.picker.selected_id()
         self.client = self.ctx.db.get_client(cid) if cid is not None else None
         if self.client is None:
             self.review = None
         else:
-            k = (cid, self.year_value(), self.term.value())
+            k = self._cache_key()
             if k not in self._cache:
-                self._cache[k] = vat.load(self.ctx.db, self.client, k[1], k[2])
+                self._cache[k] = forms.load(self.ctx.db, self.client, self.tax, k[2], k[3])
             self.review = self._cache[k]
+            forms.link(self.ctx.db, self.client, self.review)
         self.refresh()
 
     def _on_six(self, on: bool) -> None:
@@ -195,8 +276,8 @@ class ReviewPage(BasePage):
             return
         start = ReviewPage._last_dir or QStandardPaths.writableLocation(
             QStandardPaths.StandardLocation.DownloadLocation) or os.path.expanduser("~")
-        paths, _ = QFileDialog.getOpenFileNames(self, "홈택스 자료 · 신고서 넣기", start,
-                                                "홈택스 자료 · 신고서 (*.pdf *.xls *.xlsx *.csv)")
+        paths, _ = QFileDialog.getOpenFileNames(self, f"{self.tax} 자료 · 신고서 넣기", start,
+                                                "자료 · 신고서 (*.pdf *.xls *.xlsx *.csv)")
         if paths:
             ReviewPage._last_dir = os.path.dirname(paths[0])
             self.add_files(paths)
@@ -205,7 +286,7 @@ class ReviewPage(BasePage):
         if not self._need_client():
             return
         base = load_config().get("autofetch_root") or str(Path(self.ctx.db.path).parent / "자동발급")
-        found = vat.find_autofetch(base, self.client.name, self.year_value(), self.term.value())
+        found = vat.find_autofetch(base, self.client.name, self.year_value(), self.term_value(), self.tax)
         if not found:
             QMessageBox.information(self, "신고 검토", "자동 발급 폴더에 이 거래처 · 기간의 신고서나 신고자료가 없습니다.\n"
                                     f"{base}")
@@ -227,7 +308,7 @@ class ReviewPage(BasePage):
         try:
             for p in paths:
                 try:
-                    self._add_one(p)
+                    forms.add_file(self.review, p, self.client.biz_no)
                 except ReadError as e:
                     failed.append(f"{os.path.basename(p)}\n   {e}")
                 except Exception as e:  # noqa: BLE001 - 파일 하나가 이상해도 나머지는 넣는다
@@ -238,20 +319,6 @@ class ReviewPage(BasePage):
         if failed:
             QMessageBox.warning(self, "신고 검토", "넣지 못한 파일이 있습니다.\n\n" + "\n\n".join(failed))
         return failed
-
-    def _add_one(self, path: str) -> None:
-        biz = self.client.biz_no
-        if path.lower().endswith(".pdf"):
-            self.review.set_return(taxreturn.parse_file(path), biz)
-            return
-        try:
-            self.review.add_home(hometax.parse_file(path, biz))
-        except ReadError as first:
-            try:
-                ret = taxreturn.parse_file(path)      # 신고서를 엑셀로 저장한 경우
-            except ReadError:
-                raise first from None
-            self.review.set_return(ret, biz)
 
     def dragEnterEvent(self, e):
         if any(u.toLocalFile().lower().endswith(EXTS) for u in e.mimeData().urls()):
@@ -265,11 +332,11 @@ class ReviewPage(BasePage):
     def reset(self) -> None:
         if self.client is None or self.review is None or self.review.is_empty:
             return
-        if QMessageBox.question(self, "신고 검토", f"{self.client.name} · {self.review.period.label}\n"
+        if QMessageBox.question(self, "신고 검토", f"{self.client.name} · {self.tax} {self.review.period.label}\n"
                                 "검토 내용(금액 · 확인 · 메모)을 지울까요?") != QMessageBox.StandardButton.Yes:
             return
-        k = (self.client.id, self.year_value(), self.term.value())
-        self.review = self._cache[k] = vat.Review(self.review.period)
+        self.review = self._cache[self._cache_key()] = forms.blank(self.review)
+        forms.link(self.ctx.db, self.client, self.review)
         self._save()
 
     # ---- 화면 ----
@@ -277,23 +344,40 @@ class ReviewPage(BasePage):
         r = self.review
         self._loading = True
         try:
-            final = self.term.value().endswith("확정")
+            final = self.tax == "부가가치세" and self.term.value().endswith("확정")
             self.six.setEnabled(r is not None and final)
             self.six.setChecked(bool(r and r.period.six))
             for b in (self.reset_btn, self.excel_btn, self.auto_btn, self.add_btn):
                 b.setEnabled(r is not None)
-            self.home_lb.setText("홈택스 자료:  " + (self._home_text(r) if r else "거래처를 고르세요"))
+            self.home_lb.setText("대조 자료:  " + (self._home_text(r) if r else "거래처를 고르세요"))
             self.ret_lb.setText("신고서:  " + ((r.ret_name or "아직 없음 — PDF 또는 엑셀을 넣거나 끌어다 놓으세요") if r else "-"))
             self._fill_table(r)
             self._fill_findings(r)
+            self._share_height()
         finally:
             self._loading = False
+
+    def _share_height(self) -> None:
+        """표의 모든 줄이 보이게 높이를 먼저 주고, 남는 높이를 확인할 점에 (직접 나눈 뒤에는 그대로)."""
+        total = sum(self.split.sizes())
+        if self._split_moved or total <= 0:
+            return
+        t = self.table
+        need = t.horizontalHeader().sizeHint().height() + t.rowCount() * t.verticalHeader().defaultSectionSize() + \
+            density.pick(52, 46, 24)
+        top = min(need, total - density.pick(150, 120, 76))
+        self.split.setSizes([top, total - top])
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        QTimer.singleShot(0, self._share_height)
 
     @staticmethod
     def _home_text(r: vat.Review) -> str:
         if not r.home_kinds:
-            return "아직 없음 — 홈택스 엑셀을 넣거나 끌어다 놓으세요"
-        return " · ".join(f"{name} {r.home_kinds[k][2]}건" for k, name in hometax.KIND_NAMES.items()
+            return "아직 없음 — " + HINTS[r.tax][1]
+        unit = {"부가가치세": "{}건", "원천세": "{}명"}.get(r.tax, "")
+        return " · ".join(f"{name} {unit.format(r.count(k))}".strip() for k, name in r.kind_names.items()
                           if k in r.home_kinds)
 
     def _fill_table(self, r: Optional[vat.Review]) -> None:
@@ -329,22 +413,26 @@ class ReviewPage(BasePage):
             put(C_SIDE, ln.item.side)
             put(C_TITLE, ln.item.title, Qt.AlignmentFlag.AlignLeft, tip=ln.item.help)
             right = Qt.AlignmentFlag.AlignRight
-            for col, pair, manual in ((C_HS, ln.home, r.home_manual), (C_RS, ln.ret, r.ret_manual)):
-                for j in (0, 1):
-                    if key == "prenotice" and j == 0:
-                        put(col, "")
+            for col, pair, manual in ((C_HOME, ln.home, r.home_manual), (self.c_ret, ln.ret, r.ret_manual)):
+                for j in range(self.n):
+                    if ln.item.only not in (-1, j):
+                        put(col + j, "")
                         continue
                     by_hand = key in manual
+                    tip = "직접 적은 금액" if by_hand else ""
+                    if col == C_HOME and not by_hand and key in r.auto and \
+                            not any(k in r.home_kinds for k in ln.item.kinds):
+                        tip = "자동으로 가져옴: " + r.auto[key][1]
                     put(col + j, "" if pair is None else f"{pair[j]:,}", right, True,
-                        theme.PRIMARY if by_hand else "", tip="직접 적은 금액" if by_hand else "")
+                        theme.PRIMARY if by_hand else "", tip=tip)
             diff = ln.status == vat.DIFF
             known = ln.home is not None and ln.ret is not None
-            for j in (0, 1):
-                put(C_DS + j, f"{ln.diff[j]:+,}" if known and ln.diff[j] else "", right,
+            for j in range(self.n):
+                put(self.c_diff + j, f"{ln.diff[j]:+,}" if known and ln.diff[j] else "", right,
                     color=theme.DANGER if diff else theme.TEXT_SUB, b=diff)
-            put(C_ST, ln.status, color=colors.get(ln.status, theme.TEXT_SUB), b=ln.status in colors,
+            put(self.c_status, ln.status, color=colors.get(ln.status, theme.TEXT_SUB), b=ln.status in colors,
                 tip=f"아직 넣지 않은 자료: {ln.lacking}" if ln.lacking else "")
-            put(C_NOTE, r.notes.get(key, ""), Qt.AlignmentFlag.AlignLeft, True, tip=r.notes.get(key, ""))
+            put(self.c_note, r.notes.get(key, ""), Qt.AlignmentFlag.AlignLeft, True, tip=r.notes.get(key, ""))
         density.refit(t)
 
     def _fill_findings(self, r: Optional[vat.Review]) -> None:
@@ -353,7 +441,7 @@ class ReviewPage(BasePage):
         n = sum(1 for f in found if f.level == vat.WARN)
         self.find_title.setText(f"확인할 점 {n}건" if n else "확인할 점")
         if r and not found:
-            self.find_list.addItem("홈택스 자료와 신고서를 넣으면 차이와 확인할 점이 여기에 나옵니다."
+            self.find_list.addItem("대조할 자료와 신고서를 넣으면 차이와 확인할 점이 여기에 나옵니다."
                                    if r.is_empty else "넣은 자료에서는 확인할 점이 없습니다.")
         for f in found:
             sub = f.text.startswith(" ")
@@ -369,22 +457,22 @@ class ReviewPage(BasePage):
         if col == C_CHECK:
             on = it.checkState() == Qt.CheckState.Checked
             r.checked = [k for k in r.checked if k != key] + ([key] if on else [])
-        elif col == C_NOTE:
+        elif col == self.c_note:
             if it.text().strip():
                 r.notes[key] = it.text().strip()
             else:
                 r.notes.pop(key, None)
-        elif col in (C_HS, C_HT, C_RS, C_RT):
-            home = col in (C_HS, C_HT)
-            store, cur = (r.home_manual, r.home_of(vat.ITEM[key])) if home else (r.ret_manual, r.ret_of(vat.ITEM[key]))
-            j = col - (C_HS if home else C_RS)
-            other = self.table.item(it.row(), col + (1 if j == 0 else -1)).text()
-            if not it.text().strip() and (not other.strip() or key == "prenotice"):
-                store.pop(key, None)                      # 두 칸을 다 지우면 파일에서 읽은 값으로
+        elif C_HOME <= col < self.c_diff:
+            home = col < self.c_ret
+            first = C_HOME if home else self.c_ret
+            item = next(x for x in r.items if x.key == key)
+            store, cur = (r.home_manual, r.home_of(item)) if home else (r.ret_manual, r.ret_of(item))
+            if not any(self.table.item(it.row(), first + j).text().strip() for j in range(self.n)):
+                store.pop(key, None)                      # 그 항목 칸을 다 지우면 파일에서 읽은 값으로
             else:
-                pair = list(cur or (0, 0))
-                pair[j] = hometax.to_int(it.text())
-                store[key] = pair
+                vals = list(cur or (0,) * self.n)
+                vals[col - first] = hometax.to_int(it.text())
+                store[key] = vals
         vat.save(self.ctx.db, self.client.id, r)
         QTimer.singleShot(0, self.refresh)       # 편집 중인 칸을 지우지 않도록 편집이 끝난 뒤 다시 그림
 
@@ -396,7 +484,8 @@ class ReviewPage(BasePage):
         if ask:
             from ...core.autofetch.files import safe_part
             p = self.review.period
-            name = f"{safe_part(self.client.name)}_{p.year}_{p.term.replace(' ', '')}_부가가치세 신고 검토.xlsx"
+            term = "" if p.term == forms.REG else f"_{p.term.replace(' ', '')}"
+            name = f"{safe_part(self.client.name)}_{p.year}{term}_{self.tax} 신고 검토.xlsx"
             start = ReviewPage._last_dir or QStandardPaths.writableLocation(
                 QStandardPaths.StandardLocation.DocumentsLocation) or os.path.expanduser("~")
             path, _ = QFileDialog.getSaveFileName(self, "신고 검토 엑셀로 저장", os.path.join(start, name),

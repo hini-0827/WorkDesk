@@ -20,6 +20,12 @@ except ImportError:  # pragma: no cover
     HAVE_QT = False
 
 
+def has_hangul_font() -> bool:
+    """빌드 서버에는 한글 글꼴이 없어 글자가 네모(□) 폭으로 재어진다 → 그때는 표 폭 점검만 건너뜀."""
+    from PySide6.QtGui import QFontDatabase
+    return bool(QFontDatabase.families(QFontDatabase.WritingSystem.Korean))
+
+
 @unittest.skipUnless(HAVE_QT, "PySide6 not installed")
 class UiSmokeTest(unittest.TestCase):
     @classmethod
@@ -90,12 +96,18 @@ class UiSmokeTest(unittest.TestCase):
             for _ in range(5):
                 self.app.processEvents()
             self.assertEqual((win.width(), win.height()), (density.MIN_W, density.MIN_H))
+            if hasattr(page, "tax_seg"):              # 신고 검토: 칸이 가장 많은 원천세로
+                page.tax_seg.set_value("원천세")
+                page._change_tax()
+                page.picker.setCurrentIndex(1)
+                self.app.processEvents()
             for t in page.findChildren(QTableWidget):
-                if t.isVisible() and hasattr(t, "_fit"):
+                if t.isVisible() and hasattr(t, "_fit") and has_hangul_font():
                     self.assertEqual(t.horizontalScrollBar().maximum(), 0, f"{i}번 탭 표에 가로 스크롤")
                     for c in (c for c in range(t.columnCount()) if not t.isColumnHidden(c)):
-                        self.assertGreaterEqual(t.columnWidth(c), QFontMetrics(t.horizontalHeader().font())
-                                                .horizontalAdvance(t.horizontalHeaderItem(c).text()))
+                        for line in t.horizontalHeaderItem(c).text().split("\n"):
+                            self.assertGreaterEqual(t.columnWidth(c), QFontMetrics(t.horizontalHeader().font())
+                                                    .horizontalAdvance(line))
         win.open_search()
         self.assertTrue(win.global_search.isVisible())
         win.resize(1600, 950)
@@ -962,7 +974,8 @@ class UiSmokeTest(unittest.TestCase):
         self.assertEqual(wp.table.font().family(), self.app.font().family())
         heads = [wp.table.horizontalHeaderItem(c).text() for c in range(wp.table.columnCount())]
         self.assertEqual(heads[FP.C_KIND0:FP.C_END], ["근로", "일용", "사업", "퇴직", "기타", "이자배당", "", "신고", "전달", "납부"])
-        self.assertEqual(wp.table.columnWidth(FP.C_SEP), FP.SEP_W)
+        if has_hangul_font():
+            self.assertEqual(wp.table.columnWidth(FP.C_SEP), FP.SEP_W)
         wp.table.resize(1200, 400)
         self.app.processEvents()
         widths = [wp.table.columnWidth(c) for c in list(range(FP.C_KIND0, FP.C_SEP)) + list(range(FP.C_STEP0, FP.C_END))]
