@@ -6,8 +6,8 @@ from typing import Optional
 
 from PySide6.QtCore import QCoreApplication, QObject, QProcess, QProcessEnvironment, Qt, QThread, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar, QProgressDialog,
-                               QPushButton, QVBoxLayout)
+from PySide6.QtWidgets import (QDialog, QFrame, QLabel, QHBoxLayout, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QPushButton, QSizePolicy, QVBoxLayout)
 
 from .. import APP_VERSION
 from ..core import updater
@@ -80,6 +80,59 @@ class _DownloadWorker(QThread):
         self.finished_ok.emit(path)
 
 
+class DownloadDialog(QDialog):
+    """내려받는 중 창. (Qt 기본 진행 창은 단추 크기를 제멋대로 잡아 잘리거나 커져서 직접 만든다)"""
+    canceled = Signal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("다운로드")
+        self.setModal(True)
+        self.setMinimumWidth(440)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 18, 22, 16)
+        lay.setSpacing(12)
+        self.text = QLabel("새 버전을 내려받는 중…")
+        lay.addWidget(self.text)
+        # 공통 테마의 진행 막대는 얇아서 'NN%' 글자가 잘리므로 글자가 다 보이는 높이로
+        self.bar = QProgressBar()
+        self.bar.setObjectName("UpdateProgress")
+        self.bar.setRange(0, 100)
+        self.bar.setValue(0)
+        self.bar.setFormat("%p%")
+        self.bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.bar.setFixedHeight(24)
+        self.bar.setStyleSheet(
+            f"QProgressBar#UpdateProgress {{ border: none; border-radius: 6px; height: 24px; min-height: 24px;"
+            f" background: {theme.HOVER}; color: {theme.TEXT}; {theme.weight_css(600)} text-align: center; }}"
+            f"QProgressBar#UpdateProgress::chunk {{ border-radius: 6px; background: {theme.PRIMARY_FILL_HOVER}; }}")
+        lay.addWidget(self.bar)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        self.cancel_btn = QPushButton("취소")              # 다른 창의 단추와 같은 크기 (글자에 맞춤)
+        self.cancel_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        self.cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_btn.clicked.connect(self.reject)
+        row.addWidget(self.cancel_btn)
+        lay.addLayout(row)
+        self.resize(440, self.sizeHint().height())
+
+    def set_progress(self, done: int, total: int) -> None:
+        if total > 0:
+            self.bar.setMaximum(100)
+            self.bar.setValue(int(done * 100 / total))
+            self.text.setText(f"새 버전을 내려받는 중… {done / 1048576:.1f} / {total / 1048576:.1f} MB")
+        else:
+            self.bar.setMaximum(0)
+
+    def reject(self) -> None:                             # 취소 단추 · Esc · 창 닫기
+        self.canceled.emit()
+        super().reject()
+
+    def finish(self) -> None:
+        self.done(QDialog.DialogCode.Accepted)
+
+
 class UpdateDialog(QDialog):
     def __init__(self, info: updater.ReleaseInfo, parent=None):
         super().__init__(parent)
@@ -116,7 +169,7 @@ class UpdateDialog(QDialog):
         btns.addWidget(dl)
         lay.addLayout(btns)
         self._worker: Optional[_DownloadWorker] = None
-        self._progress: Optional[QProgressDialog] = None
+        self._progress: Optional[DownloadDialog] = None
 
     def _skip(self):
         cfg = load_config()
@@ -132,58 +185,23 @@ class UpdateDialog(QDialog):
             self._open_page()
             self.accept()
             return
-        self._progress = QProgressDialog(self)
-        self._progress.setWindowTitle("다운로드")
-        # 진행 글자(예: 12.3 / 53.2 MB)가 길어져도 잘리지 않게 넉넉한 폭과 줄바꿈
-        lb = QLabel("새 버전을 내려받는 중…")
-        lb.setWordWrap(True)
-        lb.setMinimumWidth(360)
-        self._progress.setLabel(lb)
-        # 공통 테마의 진행 막대는 높이 6px 짜리 얇은 막대라 안에 그리는 'NN%' 글자가 잘린다.
-        # 다운로드 창에는 글자가 다 보이는 높이의 막대를 따로 쓴다.
-        bar = QProgressBar()
-        bar.setObjectName("UpdateProgress")
-        bar.setTextVisible(True)
-        bar.setFormat("%p%")
-        bar.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        bar.setFixedHeight(24)
-        bar.setStyleSheet(
-            f"QProgressBar#UpdateProgress {{ border: none; border-radius: 6px; height: 24px; min-height: 24px;"
-            f" background: {theme.HOVER}; color: {theme.TEXT}; {theme.weight_css(600)} text-align: center; }}"
-            f"QProgressBar#UpdateProgress::chunk {{ border-radius: 6px; background: {theme.PRIMARY_FILL_HOVER}; }}")
-        self._progress.setBar(bar)
-        # 기본 취소 단추는 테마 여백 때문에 글자가 잘려 보여, 글자에 맞춘 크기의 단추를 직접 넣는다
-        cancel_b = QPushButton("취소")
-        fm = cancel_b.fontMetrics()
-        cancel_b.setMinimumSize(max(88, fm.horizontalAdvance("취소") + 48), max(36, fm.height() + 18))
-        cancel_b.setCursor(Qt.CursorShape.PointingHandCursor)
-        self._progress.setCancelButton(cancel_b)
-        self._progress.setRange(0, 100)
-        self._progress.setMinimumWidth(460)
-        self._progress.resize(480, 190)
-        self._progress.setMinimumDuration(0)
-        self._progress.setAutoClose(False)
-        self._progress.setAutoReset(False)
+        self._progress = DownloadDialog(self)
         self._worker = _DownloadWorker(self.info, self)
         self._worker.progressed.connect(self._on_progress)
         self._worker.finished_ok.connect(self._on_done)
         self._worker.failed.connect(self._on_failed)
         self._progress.canceled.connect(self._worker.cancel)
         self._worker.start()
+        self._progress.show()
 
     def _on_progress(self, done: int, total: int):
         if self._progress is None:
             return
-        if total > 0:
-            self._progress.setMaximum(100)
-            self._progress.setValue(int(done * 100 / total))
-            self._progress.setLabelText(f"새 버전을 내려받는 중… {done / 1048576:.1f} / {total / 1048576:.1f} MB")
-        else:
-            self._progress.setMaximum(0)
+        self._progress.set_progress(done, total)
 
     def _close_progress(self):
         if self._progress is not None:
-            self._progress.close()
+            self._progress.finish()
             self._progress = None
 
     def _on_failed(self, msg: str):

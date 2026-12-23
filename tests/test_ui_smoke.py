@@ -64,6 +64,27 @@ class UiSmokeTest(unittest.TestCase):
         self.assertFalse(SI.notify_running(name, 200))
         self.assertTrue(SI.server_name().startswith("WorkDesk-"))
 
+    def test_download_dialog(self):
+        """내려받는 창: 취소 단추가 글자에 맞는 보통 크기이고, 누르면 취소가 전달됨."""
+        from workdesk.ui import theme
+        from workdesk.ui.update import DownloadDialog
+        theme.apply_theme(self.app)
+        d = DownloadDialog()
+        d.set_progress(20 << 20, 56 << 20)
+        d.show()
+        d.resize(700, 400)
+        self.app.processEvents()
+        self.assertEqual(d.cancel_btn.size(), d.cancel_btn.sizeHint())
+        self.assertLess(d.cancel_btn.height(), 48)
+        got = []
+        d.canceled.connect(lambda: got.append(1))
+        d.cancel_btn.click()
+        self.assertEqual(got, [1])
+        d = DownloadDialog()
+        d.canceled.connect(lambda: got.append(2))
+        d.finish()                                        # 다 받아서 닫힐 때는 취소가 아님
+        self.assertEqual(got, [1])
+
     def test_small_window(self):
         """창을 줄여도 어느 탭이든 창 안에 들어가고 표에 가로 스크롤이 없음, 넓히면 원래대로."""
         from PySide6.QtGui import QFontMetrics
